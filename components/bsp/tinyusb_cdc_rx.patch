@@ -1,0 +1,39 @@
+--- a/sv_cdc_rx.c
++++ b/sv_cdc_rx.c
+@@ -197,6 +197,36 @@
+   return tu_edpt_stream_read(&p_cdc->rx_stream, buffer, bufsize);
+ }
+ 
++// Screen evaluates the binding under the same FIFO read lock used by a flush.
++// The predicate must not block or call TinyUSB.
++#if !OSAL_MUTEX_REQUIRED
++#error "Screen CDC conditional read requires the RX FIFO mutex"
++#endif
++uint32_t sv_tud_cdc_read_if(uint8_t itf, void *buffer, uint32_t capacity,
++                            bool (*accept)(void *), void *context);
++
++uint32_t sv_tud_cdc_read_if(uint8_t itf, void *buffer, uint32_t capacity,
++                            bool (*accept)(void *), void *context) {
++  TU_VERIFY(itf < CFG_TUD_CDC && buffer != NULL && capacity > 0 && accept != NULL, 0);
++  tu_edpt_stream_t *stream = &_cdcd_itf[itf].rx_stream;
++  tu_fifo_t *fifo = &stream->ff;
++  TU_VERIFY(fifo->mutex_rd != NULL && osal_mutex_lock(fifo->mutex_rd, 0), 0);
++
++  const bool accepted = accept(context);
++  uint16_t count = 0;
++  if (accepted) {
++    const uint16_t limit = (uint16_t)tu_min32(capacity, fifo->depth);
++    count = tu_fifo_peek_n_access_mode(fifo, buffer, limit, fifo->wr_idx, fifo->rd_idx, NULL);
++    tu_fifo_advance_read_pointer(fifo, count);
++  }
++  osal_mutex_unlock(fifo->mutex_rd);
++
++  if (accepted) {
++    tu_edpt_stream_read_xfer(stream);
++  }
++  return count;
++}
++
+ bool tud_cdc_n_peek(uint8_t itf, uint8_t *chr) {
+   TU_VERIFY(itf < CFG_TUD_CDC);
+   return tu_edpt_stream_peek(&_cdcd_itf[itf].rx_stream, chr);

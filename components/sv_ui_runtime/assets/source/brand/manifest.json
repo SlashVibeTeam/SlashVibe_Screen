@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "authority": {
+    "source_method": "user-provided 3x boot reference PNGs",
+    "screen_width": 800,
+    "screen_height": 480,
+    "source_scale": 3,
+    "source_frame": [2400, 1440],
+    "runtime_crop": [798, 654, 807, 131]
+  },
+  "generator": {
+    "script": "generate_brand_assets.mjs",
+    "output": "../../generated/slashvibe_img_boot_brand_269x44.c",
+    "pixel_format": "RGBA8888 bytes exposed as LV_COLOR_FORMAT_ARGB8888",
+    "resize_fit": "fill",
+    "transparency": "unpremultiply RGB using max channel as alpha so black-composited references overlay exactly on the boot background"
+  },
+  "assets": [
+    {
+      "semantic_id": "boot_slash",
+      "source": "boot-reference-slash-2400x1440.png",
+      "source_width": 2400,
+      "source_height": 1440,
+      "source_sha256": "3d6cf95f6ef626c7e94ca0e7798689fe773a17404a86db7f29847f3b2d2f2cb8",
+      "crop": { "left": 798, "top": 654, "width": 807, "height": 131 },
+      "width": 269,
+      "height": 44,
+      "rendered_rgba_sha256": "17ec91291728e4de924f05c389ac0b634bee164d5607e3c08a53ec2502661234",
+      "symbol": "slashvibe_img_boot_slash_269x44"
+    },
+    {
+      "semantic_id": "boot_wordmark",
+      "source": "boot-reference-wordmark-2400x1440.png",
+      "source_width": 2400,
+      "source_height": 1440,
+      "source_sha256": "ace9d85c0a0454f91bc5564a3e089bfdb3da756fa55239c220443d5adfd56729",
+      "crop": { "left": 798, "top": 654, "width": 807, "height": 131 },
+      "width": 269,
+      "height": 44,
+      "rendered_rgba_sha256": "e75e52142f6d1289980d252c8aae897b714157c1d28ee3065f36d44212b3831e",
+      "symbol": "slashvibe_img_boot_wordmark_269x44"
+    }
+  ]
+}

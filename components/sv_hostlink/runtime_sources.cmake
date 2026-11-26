@@ -1,0 +1,27 @@
+set(SV_HOSTLINK_RUNTIME_SOURCES
+    src/maintenance/platform.c
+    src/maintenance/bridge_reply.c
+    src/maintenance/maintenance_frame.c
+    src/maintenance/usb_debug_image_session.c
+    src/maintenance/endpoints/slashvibe_rx_uart_ota_bridge.c
+    src/maintenance/endpoints/slashvibe_tx_usb_ota_bridge.c
+    src/maintenance/endpoints/usb_ota_binary_adapter.c
+    src/session/slashvibe_hostlink.c
+    src/session/slashvibe_hostlink_freshness.c
+    src/input/input_report.c
+    src/input/slashvibe_hostlink_interaction_action.c
+    src/input/slashvibe_hostlink_interaction_action_sender.c
+    src/input/slashvibe_hostlink_navigation.c
+    src/messages/slashvibe_hostlink_settings_config.c
+    src/messages/slashvibe_hostlink_snapshot_log.c
+    src/input/slashvibe_mic_event_router.c
+    src/transport/usb_frame_tx.c
+    src/transport/usb_cdc_dispatcher.c
+    src/control/runtime/ctl1_cdc.c
+    src/control/runtime/ctl1_capture.c
+    src/control/runtime/ctl1_mic.c
+    src/control/runtime/ctl1_queries.c
+    src/control/runtime/ctl1_settings.c
+    src/control/runtime/ctl1_worker.c
+    src/messages/sound_upload.c
+)

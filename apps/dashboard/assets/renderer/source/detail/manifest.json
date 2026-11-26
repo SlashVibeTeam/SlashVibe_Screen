@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "authority": {
+    "node_name": "Working Detail with Reasoning"
+  },
+  "generator": {
+    "script": "generate_detail_assets.mjs",
+    "output": "../../generated/slashvibe_img_detail_assets.c",
+    "pixel_format": "BGRA8888 byte order for LV_COLOR_FORMAT_ARGB8888",
+    "resize_fit": "fill"
+  },
+  "assets": [
+    {
+      "semantic_id": "step_check",
+      "sources": [
+        {"path": "detail-step-check-1.svg", "sha256": "2dfb02eb81ae34fac1801a8959338196268e7f799cdbc0ad013713e4eaf5709d"},
+        {"path": "detail-step-check-2.svg", "sha256": "136f2b23329744332b47ab580a8434284a43f1d096dc001ed74ec6a3eb4c11bf"},
+        {"path": "detail-step-check-active.svg", "sha256": "4023cf1f91fb7bd6c82bc379eb28609d47b6f1a8b1bddd482a051007ee3d7142"}
+      ],
+      "width": 22,
+      "height": 23,
+      "rendered_rgba_sha256": "6be67a99921f166d26729dd60af75dc9922d41a30a1a06760aee0d3f9186867b",
+      "symbol": "slashvibe_img_detail_step_check_22x23"
+    },
+    {
+      "semantic_id": "progress_ring",
+      "sources": [
+        {"path": "detail-progress-ring.svg", "sha256": "81fc27beb14c5d7f32885c5f497c389df891ee7d4798e7a3a986211406c8e113"}
+      ],
+      "width": 24,
+      "height": 24,
+      "rendered_rgba_sha256": "8063aeb21da58a35579b827bba3c8a0acf29ac4966a154f4fafec81c01476e59",
+      "symbol": "slashvibe_img_detail_progress_ring_24"
+    },
+    {
+      "semantic_id": "history_affordance",
+      "sources": [
+        {"path": "detail-upload-arrow.svg", "sha256": "ecd276bad729bd61088cda56034aa298577f7e4283689596ecf376be3c24d329"}
+      ],
+      "width": 14,
+      "height": 19,
+      "rendered_rgba_sha256": "e25488b9e1e877b15cd64e08a7242ab892c5dca2c181b9ddf2071b32675980ca",
+      "symbol": "slashvibe_img_detail_history_arrow_14x19"
+    }
+  ]
+}

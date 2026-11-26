@@ -1,0 +1,125 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "slashvibe_app_state.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum {
+    SV_DETAIL_SCROLL_STEP = 120,
+    SV_DETAIL_CONTEXT_SCROLL_STEP = 240,
+};
+
+typedef enum {
+    SV_DETAIL_PAGE_MAIN = 0,
+    SV_DETAIL_PAGE_HISTORY,
+    SV_DETAIL_PAGE_CONTEXT,
+} sv_detail_page_t;
+
+typedef enum {
+    SV_DETAIL_WAITING_QUESTION = 0,
+    SV_DETAIL_WAITING_OPTIONS,
+} sv_detail_waiting_focus_t;
+
+typedef enum {
+    SV_DETAIL_INPUT_UP = 0,
+    SV_DETAIL_INPUT_DOWN,
+    SV_DETAIL_INPUT_ENTER,
+    SV_DETAIL_INPUT_RIGHT,
+} sv_detail_input_t;
+
+/* The relative positions of the options after rendering; callers with count=0 continue to use the fixed option_step. */
+typedef struct {
+    uint8_t count;
+    int32_t offsets[SV_HOST_MAX_WAITING_ROWS];
+    int32_t read_tail[SV_HOST_MAX_WAITING_ROWS];
+} sv_detail_waiting_option_layout_t;
+
+typedef struct {
+    int32_t main_scroll_max;
+    int32_t question_scroll_max;
+    int32_t history_scroll_max;
+    int32_t context_scroll_max;
+    /* Unified Detail document geometry. Older callers leave document_enabled
+     * false and keep the legacy surface-local interaction behavior. */
+    bool document_enabled;
+    int32_t document_scroll_max;
+    int32_t document_history_start;
+    int32_t document_main_start;
+    int32_t document_context_start;
+    int32_t document_voice_start;
+    int32_t document_waiting_options_start;
+    int32_t document_waiting_option_step;
+    sv_detail_waiting_option_layout_t document_waiting_options;
+    bool document_has_history;
+    bool document_has_context;
+    bool document_has_voice;
+} sv_detail_interaction_bounds_t;
+
+typedef struct {
+    bool changed;
+    bool submit_waiting_option;
+    uint8_t selected_option_index;
+} sv_detail_interaction_result_t;
+
+typedef struct {
+    sv_detail_page_t page;
+    sv_detail_waiting_focus_t waiting_focus;
+    bool is_waiting;
+    uint8_t checked_options;
+    uint32_t adopted_dictation_round;
+    bool other_listening, other_failed;
+    char other_text[1025];
+    uint8_t option_count;
+    uint8_t selected_option_index;
+    int32_t main_scroll_y;
+    int32_t main_scroll_max;
+    int32_t question_scroll_max;
+    int32_t history_scroll_y;
+    int32_t history_scroll_max;
+    int32_t context_scroll_y;
+    int32_t context_scroll_max;
+    bool document_enabled;
+    int32_t document_scroll_y;
+    int32_t document_scroll_max;
+    int32_t document_history_start;
+    int32_t document_main_start;
+    int32_t document_context_start;
+    int32_t document_voice_start;
+    int32_t document_waiting_options_start;
+    int32_t document_waiting_option_step;
+    sv_detail_waiting_option_layout_t document_waiting_options;
+    bool document_has_history;
+    bool document_has_context;
+    bool document_has_voice;
+} sv_detail_interaction_t;
+
+void sv_detail_interaction_init(sv_detail_interaction_t *state,
+                                bool is_waiting,
+                                uint8_t option_count,
+                                uint8_t selected_option_index);
+void sv_detail_interaction_set_bounds(sv_detail_interaction_t *state,
+                                      int32_t main_scroll_max,
+                                      int32_t question_scroll_max,
+                                      int32_t context_scroll_max);
+void sv_detail_interaction_apply_bounds(
+    sv_detail_interaction_t *state,
+    const sv_detail_interaction_bounds_t *bounds);
+void sv_detail_interaction_set_main_scroll(sv_detail_interaction_t *state,
+                                           int32_t scroll_y);
+sv_detail_interaction_result_t sv_detail_interaction_handle(
+    sv_detail_interaction_t *state,
+    sv_detail_input_t input);
+
+/* Apply a bounded pixel delta without changing the active detail surface. */
+sv_detail_interaction_result_t sv_detail_interaction_scroll(
+    sv_detail_interaction_t *state,
+    int32_t delta_y);
+
+#ifdef __cplusplus
+}
+#endif

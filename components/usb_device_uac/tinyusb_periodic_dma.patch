@@ -1,0 +1,53 @@
+--- a/sv_dcd_dwc2.c
++++ b/sv_dcd_dwc2.c
+@@ -361,6 +361,15 @@
+   }
+ }
+
++/* DWC2 periodic transfers in buffer DMA mode (TinyUSB 93aa62bc). */
++static void enable_periodic_dma(dwc2_regs_t *dwc2) {
++  dwc2->dctl |= TU_BIT(15); // DCTL.IgnrFrmNum
++  const dwc2_ghwcfg4_t features = {.value = dwc2->ghwcfg4};
++  if (features.dedicated_fifos) {
++    dwc2->dthrctl &= (uint32_t)~(DTHRCTL_NONISOTHREN | DTHRCTL_ISOTHREN | DTHRCTL_RXTHREN);
++  }
++}
++
+ // Since this function returns void, it is not possible to return a boolean success message
+ // We must make sure that this function is not called when the EP is disabled
+ // Must be called from critical section
+@@ -396,7 +405,7 @@
+   dwc2_depctl_t depctl = {.value = dep->ctl};
+   depctl.clear_nak = 1;
+   depctl.enable = 1;
+-  if (depctl.type == DEPCTL_EPTYPE_ISOCHRONOUS) {
++  if (depctl.type == DEPCTL_EPTYPE_ISOCHRONOUS && !dma_device_enabled(dwc2)) {
+     const dwc2_dsts_t dsts = {.value = dwc2->dsts};
+     const uint32_t odd_now = dsts.frame_number & 1u;
+     if (odd_now != 0) {
+@@ -475,6 +484,7 @@
+
+   dcfg |= DCFG_NZLSOHSK; // send STALL back and discard if host send non-zlp during control status
+   dwc2->dcfg = dcfg;
++  if (is_dma) enable_periodic_dma(dwc2);
+
+   dcd_disconnect(rhport);
+
+@@ -772,6 +782,7 @@
+   dwc2_dcfg_t dcfg = {.value = dwc2->dcfg};
+   dcfg.address = 0;
+   dwc2->dcfg = dcfg.value;
++  if (dma_device_enabled(dwc2)) enable_periodic_dma(dwc2);
+
+   // 6. Configure maximum packet size for EP0
+   uint8_t mps = 0;
+@@ -791,7 +802,8 @@
+   xfer_status[0][TUSB_DIR_OUT].max_size = CFG_TUD_ENDPOINT0_SIZE;
+   xfer_status[0][TUSB_DIR_IN].max_size = CFG_TUD_ENDPOINT0_SIZE;
+
+-  uint32_t gintmsk = GINTMSK_OTGINT | GINTMSK_IEPINT | GINTMSK_IISOIXFRM;
++  uint32_t gintmsk = GINTMSK_OTGINT | GINTMSK_IEPINT;
++  if (!dma_device_enabled(dwc2)) gintmsk |= GINTMSK_IISOIXFRM;
+   if(dma_device_enabled(dwc2)) {
+     gintmsk |= GINTMSK_OEPINT;
+     dma_setup_prepare(rhport);

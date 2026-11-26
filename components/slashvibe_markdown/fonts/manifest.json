@@ -1,0 +1,44 @@
+[
+  {
+    "font": "Geist-SemiBold.ttf",
+    "size": 36,
+    "symbol": "md_geist_semibold_36",
+    "source_sha256": "b9f52322d6d20a7ff1e7fe1310ff12ec851aebb83d24f8b4f1d4149298f489b2"
+  },
+  {
+    "font": "Geist-SemiBold.ttf",
+    "size": 32,
+    "symbol": "md_geist_semibold_32",
+    "source_sha256": "b9f52322d6d20a7ff1e7fe1310ff12ec851aebb83d24f8b4f1d4149298f489b2"
+  },
+  {
+    "font": "Geist-Medium.ttf",
+    "size": 30,
+    "symbol": "md_geist_medium_30",
+    "source_sha256": "3a3b36f0d0b981f4857f7f00eeef4a5ee123605575d362ab31ee7c19e3d11f2f"
+  },
+  {
+    "font": "Geist-SemiBold.ttf",
+    "size": 30,
+    "symbol": "md_geist_semibold_30",
+    "source_sha256": "b9f52322d6d20a7ff1e7fe1310ff12ec851aebb83d24f8b4f1d4149298f489b2"
+  },
+  {
+    "font": "Geist-Light.ttf",
+    "size": 30,
+    "symbol": "md_geist_light_30",
+    "source_sha256": "b8beeb25715b1d479377c7a95c006e52904a85e4efc9d939cced341f5cfe608d"
+  },
+  {
+    "font": "GeistMono-Regular.ttf",
+    "size": 26,
+    "symbol": "md_geist_mono_26",
+    "source_sha256": "5a0de4b3d54ab272f76a1d8c84b7fb24c67bbec6591d5300e61c7bc10094b6c8"
+  },
+  {
+    "font": "SpaceGrotesk-Regular.ttf",
+    "size": 30,
+    "symbol": "md_space_regular_30",
+    "source_sha256": "5ede28c4425f3fe4830c8f4754b39e9a87a93d0c3baa5e0a9924532aaa8a98bd"
+  }
+]

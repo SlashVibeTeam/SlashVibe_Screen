@@ -1,0 +1,19 @@
+{
+  "host": "arm64",
+  "runs": {
+    "before": [
+      "orb-only: 0.1190 ms/frame, 56000 flushed pixels/frame\nintro: 0.1154 ms/frame, 56000 flushed pixels/frame\nsilence: 0.0202 ms/frame, 56000 flushed pixels/frame\nloud: 0.0280 ms/frame, 56000 flushed pixels/frame\nruntime 5ms: 57 frames in 1980ms, 56000 pixels/frame\nruntime 15ms: 44 frames in 1980ms, 56000 pixels/frame\n",
+      "orb-only: 0.1135 ms/frame, 56000 flushed pixels/frame\nintro: 0.1190 ms/frame, 56000 flushed pixels/frame\nsilence: 0.0208 ms/frame, 56000 flushed pixels/frame\nloud: 0.0287 ms/frame, 56000 flushed pixels/frame\nruntime 5ms: 57 frames in 1980ms, 56000 pixels/frame\nruntime 15ms: 44 frames in 1980ms, 56000 pixels/frame\n",
+      "orb-only: 0.1138 ms/frame, 56000 flushed pixels/frame\nintro: 0.1150 ms/frame, 56000 flushed pixels/frame\nsilence: 0.0202 ms/frame, 56000 flushed pixels/frame\nloud: 0.0281 ms/frame, 56000 flushed pixels/frame\nruntime 5ms: 57 frames in 1980ms, 56000 pixels/frame\nruntime 15ms: 44 frames in 1980ms, 56000 pixels/frame\n",
+      "orb-only: 0.1133 ms/frame, 56000 flushed pixels/frame\nintro: 0.1146 ms/frame, 56000 flushed pixels/frame\nsilence: 0.0202 ms/frame, 56000 flushed pixels/frame\nloud: 0.0283 ms/frame, 56000 flushed pixels/frame\nruntime 5ms: 57 frames in 1980ms, 56000 pixels/frame\nruntime 15ms: 44 frames in 1980ms, 56000 pixels/frame\n",
+      "orb-only: 0.1161 ms/frame, 56000 flushed pixels/frame\nintro: 0.1191 ms/frame, 56000 flushed pixels/frame\nsilence: 0.0203 ms/frame, 56000 flushed pixels/frame\nloud: 0.0286 ms/frame, 56000 flushed pixels/frame\nruntime 5ms: 57 frames in 1980ms, 56000 pixels/frame\nruntime 15ms: 44 frames in 1980ms, 56000 pixels/frame\n"
+    ],
+    "after": [
+      "orb-only: 0.0192 ms/frame, 1199 flushed pixels/frame\nintro: 0.0495 ms/frame, 15438 flushed pixels/frame\nsilence: 0.0140 ms/frame, 8800 flushed pixels/frame\nloud: 0.0278 ms/frame, 53580 flushed pixels/frame\nruntime 5ms: 60 frames in 1980ms, 8800 pixels/frame\nruntime 15ms: 60 frames in 1980ms, 8800 pixels/frame\n",
+      "orb-only: 0.0103 ms/frame, 1199 flushed pixels/frame\nintro: 0.0408 ms/frame, 15438 flushed pixels/frame\nsilence: 0.0137 ms/frame, 8800 flushed pixels/frame\nloud: 0.0291 ms/frame, 53580 flushed pixels/frame\nruntime 5ms: 60 frames in 1980ms, 8800 pixels/frame\nruntime 15ms: 60 frames in 1980ms, 8800 pixels/frame\n",
+      "orb-only: 0.0103 ms/frame, 1199 flushed pixels/frame\nintro: 0.0399 ms/frame, 15438 flushed pixels/frame\nsilence: 0.0134 ms/frame, 8800 flushed pixels/frame\nloud: 0.0285 ms/frame, 53580 flushed pixels/frame\nruntime 5ms: 60 frames in 1980ms, 8800 pixels/frame\nruntime 15ms: 60 frames in 1980ms, 8800 pixels/frame\n",
+      "orb-only: 0.0101 ms/frame, 1199 flushed pixels/frame\nintro: 0.0406 ms/frame, 15438 flushed pixels/frame\nsilence: 0.0134 ms/frame, 8800 flushed pixels/frame\nloud: 0.0283 ms/frame, 53580 flushed pixels/frame\nruntime 5ms: 60 frames in 1980ms, 8800 pixels/frame\nruntime 15ms: 60 frames in 1980ms, 8800 pixels/frame\n",
+      "orb-only: 0.0105 ms/frame, 1199 flushed pixels/frame\nintro: 0.0397 ms/frame, 15438 flushed pixels/frame\nsilence: 0.0134 ms/frame, 8800 flushed pixels/frame\nloud: 0.0286 ms/frame, 53580 flushed pixels/frame\nruntime 5ms: 60 frames in 1980ms, 8800 pixels/frame\nruntime 15ms: 60 frames in 1980ms, 8800 pixels/frame\n"
+    ]
+  }
+}

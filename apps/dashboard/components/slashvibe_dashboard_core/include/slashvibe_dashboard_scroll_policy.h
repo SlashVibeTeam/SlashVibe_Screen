@@ -1,0 +1,15 @@
+#pragma once
+
+/* Shared local-input policy; it owns no page or renderer state. */
+enum {
+    SV_DASHBOARD_NAV_HOLD_DELAY_MS = 500U,
+    SV_DASHBOARD_NAV_HOLD_REPEAT_MS = 125U,
+    SV_DASHBOARD_NAV_HOLD_ACCELERATE_AFTER = 4U,
+    SV_DASHBOARD_NAV_HOLD_ACCELERATED_REPEAT_MS = 90U,
+    SV_DASHBOARD_NAV_HOLD_FAST_AFTER = 10U,
+    SV_DASHBOARD_NAV_HOLD_FAST_REPEAT_MS = 70U,
+    /* Let a short push finish its fixed step before continuous scrolling. */
+    SV_DASHBOARD_DETAIL_SCROLL_HOLD_DELAY_MS = 500U,
+    SV_DASHBOARD_DETAIL_SCROLL_HOLD_SPEED_PX_PER_SEC = 1200U,
+    SV_DASHBOARD_DETAIL_SCROLL_MAX_FRAME_MS = 50U,
+};

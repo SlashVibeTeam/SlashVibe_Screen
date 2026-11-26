@@ -1,0 +1,26 @@
+{
+  "repository": "https://github.com/romainsimon/uisfx",
+  "commit": "9950fe66f993a6660dab9c2651dcbcd899ffd83b",
+  "license": "CC0-1.0",
+  "source_directory": "packages/uisfx/sounds/zen",
+  "license_sha256": "b608f986ab3b405a626f33345ccd216fba9f6d6cb0ec8b9672a0cc3d4bbda0c9",
+  "format": "32000 Hz mono signed PCM16",
+  "gain": 1.4,
+  "decoder": "macOS AudioToolbox afconvert",
+  "assets": [
+    {
+      "source": "volume-change.mp3",
+      "source_sha256": "e2e8ba2dc207cd4fcd16b68fd8ec7abb7694991c2cecba947b8e6193769f2b05",
+      "generated": "volume-change.inc",
+      "sample_count": 8359,
+      "generated_sha256": "552c24f98c94acc22ed428dc69034f4286c5b3f5d9eb4c82133e853978cb4625"
+    },
+    {
+      "source": "invalid-drop.mp3",
+      "source_sha256": "84c9350b428c1ee1c60fd1be9cd1c881d1595c353fe153fc4853fc32ab89e80f",
+      "generated": "invalid-drop.inc",
+      "sample_count": 12539,
+      "generated_sha256": "ff7b7163b932e08e919ba3a6119023e6e6989d6634432a76d0d83b240babdb7d"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+config SLASHVIBE_MARKDOWN
+    bool
+    default y
+    select LV_USE_LABEL
+    select LV_USE_FLEX
+    select LV_USE_SPAN
+    select LV_FONT_MONTSERRAT_20

@@ -1,0 +1,94 @@
+# Screen repository agent instructions
+
+This repository owns the ESP32-P4 Screen firmware, LVGL UI, HostLink/CDC,
+Recovery, Simulator, and device maintenance implementation.
+Cross-device architecture and wire contracts are maintained separately. This
+repository documents the Screen implementation, compatibility limits, and
+verification procedures.
+
+## Before working
+
+- Run `git status --short --branch`. Confirm the checkout, the owner of any
+  dirty files, and how to recover them.
+- Identify builds, tests, and evidence by repository, commit, clean or dirty
+  source state, and hardware profile. A branch name is an alias.
+- Preserve uncommitted changes from other tasks. A clean candidate requires all
+  necessary files to be tracked.
+- Use source and executable tests as the primary evidence for product
+  behavior. Update README, DESIGN, and readiness records after acceptance of
+  the corresponding checkpoint.
+
+## Documentation
+
+- Start with the root `README.md`. Use `docs/DESIGN.md` for Screen boundaries
+  and `docs/README.md` to find operating and maintenance procedures.
+- Keep component-level contracts alongside their implementation. Cite pinned
+  upstream commits for fields, directions, and topology shared by Mac, P4, and AW.
+- Write new and substantially updated documentation in English. Preserve code
+  symbols, commands, protocol fields, log output, and chip names as written.
+- Use Git history to investigate retired board profiles and removed approaches.
+  Identify the board, source revision, and scope in retained V6 evidence.
+- Clean up task-generated `.omx/`, build directories, bulk screenshots, object
+  files, and caches when the task ends. Keep these outside documentation and
+  release artifacts.
+
+## Script entry points
+
+- Place user tools in `tools/`. Use the local `creator_tools/` directory for
+  maintainer tools when available, with macOS launchers in `creator_tools/launchers/`. The quick pairing
+  launcher calls `creator_tools/device/pair_tx_led.py`. The batch flashing
+  launcher calls `creator_tools/firmware/flash_batch_package.sh`.
+- Preserve execute permissions when moving a `.command` launcher. Verify path
+  resolution and argument forwarding from outside the repository using a
+  simulated interpreter or `--help`.
+
+## Implementation boundaries
+
+- One UI task owns LVGL writes. USB RX, audio, OTA, MicControl, and background
+  workers publish state through the UI owner.
+- USB CDC/HostLink uses one reader and one serialized writer. Route operations
+  through the Mac app while it owns CDC. Independent senders, capture tools,
+  and serial clients require exclusive ownership when the app releases it.
+- Bound queues, waits, and watchdogs for actions, snapshots, audio, and
+  maintenance. Surface failures explicitly.
+- Use the existing app-owned transport for Screen application OTA. Verify the
+  version, running and configured partitions, and
+  `OTA_HEALTH state=valid pending_verify=0` to confirm success after any END
+  ACK, `SVOTA:DONE`, and USB re-enumeration.
+- When the result is uncertain, retain the activation journal and stop new
+  installations. Reconcile state before considering any further action on END.
+- Limit Recovery to minimal maintenance under the existing product OTA
+  contract. Dashboard runs in the normal application.
+
+## Builds and evidence
+
+- The user confirmed V6 for current and future boards on 2026-10-03. Use the
+  V6 hardware profile and the canonical build directory
+  `.build/idf-v5.5.4-real-v6`. V1, V2, V4, and Waveshare profiles were retired on
+  2026-10-20. Reproduce them in an explicit historical checkout. Verify the
+  target device and partition identity before flashing.
+- Use exactly ESP-IDF `v5.5.4` for official Screen builds, tests, and release
+  evidence. Record results from other versions as diagnostic or compatibility
+  evidence.
+- Reuse the canonical directory for the profile. Historical board build
+  directories belong in historical checkouts. Use a managed temporary
+  directory for an isolated build and remove it at the end of the task.
+- `E1-software` covers static review, host tests, Simulator, and clean builds.
+  `E2-v2-compat` covers shared V2 behavior. Qualify V6 on actual V6 hardware
+  using the same clean candidate. Historical `E3-v4-product` evidence applies
+  to V4.
+- Require V6 hardware evidence from a clean candidate for DSI, optics, AW
+  UART/I2S, physical input, TX USB, Recovery round trips, and stability.
+
+## Stop conditions
+
+- Stop builds, moves, and cleanup if the dirty-file owner, target commit,
+  hardware profile, or partition identity is unknown.
+- Stop wire promotion when the upstream protocol is unresolved or two official
+  topologies coexist. Record the implementation differences.
+- Stop version and qualification binding if documentation describes an
+  unaccepted implementation, release-critical files are untracked, or a
+  clean checkout cannot reproduce the result.
+- Mark relevant hardware checks `BLOCKED_V6` when a V6 board or required
+  connection is unavailable. Continue software checks and any explicitly
+  requested historical compatibility work that can proceed.

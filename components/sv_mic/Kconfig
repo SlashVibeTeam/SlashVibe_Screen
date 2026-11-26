@@ -1,0 +1,29 @@
+menu "SlashVibe microphone device"
+
+    config SLASHVIBE_MIC_CONTROL_ENABLE
+        bool "Enable AW366M RX MicControl UART/I2S domain"
+        depends on SPIRAM
+        select SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY
+        default y
+
+    config SLASHVIBE_MIC_AC710_COMPAT
+        bool "Use AC710 RX UART channels 1/3/4"
+        depends on SLASHVIBE_MIC_CONTROL_ENABLE
+        default y
+        help
+            Select AC710 RX control and pairing on UART channels 1/3/4.
+            Disable for legacy UART channels 1/2. Select the I2S input
+            rate independently to match the receiver's audio profile.
+
+    config SLASHVIBE_MIC_I2S_48K_INPUT
+        bool "Receive 48 kHz I2S audio"
+        depends on SLASHVIBE_MIC_CONTROL_ENABLE
+        default n
+        help
+            Enable for a 48 kHz receiver and convert to 32 kHz internally.
+            Leave disabled for the AW366-compatible one-transmitter profile:
+            32 kHz I2S passes directly to the 32 kHz internal audio domain.
+
+
+
+endmenu

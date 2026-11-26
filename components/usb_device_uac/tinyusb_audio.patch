@@ -1,0 +1,114 @@
+--- a/tinyusb_audio_out_backport.c
++++ b/tinyusb_audio_out_backport.c
+@@ -74,12 +74,12 @@
+
+ // Put swap buffer in USB section only if necessary
+ #if !CFG_TUD_EDPT_DEDICATED_HWFIFO
+-  #define IN_SW_BUF_MEM_ATTR TU_ATTR_ALIGNED(4)
++  #define IN_SW_BUF_MEM_ATTR SV_UAC_PCM_STORAGE TU_ATTR_ALIGNED(4)
+ #else
+   #define IN_SW_BUF_MEM_ATTR CFG_TUD_MEM_SECTION CFG_TUD_MEM_ALIGN
+ #endif
+ #if !CFG_TUD_EDPT_DEDICATED_HWFIFO
+-  #define OUT_SW_BUF_MEM_ATTR TU_ATTR_ALIGNED(4)
++  #define OUT_SW_BUF_MEM_ATTR SV_UAC_PCM_STORAGE TU_ATTR_ALIGNED(4)
+ #else
+   #define OUT_SW_BUF_MEM_ATTR CFG_TUD_MEM_SECTION CFG_TUD_MEM_ALIGN
+ #endif
+@@ -468,7 +468,11 @@
+
+   #if !CFG_TUD_EDPT_DEDICATED_HWFIFO
+   // Data currently is in linear buffer, copy into EP OUT FIFO
+-  TU_VERIFY(0 < tu_fifo_write_n(&audio->ep_out_ff, audio->lin_buf_out, n_bytes_received));
++  if (n_bytes_received > 0) {
++    extern void sv_uac_spk_fifo_note_write(uint16_t needed);
++    sv_uac_spk_fifo_note_write((uint16_t)(tu_fifo_count(&audio->ep_out_ff) + n_bytes_received));
++    TU_VERIFY(0 < tu_fifo_write_n(&audio->ep_out_ff, audio->lin_buf_out, n_bytes_received));
++  }
+
+   // Schedule for next receive
+   TU_VERIFY(usbd_edpt_xfer(rhport, audio->ep_out, audio->lin_buf_out, audio->ep_out_sz, true));
+@@ -543,7 +547,12 @@
+   #endif
+   #if !CFG_TUD_EDPT_DEDICATED_HWFIFO
+   tu_fifo_read_n(&audio->ep_in_ff, audio->lin_buf_in, n_bytes_tx);
+-  TU_VERIFY(usbd_edpt_xfer(rhport, audio->ep_in, audio->lin_buf_in, n_bytes_tx, true));
++  const bool submitted = usbd_edpt_xfer(rhport, audio->ep_in, audio->lin_buf_in, n_bytes_tx, true);
++  if (!submitted || !n_bytes_tx) {
++    extern void sv_uac_mic_note_submit(bool accepted);
++    sv_uac_mic_note_submit(submitted);
++  }
++  TU_VERIFY(submitted);
+   #else
+   // Send everything in ISO EP FIFO
+   TU_VERIFY(usbd_edpt_xfer_fifo(rhport, audio->ep_in, &audio->ep_in_ff, n_bytes_tx, true));
+@@ -593,9 +602,9 @@
+ // This function is called once a transmit of a feedback packet was successfully completed. Here, we get the next feedback value to be sent
+ static inline bool audiod_fb_send(uint8_t func_id, bool is_isr) {
+   audiod_function_t *audio = &_audiod_fct[func_id];
+-  uint8_t uac_version = tud_audio_n_version(func_id);
+-  // Format the feedback value
+-  if (uac_version == 1) {
++  // The V6 full-speed descriptor advertises 3 bytes (10.14), high-speed 4 (16.16).
++  bool const short_feedback = tud_speed_get() == TUSB_SPEED_FULL;
++  if (short_feedback) {
+     uint8_t *fb = (uint8_t *) audio->fb_buf;
+
+     // For FS format is 10.14
+@@ -607,7 +616,7 @@
+     *audio->fb_buf = audio->feedback.value;
+   }
+
+-  return usbd_edpt_xfer(audio->rhport, audio->ep_fb, (uint8_t *) audio->fb_buf, uac_version == 1 ? 3 : 4, is_isr);
++  return usbd_edpt_xfer(audio->rhport, audio->ep_fb, (uint8_t *) audio->fb_buf, short_feedback ? 3 : 4, is_isr);
+ }
+
+ uint32_t tud_audio_feedback_update(uint8_t func_id, uint32_t cycles) {
+@@ -1230,8 +1239,9 @@
+           if (is_feedback_ep) {
+             audio->ep_fb = ep_addr;
+             audio->feedback.frame_shift = desc_ep->bInterval - 1;
+-            // Schedule first feedback transmit
+-            audiod_fb_send(func_id, false);
++            // Seed the feedback value before copying the first packet to the endpoint.
++            TU_VERIFY(audiod_fb_params_prepare(func_id, alt));
++            TU_VERIFY(audiod_fb_send(func_id, false));
+           }
+   #else
+           (void) is_feedback_ep;
+@@ -1249,11 +1259,6 @@
+
+       // Invoke one callback for a final set interface
+       TU_VERIFY(tud_audio_set_itf_cb(rhport, p_request));
+-
+-#if CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP
+-      // Prepare feedback computation parameters
+-      TU_VERIFY(audiod_fb_params_prepare(func_id, alt));
+-#endif// CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP
+
+       // We are done - abort loop
+       break;
+@@ -1514,6 +1519,8 @@
+       // This is the only place where we can fill something into the EPs buffer!
+
+       // Load new data
++      extern void sv_uac_mic_note_complete(bool success, uint32_t bytes);
++      sv_uac_mic_note_complete(result == XFER_RESULT_SUCCESS, xferred_bytes);
+       audiod_tx_xfer_isr(rhport, audio, (uint16_t) xferred_bytes);
+       return true;
+     }
+@@ -1528,6 +1535,14 @@
+   #if CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP
+     // Transmission of feedback EP finished
+     if (audio->ep_fb == ep_addr) {
++      extern void sv_uac_usb_feedback_sent(uint32_t value);
++      if (result == XFER_RESULT_SUCCESS) {
++        if (xferred_bytes == 4) {
++          sv_uac_usb_feedback_sent(*audio->fb_buf);
++        } else if (xferred_bytes == 3) {
++          sv_uac_usb_feedback_sent((*audio->fb_buf & 0x00ffffffu) << 2);
++        }
++      }
+       // Schedule a transmit with the new value if EP is not busy
+       // Schedule next transmission - value is changed bytud_audio_n_fb_set() in the meantime or the old value gets sent
+       audiod_fb_send(func_id, true);

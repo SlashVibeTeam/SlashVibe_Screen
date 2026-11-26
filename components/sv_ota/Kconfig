@@ -1,0 +1,12 @@
+menu "SlashVibe OTA maintenance"
+
+    config SLASHVIBE_OTA_ROLLBACK_TEST_RESTART_PENDING
+        bool "TEST ONLY: restart pending OTA image to verify rollback"
+        depends on BOOTLOADER_APP_ROLLBACK_ENABLE
+        default n
+        help
+            Deliberately restarts an OTA image before first-boot confirmation.
+            The rollback-enabled bootloader should reject that image and start
+            the previous valid image. Never enable this in a release build.
+
+endmenu

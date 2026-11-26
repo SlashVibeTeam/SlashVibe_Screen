@@ -1,0 +1,33 @@
+{
+  "family": "Space Grotesk",
+  "license": "OFL-1.1",
+  "source_role": "Source font used to generate typefaces for system screens and Dashboard.",
+  "source_sha256": "00e01dd88edcd3c35bdc051f5474518a12a9499b16b749336204addf1d84b425",
+  "generator": "lv_font_conv 1.5.3",
+  "generated": [
+    {
+      "file": "../../../apps/dashboard/assets/renderer/generated/fonts/space_grotesk_700_22.c",
+      "weight": 700,
+      "size_px": 22,
+      "role": "Mission Board provider metric"
+    },
+    {
+      "file": "space_grotesk_700_28.c",
+      "weight": 700,
+      "size_px": 28,
+      "role": "OTA headings, Dashboard task titles, and on-device Markdown text"
+    },
+    {
+      "file": "../../../apps/dashboard/assets/renderer/generated/fonts/space_grotesk_700_44.c",
+      "weight": 700,
+      "size_px": 44,
+      "role": "Expanded Token value compact fallback"
+    },
+    {
+      "file": "../../../apps/dashboard/assets/renderer/generated/fonts/space_grotesk_700_52.c",
+      "weight": 700,
+      "size_px": 52,
+      "role": "Expanded Token value default"
+    }
+  ]
+}

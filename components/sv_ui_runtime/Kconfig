@@ -1,0 +1,24 @@
+menu "SlashVibe UI resources"
+
+    config SLASHVIBE_UI_ASSETS_EMBEDDED
+        bool "Embed existing UI font assets in the application"
+        default n
+        help
+            Use the same binary font assets without separate UI partitions.
+            This selects the resource backend only; a compatible partition
+            table and sound storage policy are still required.
+
+endmenu
+
+menu "SlashVibe rendering"
+
+    config SLASHVIBE_LVGL_COLUMN_TILES
+        bool "Use LVGL column tiles for full-screen partial redraws"
+        default n
+        help
+            Keep LVGL's existing software workers and synchronization. Wide
+            partial buffers from damage covering the full screen
+            are split into columns; small updates retain normal row tiles.
+            Enable only for a V6 display performance test.
+
+endmenu

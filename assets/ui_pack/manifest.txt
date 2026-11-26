@@ -1,0 +1,14 @@
+SVUI1
+schema=1
+pack_version=1.1.0
+language=zh-Hans
+font=SourceHanSansSC-Normal
+sizes=16,24,26,32
+font_bytes=2225672
+font_source_sha256=1ee89e1669362dee13851129c0a8a791a87521eb4148e5efbf5d26596738e25b
+symbol_font=DejaVuSans
+symbol_source_sha256=3fdf69cabf06049ea70a00b5919340e2ce1e6d02b0cc3c4b44fb6801bd1e0d22
+symbol_ranges=0x20-0x7E,0xA0-0x24F,0x370-0x3FF,0x1680,0x2000-0x27BF
+cjk_ranges=0x3000-0x303F,0x3300-0x33FF,0xFF00-0xFFEF
+glyph_set_sha256=ab194452e2652e3c170acba50e6a7acd4f08ab369ac7497b733c54adadb08bc7
+lv_font_conv=1.5.3

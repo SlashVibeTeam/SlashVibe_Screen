@@ -1,0 +1,2563 @@
+#include <inttypes.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "SDL.h"
+#include "lvgl.h"
+#include "../markdown/fixtures.h"
+#include "markdown_fonts.h"
+#include "sv_dashboard_markdown_fonts.h"
+#include "src/drivers/sdl/lv_sdl_mouse.h"
+#include "src/drivers/sdl/lv_sdl_mousewheel.h"
+#include "src/drivers/sdl/lv_sdl_window.h"
+#include "slashvibe_dashboard_lvgl.h"
+#include "sv_system_boot.h"
+#include "slashvibe_dashboard_lvgl_inspection.h"
+#include "slashvibe_dashboard_lvgl_motion_catalog.h"
+#include "sv_system_ota.h"
+#include "slashvibe_dashboard_lvgl_style_catalog.h"
+#include "slashvibe_dashboard_scroll_policy.h"
+#include "slashvibe_sim_capture.h"
+#include "slashvibe_dashboard_lvgl_internal.h"
+#include "slashvibe_sim_scenarios.h"
+#include "slashvibe_voice_aurora_runtime.h"
+#include "slashvibe_ui_fonts.h"
+
+LV_FONT_DECLARE(space_grotesk_500_20);
+LV_FONT_DECLARE(space_grotesk_500_24);
+LV_FONT_DECLARE(space_grotesk_500_26);
+LV_FONT_DECLARE(space_grotesk_500_28);
+LV_FONT_DECLARE(space_grotesk_700_18);
+LV_FONT_DECLARE(space_grotesk_700_20);
+LV_FONT_DECLARE(space_grotesk_700_22);
+LV_FONT_DECLARE(space_grotesk_700_24);
+LV_FONT_DECLARE(space_grotesk_700_28);
+LV_FONT_DECLARE(space_grotesk_700_32);
+LV_FONT_DECLARE(space_grotesk_700_44);
+LV_FONT_DECLARE(space_grotesk_700_52);
+LV_FONT_DECLARE(space_grotesk_500_64);
+LV_FONT_DECLARE(slashvibe_font_space_grotesk_28);
+LV_FONT_DECLARE(slashvibe_font_geist_regular_20);
+LV_FONT_DECLARE(slashvibe_font_geist_regular_24);
+LV_FONT_DECLARE(slashvibe_font_geist_regular_28);
+
+typedef struct {
+    lv_display_t *display;
+    sv_dashboard_lvgl_t *renderer;
+    void *renderer_storage;
+    sv_system_boot_t boot;
+    sv_system_ota_t ota;
+    sv_sim_scenario_t scenario;
+    sv_sim_scenario_kind_t initial_kind;
+    uint32_t now_ms;
+    uint32_t rendered_revision;
+    bool has_rendered_revision;
+    bool paused;
+    bool motion_demo_enabled;
+    bool segment1_enabled;
+    uint32_t segment1_epoch;
+    uint8_t motion_demo_stage;
+    uint32_t motion_demo_deadline_ms;
+    uint8_t metric_demo_step;
+    int8_t scroll_hold_direction;
+    uint32_t scroll_hold_last_ms;
+    uint32_t scroll_hold_remainder_ms;
+    bool scroll_hold_activated;
+    int8_t navigation_hold_direction;
+    uint32_t navigation_next_ms;
+    bool key_was_down[SDL_NUM_SCANCODES];
+    uint8_t voice_level_index;
+    bool key_pressed_pending[SDL_NUM_SCANCODES];
+} simulator_t;
+
+enum {
+    MOTION_DEMO_INITIAL = 0,
+    MOTION_DEMO_FOCUS_1,
+    MOTION_DEMO_FOCUS_2,
+    MOTION_DEMO_FOCUS_3,
+    MOTION_DEMO_READY,
+    MOTION_DEMO_DETAIL,
+    MOTION_DEMO_BACK,
+};
+
+static simulator_t *s_simulator;
+
+/* Retain short taps that SDL can consume between UI frames. The watcher only
+ * queues input; all business and LVGL mutations remain in update_keyboard. */
+static int watch_key_down(void *context, SDL_Event *event)
+{
+    simulator_t *simulator = context;
+    if(event->type == SDL_KEYDOWN && !event->key.repeat &&
+       event->key.keysym.scancode < SDL_NUM_SCANCODES) {
+        simulator->key_pressed_pending[event->key.keysym.scancode] = true;
+    }
+    return 1;
+}
+
+static uint32_t controlled_tick(void)
+{
+    return s_simulator != NULL ? s_simulator->now_ms : 0U;
+}
+
+static bool inspect_renderer(const simulator_t *simulator,
+                             sv_dashboard_lvgl_inspection_t *inspection)
+{
+    return simulator != NULL &&
+           sv_dashboard_lvgl_inspect(simulator->renderer, inspection);
+}
+
+static bool detail_primary_is_visible(
+    const simulator_t *simulator,
+    const sv_dashboard_lvgl_inspection_t *inspection)
+{
+    if(simulator == NULL || inspection == NULL) return false;
+    const sv_detail_interaction_t *interaction =
+        &simulator->scenario.state.detail_interaction;
+    return interaction->document_enabled &&
+           -inspection->detail_track_y >= interaction->document_main_start;
+}
+
+static void present_voice(simulator_t *simulator, const sv_dashboard_render_state_t *state)
+{
+    /* Match P4 lifecycle ordering: suppress before rendering a Boot/OTA frame;
+     * reconcile the newest recording phase before revealing the overlay. */
+    bool suppressed = simulator->boot.active || simulator->ota.active;
+    if(suppressed) slashvibe_voice_aurora_runtime_set_suppressed(true, simulator->now_ms);
+    slashvibe_voice_aurora_runtime_present(state, simulator->now_ms);
+    if(!suppressed) slashvibe_voice_aurora_runtime_set_suppressed(false, simulator->now_ms);
+}
+
+static void render_scenario(simulator_t *simulator)
+{
+    const sv_dashboard_render_state_t *state =
+        sv_sim_scenario_render_state(&simulator->scenario);
+    if(state == NULL) return;
+    if(simulator->has_rendered_revision &&
+       simulator->rendered_revision == state->revision) {
+        sv_dashboard_lvgl_tick(simulator->renderer, simulator->now_ms);
+        present_voice(simulator, state);
+        return;
+    }
+    sv_dashboard_lvgl_render(simulator->renderer, state, simulator->now_ms);
+    if(simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_DIAGNOSTICS) {
+        sv_dashboard_lvgl_render_diagnostics(
+            simulator->renderer,
+            sv_sim_scenario_diagnostics_presentation(&simulator->scenario),
+            simulator->now_ms);
+    }
+    simulator->rendered_revision = state->revision;
+    simulator->has_rendered_revision = true;
+    present_voice(simulator, state);
+}
+
+static bool apply_semantic_input(simulator_t *simulator,
+                                 sv_dashboard_local_input_t input)
+{
+    if(simulator == NULL) return false;
+    sv_dashboard_action_t activity = {
+        .kind = SV_DASHBOARD_ACTION_USER_ACTIVITY,
+        .value.now_ms = simulator->now_ms,
+    };
+    (void)sv_dashboard_reduce(&simulator->scenario.state, &activity);
+    sv_detail_interaction_bounds_t bounds;
+    const sv_detail_interaction_bounds_t *bounds_ptr = NULL;
+    if(simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_DETAIL &&
+       sv_dashboard_lvgl_detail_bounds(simulator->renderer, &bounds)) {
+        bounds_ptr = &bounds;
+    }
+    if(!sv_sim_scenario_apply_input_with_bounds(&simulator->scenario,
+                                                input,
+                                                bounds_ptr)) {
+        return false;
+    }
+    simulator->has_rendered_revision = false;
+    render_scenario(simulator);
+    return true;
+}
+
+static bool apply_detail_scroll_delta(simulator_t *simulator,
+                                      int32_t delta_y)
+{
+    if(simulator == NULL || delta_y == 0 ||
+       simulator->scenario.state.page != SV_DASHBOARD_CORE_PAGE_DETAIL) {
+        return false;
+    }
+    sv_detail_interaction_bounds_t bounds;
+    const sv_detail_interaction_bounds_t *bounds_ptr =
+        sv_dashboard_lvgl_detail_bounds(simulator->renderer, &bounds) ?
+        &bounds : NULL;
+    if(!sv_sim_scenario_apply_detail_scroll_delta(&simulator->scenario,
+                                                  delta_y,
+                                                  bounds_ptr)) {
+        return false;
+    }
+    render_scenario(simulator);
+    return true;
+}
+
+static void update_scroll_hold(simulator_t *simulator)
+{
+    if(simulator == NULL || simulator->scenario.state.page !=
+       SV_DASHBOARD_CORE_PAGE_DETAIL) {
+        simulator->scroll_hold_direction = 0;
+        simulator->scroll_hold_last_ms = 0U;
+        simulator->scroll_hold_remainder_ms = 0U;
+        simulator->scroll_hold_activated = false;
+        return;
+    }
+
+    const Uint8 *keyboard = SDL_GetKeyboardState(NULL);
+    bool up = keyboard[SDL_SCANCODE_UP] != 0;
+    bool down = keyboard[SDL_SCANCODE_DOWN] != 0;
+    int8_t direction = up == down ? 0 : (down ? 1 : -1);
+    if(direction == 0) {
+        int8_t released_direction = simulator->scroll_hold_direction;
+        bool activated = simulator->scroll_hold_activated;
+        simulator->scroll_hold_direction = 0;
+        simulator->scroll_hold_last_ms = 0U;
+        simulator->scroll_hold_remainder_ms = 0U;
+        simulator->scroll_hold_activated = false;
+        if(released_direction != 0 && !activated) {
+            (void)apply_semantic_input(
+                simulator,
+                released_direction > 0 ?
+                    SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN :
+                    SV_DASHBOARD_LOCAL_INPUT_SCROLL_UP);
+        }
+        return;
+    }
+
+    if(simulator->scroll_hold_direction != direction) {
+        simulator->scroll_hold_direction = direction;
+        simulator->scroll_hold_last_ms = simulator->now_ms +
+            SV_DASHBOARD_DETAIL_SCROLL_HOLD_DELAY_MS;
+        simulator->scroll_hold_remainder_ms = 0U;
+        simulator->scroll_hold_activated = false;
+        return;
+    }
+    if((int32_t)(simulator->now_ms - simulator->scroll_hold_last_ms) < 0) {
+        return;
+    }
+
+    uint32_t elapsed_ms = simulator->now_ms - simulator->scroll_hold_last_ms;
+    simulator->scroll_hold_last_ms = simulator->now_ms;
+    simulator->scroll_hold_activated = true;
+    if(elapsed_ms > SV_DASHBOARD_DETAIL_SCROLL_MAX_FRAME_MS) {
+        elapsed_ms = SV_DASHBOARD_DETAIL_SCROLL_MAX_FRAME_MS;
+    }
+    uint64_t scaled = (uint64_t)elapsed_ms *
+                      SV_DASHBOARD_DETAIL_SCROLL_HOLD_SPEED_PX_PER_SEC +
+                      simulator->scroll_hold_remainder_ms;
+    uint32_t delta_y = (uint32_t)(scaled / 1000U);
+    simulator->scroll_hold_remainder_ms = (uint32_t)(scaled % 1000U);
+    if(delta_y == 0U) return;
+    (void)apply_detail_scroll_delta(simulator,
+                                    direction > 0 ? (int32_t)delta_y :
+                                                    -(int32_t)delta_y);
+}
+
+static void handle_semantic_input(sv_dashboard_local_input_t input, void *user_data)
+{
+    simulator_t *simulator = user_data;
+    (void)apply_semantic_input(simulator, input);
+}
+
+static void reset_simulator(simulator_t *simulator,
+                            sv_sim_scenario_kind_t kind)
+{
+    lv_anim_delete_all();
+    simulator->initial_kind = kind;
+    simulator->metric_demo_step = 0U;
+    simulator->has_rendered_revision = false;
+    sv_sim_scenario_reset(&simulator->scenario, kind);
+    sv_dashboard_lvgl_reset_presentation(simulator->renderer);
+    render_scenario(simulator);
+}
+
+static bool advance_metric_demo(simulator_t *simulator)
+{
+    static const struct {
+        int64_t api_primary_milli;
+        int64_t claude_primary_milli;
+        int64_t claude_secondary_milli;
+        sv_app_token_health_t api_health;
+        sv_app_token_health_t claude_health;
+    } steps[] = {
+        {391700, 67000, 12000,
+         SV_APP_TOKEN_HEALTH_HOT, SV_APP_TOKEN_HEALTH_STALE},
+        {284600, 55000, 9000,
+         SV_APP_TOKEN_HEALTH_SAFE, SV_APP_TOKEN_HEALTH_SAFE},
+        {908400, 83000, 47000,
+         SV_APP_TOKEN_HEALTH_HOT, SV_APP_TOKEN_HEALTH_HOT},
+    };
+    if(simulator == NULL) return false;
+    const size_t index = simulator->metric_demo_step %
+        (sizeof(steps) / sizeof(steps[0]));
+    if(!sv_sim_scenario_update_metric(
+           &simulator->scenario, 101U,
+           steps[index].api_primary_milli, 71600,
+           steps[index].api_health) ||
+       !sv_sim_scenario_update_metric(
+           &simulator->scenario, 102U,
+           steps[index].claude_primary_milli,
+           steps[index].claude_secondary_milli,
+           steps[index].claude_health)) {
+        return false;
+    }
+    simulator->metric_demo_step++;
+    simulator->has_rendered_revision = false;
+    render_scenario(simulator);
+    return true;
+}
+
+static void set_motion_demo_title(simulator_t *simulator, const char *stage)
+{
+    if(simulator == NULL || simulator->display == NULL || stage == NULL) return;
+    char title[192];
+    (void)snprintf(title,
+                   sizeof(title),
+                   "SlashVibe Motion Demo - %s | P pause | D manual | R replay",
+                   stage);
+    lv_sdl_window_set_title(simulator->display, title);
+}
+
+static void start_motion_demo(simulator_t *simulator)
+{
+    if(simulator == NULL) return;
+    simulator->motion_demo_enabled = true;
+    simulator->motion_demo_stage = MOTION_DEMO_INITIAL;
+    reset_simulator(simulator, SV_SIM_SCENARIO_MOTION_REFERENCE);
+    if(simulator->segment1_enabled) {
+        simulator->segment1_epoch = simulator->now_ms;
+        simulator->motion_demo_deadline_ms = simulator->now_ms + 2600U;
+        set_motion_demo_title(simulator, "SEGMENT 1 - intro / WORKING");
+        return;
+    }
+    simulator->motion_demo_deadline_ms = simulator->now_ms + 1200U;
+    set_motion_demo_title(simulator, "1/5 LIST - initial WORKING tasks");
+}
+
+static bool start_segment1_manual(simulator_t *simulator)
+{
+    simulator->motion_demo_enabled = false;
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    lv_sdl_window_set_title(simulator->display,
+        "SlashVibe New Page Motion - ALL STATES / MANUAL | Arrows navigate | Enter confirm | Space record | R reset");
+    return true;
+}
+
+static bool segment1_step(simulator_t *simulator)
+{
+    const uint32_t epoch = simulator->segment1_epoch;
+    switch(simulator->motion_demo_stage++) {
+    case 0:
+        if(!sv_sim_scenario_apply_input(&simulator->scenario, SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT) ||
+           !sv_sim_scenario_apply_input(&simulator->scenario, SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT) ||
+           !sv_sim_scenario_segment1_waiting(&simulator->scenario, true)) return false;
+        simulator->has_rendered_revision = false;
+        render_scenario(simulator);
+        simulator->motion_demo_deadline_ms = epoch + 5400;
+        set_motion_demo_title(simulator, "SEGMENT 1 - row 3 / WAITING");
+        break;
+    case 1:
+        if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) return false;
+        /* Simulator fixture starts with A focused. Bind the original document
+         * origin before setting its initial focus. */
+        sv_detail_interaction_bounds_t bounds;
+        if(!sv_dashboard_lvgl_detail_bounds(simulator->renderer, &bounds)) return false;
+        sv_detail_interaction_apply_bounds(&simulator->scenario.state.detail_interaction, &bounds);
+        simulator->scenario.state.detail_interaction.waiting_focus = SV_DETAIL_WAITING_OPTIONS;
+        simulator->scenario.state.detail_interaction.selected_option_index = 0;
+        if(!sv_dashboard_core_present(&simulator->scenario.state, &simulator->scenario.render_state)) return false;
+        simulator->has_rendered_revision = false;
+        render_scenario(simulator);
+        simulator->motion_demo_deadline_ms = epoch + 8200;
+        set_motion_demo_title(simulator, "SEGMENT 1 - detail / A selected");
+        break;
+    case 2:
+        if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN)) return false;
+        simulator->motion_demo_deadline_ms = epoch + 11000;
+        set_motion_demo_title(simulator, "SEGMENT 1 - B selected / document scroll");
+        break;
+    case 3:
+        if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK)) return false;
+        simulator->motion_demo_deadline_ms = epoch + 11200;
+        set_motion_demo_title(simulator, "SEGMENT 1 - return to list");
+        break;
+    case 4:
+        if(!sv_sim_scenario_segment1_waiting(&simulator->scenario, false)) return false;
+        simulator->has_rendered_revision = false;
+        render_scenario(simulator);
+        simulator->motion_demo_deadline_ms = epoch + 14000;
+        set_motion_demo_title(simulator, "SEGMENT 1 - all WORKING");
+        break;
+    default:
+        start_motion_demo(simulator);
+        break;
+    }
+    return true;
+}
+
+static void update_motion_demo(simulator_t *simulator)
+{
+    if(simulator == NULL || !simulator->motion_demo_enabled ||
+       simulator->paused ||
+       (int32_t)(simulator->now_ms - simulator->motion_demo_deadline_ms) < 0) {
+        return;
+    }
+
+    if(simulator->segment1_enabled) {
+        if(!segment1_step(simulator)) {
+            simulator->motion_demo_enabled = false;
+            fprintf(stderr, "segment1 fixture action failed at stage %u\n", simulator->motion_demo_stage);
+            set_motion_demo_title(simulator, "SEGMENT 1 - fixture action FAILED");
+        }
+        return;
+    }
+
+    switch(simulator->motion_demo_stage) {
+    case MOTION_DEMO_INITIAL:
+        (void)apply_semantic_input(
+            simulator, SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT);
+        simulator->motion_demo_stage = MOTION_DEMO_FOCUS_1;
+        simulator->motion_demo_deadline_ms = simulator->now_ms + 850U;
+        set_motion_demo_title(simulator, "2/5 FOCUS - move 1 of 3");
+        break;
+    case MOTION_DEMO_FOCUS_1:
+        (void)apply_semantic_input(
+            simulator, SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT);
+        simulator->motion_demo_stage = MOTION_DEMO_FOCUS_2;
+        simulator->motion_demo_deadline_ms = simulator->now_ms + 850U;
+        set_motion_demo_title(simulator, "2/5 FOCUS - move 2 of 3");
+        break;
+    case MOTION_DEMO_FOCUS_2:
+        (void)apply_semantic_input(
+            simulator, SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT);
+        simulator->motion_demo_stage = MOTION_DEMO_FOCUS_3;
+        simulator->motion_demo_deadline_ms = simulator->now_ms + 1200U;
+        set_motion_demo_title(simulator, "2/5 FOCUS - move 3 of 3");
+        break;
+    case MOTION_DEMO_FOCUS_3:
+        if(sv_sim_scenario_complete_reference_task(&simulator->scenario)) {
+            simulator->has_rendered_revision = false;
+            render_scenario(simulator);
+        }
+        simulator->motion_demo_stage = MOTION_DEMO_READY;
+        simulator->motion_demo_deadline_ms = simulator->now_ms + 1600U;
+        set_motion_demo_title(simulator, "3/5 STATUS - WORKING to READY");
+        break;
+    case MOTION_DEMO_READY:
+        (void)apply_semantic_input(
+            simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL);
+        simulator->motion_demo_stage = MOTION_DEMO_DETAIL;
+        simulator->motion_demo_deadline_ms = simulator->now_ms + 1800U;
+        set_motion_demo_title(simulator, "4/5 PAGE - LIST to DETAIL");
+        break;
+    case MOTION_DEMO_DETAIL:
+        (void)apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK);
+        simulator->motion_demo_stage = MOTION_DEMO_BACK;
+        simulator->motion_demo_deadline_ms = simulator->now_ms + 1800U;
+        set_motion_demo_title(simulator, "5/5 PAGE - DETAIL to LIST");
+        break;
+    case MOTION_DEMO_BACK:
+    default:
+        start_motion_demo(simulator);
+        break;
+    }
+}
+
+static bool key_pressed(const simulator_t *simulator,
+                        const Uint8 *keyboard,
+                        SDL_Scancode key)
+{
+    return simulator->key_pressed_pending[key] ||
+        (keyboard[key] != 0 && !simulator->key_was_down[key]);
+}
+
+static void update_keyboard(simulator_t *simulator)
+{
+    if(simulator == NULL) return;
+    const Uint8 *keyboard = SDL_GetKeyboardState(NULL);
+    if(key_pressed(simulator, keyboard, SDL_SCANCODE_P)) {
+        simulator->paused = !simulator->paused;
+    } else if(key_pressed(simulator, keyboard, SDL_SCANCODE_PERIOD) &&
+              simulator->paused) {
+        simulator->now_ms += 30U;
+    } else if(key_pressed(simulator, keyboard, SDL_SCANCODE_D)) {
+        simulator->motion_demo_enabled = !simulator->motion_demo_enabled;
+        if(simulator->motion_demo_enabled) {
+            start_motion_demo(simulator);
+        } else {
+            lv_sdl_window_set_title(
+                simulator->display,
+                "SlashVibe Motion Demo - MANUAL | D autoplay | R reset");
+        }
+    } else if(key_pressed(simulator, keyboard, SDL_SCANCODE_R)) {
+        if(simulator->motion_demo_enabled) {
+            start_motion_demo(simulator);
+        } else if(simulator->segment1_enabled) {
+            if(!start_segment1_manual(simulator)) {
+                fprintf(stderr, "segment1 manual reset failed\n");
+            }
+        } else {
+            reset_simulator(simulator, simulator->initial_kind);
+        }
+    } else if(key_pressed(simulator, keyboard, SDL_SCANCODE_S)) {
+        if(sv_sim_scenario_open_diagnostics(&simulator->scenario)) {
+            render_scenario(simulator);
+        }
+    } else if(key_pressed(simulator, keyboard, SDL_SCANCODE_T)) {
+        if(sv_sim_scenario_cycle_task_state(&simulator->scenario)) {
+            simulator->has_rendered_revision = false;
+            render_scenario(simulator);
+        }
+    }
+
+    static const struct {
+        SDL_Scancode key;
+        sv_sim_scenario_kind_t kind;
+    } scenario_keys[] = {
+        {SDL_SCANCODE_F1, SV_SIM_SCENARIO_EMPTY},
+        {SDL_SCANCODE_F2, SV_SIM_SCENARIO_LIST},
+        {SDL_SCANCODE_F3, SV_SIM_SCENARIO_ONE_TASK},
+        {SDL_SCANCODE_F4, SV_SIM_SCENARIO_MULTI_TASK},
+        {SDL_SCANCODE_F5, SV_SIM_SCENARIO_DONE},
+        {SDL_SCANCODE_F6, SV_SIM_SCENARIO_WORKING},
+        {SDL_SCANCODE_F7, SV_SIM_SCENARIO_LOADING},
+        {SDL_SCANCODE_F8, SV_SIM_SCENARIO_WORKING_OUTPUT},
+        {SDL_SCANCODE_F9, SV_SIM_SCENARIO_WAITING},
+        {SDL_SCANCODE_F10, SV_SIM_SCENARIO_ERROR},
+        {SDL_SCANCODE_I, SV_SIM_SCENARIO_IDLE},
+        {SDL_SCANCODE_U, SV_SIM_SCENARIO_UNKNOWN},
+        {SDL_SCANCODE_V, SV_SIM_SCENARIO_SPEAKING},
+    };
+    for(size_t index = 0U;
+        index < sizeof(scenario_keys) / sizeof(scenario_keys[0]);
+        ++index) {
+        if(key_pressed(simulator, keyboard, scenario_keys[index].key)) {
+            reset_simulator(simulator, scenario_keys[index].kind);
+        }
+    }
+
+    if(key_pressed(simulator, keyboard, SDL_SCANCODE_SPACE)) {
+        const bool recording = slashvibe_voice_aurora_requested(
+            sv_sim_scenario_render_state(&simulator->scenario));
+        if(sv_sim_scenario_set_voice_phase(&simulator->scenario,
+            recording ? SV_HOST_VOICE_NONE : SV_HOST_VOICE_RECORDING)) {
+            simulator->has_rendered_revision = false;
+            render_scenario(simulator);
+        }
+    }
+    if(key_pressed(simulator, keyboard, SDL_SCANCODE_G)) {
+        simulator->voice_level_index = (simulator->voice_level_index + 1U) % 4U;
+    }
+    static const float voice_levels[] = {0.0f, 0.3f, 0.65f, 1.0f};
+    slashvibe_voice_aurora_runtime_set_audio_level(voice_levels[simulator->voice_level_index]);
+
+    if(key_pressed(simulator, keyboard, SDL_SCANCODE_M)) {
+        (void)advance_metric_demo(simulator);
+    }
+
+
+    sv_dashboard_local_input_t input;
+    bool has_input = false;
+    bool detail = simulator->scenario.state.page ==
+                  SV_DASHBOARD_CORE_PAGE_DETAIL;
+    if(key_pressed(simulator, keyboard, SDL_SCANCODE_LEFT) ||
+       key_pressed(simulator, keyboard, SDL_SCANCODE_ESCAPE)) {
+        input = SV_DASHBOARD_LOCAL_INPUT_BACK;
+        has_input = true;
+    } else if(key_pressed(simulator, keyboard, SDL_SCANCODE_RIGHT)) {
+        input = detail ? SV_DASHBOARD_LOCAL_INPUT_DETAIL_RIGHT :
+                         SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL;
+        has_input = true;
+    } else if(key_pressed(simulator, keyboard, SDL_SCANCODE_RETURN) ||
+              key_pressed(simulator, keyboard, SDL_SCANCODE_KP_ENTER)) {
+        input = SV_DASHBOARD_LOCAL_INPUT_ACTIVATE;
+        has_input = true;
+    }
+    if(has_input) (void)apply_semantic_input(simulator, input);
+
+    int8_t navigation_direction = detail ||
+        keyboard[SDL_SCANCODE_UP] == keyboard[SDL_SCANCODE_DOWN] ? 0 :
+        (keyboard[SDL_SCANCODE_DOWN] != 0 ? 1 : -1);
+    if(navigation_direction != simulator->navigation_hold_direction) {
+        simulator->navigation_hold_direction = navigation_direction;
+        simulator->navigation_next_ms = simulator->now_ms +
+                                        SV_DASHBOARD_NAV_HOLD_DELAY_MS;
+        if(navigation_direction != 0) {
+            (void)apply_semantic_input(
+                simulator,
+                navigation_direction > 0 ?
+                    SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT :
+                    SV_DASHBOARD_LOCAL_INPUT_FOCUS_PREV);
+        }
+    } else if(navigation_direction != 0 &&
+              (int32_t)(simulator->now_ms -
+                        simulator->navigation_next_ms) >= 0) {
+        (void)apply_semantic_input(
+            simulator,
+            navigation_direction > 0 ?
+                SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT :
+                SV_DASHBOARD_LOCAL_INPUT_FOCUS_PREV);
+        simulator->navigation_next_ms = simulator->now_ms +
+                                        SV_DASHBOARD_NAV_HOLD_REPEAT_MS;
+    }
+
+    for(size_t index = 0U; index < SDL_NUM_SCANCODES; ++index) {
+        simulator->key_was_down[index] = keyboard[index] != 0;
+        simulator->key_pressed_pending[index] = false;
+    }
+}
+
+static void pump_at(simulator_t *simulator, uint32_t now_ms)
+{
+    simulator->now_ms = now_ms;
+    render_scenario(simulator);
+    for(unsigned i = 0U; i < 3U; ++i) {
+        (void)lv_timer_handler();
+    }
+    lv_refr_now(simulator->display);
+}
+
+static void render_interactive_frame(simulator_t *simulator)
+{
+    if(simulator == NULL) return;
+    render_scenario(simulator);
+    (void)lv_timer_handler();
+}
+
+static bool validate_interactive_motion_progression(simulator_t *simulator)
+{
+    if(simulator == NULL) return false;
+
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    pump_at(simulator, simulator->now_ms + 1200U);
+
+    sv_dashboard_lvgl_inspection_t before = {0};
+    if(!inspect_renderer(simulator, &before) || before.task_count < 2U ||
+       !apply_semantic_input(simulator,
+                             SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT)) {
+        return false;
+    }
+
+    pump_at(simulator, simulator->now_ms);
+    sv_dashboard_lvgl_inspection_t started = {0};
+    int32_t target_y = before.selection_frame.y +
+        before.row_marker[1].y - before.row_marker[0].y;
+    bool animate = !simulator->renderer->config.reduced_motion;
+    if(!inspect_renderer(simulator, &started) ||
+       started.selection_transfer_active != animate ||
+       started.selection_frame.y != (animate ? before.selection_frame.y : target_y)) {
+        return false;
+    }
+
+    for(uint32_t elapsed_ms = 0U;
+        elapsed_ms < SV_DASHBOARD_MOTION_SELECTION_TRANSFER_MS;
+        elapsed_ms += 5U) {
+        simulator->now_ms += 5U;
+        render_interactive_frame(simulator);
+    }
+
+    sv_dashboard_lvgl_inspection_t settled = {0};
+    return inspect_renderer(simulator, &settled) &&
+           !settled.selection_transfer_active &&
+           settled.selection_frame.y == target_y &&
+           settled.row_focus_mix_q16[0] == 0U &&
+           settled.row_focus_mix_q16[1] == 65535U &&
+           settled.selection_color_rgb != before.selection_color_rgb;
+}
+
+static bool capture_frame(simulator_t *simulator,
+                          const char *directory,
+                          const char *sequence,
+                          uint32_t time_ms)
+{
+    char path[512];
+    int length = snprintf(path,
+                          sizeof(path),
+                          "%s/%s-%03" PRIu32 ".bmp",
+                          directory,
+                          sequence,
+                          time_ms);
+    if(length <= 0 || (size_t)length >= sizeof(path)) return false;
+    uint64_t digest = sv_dashboard_lvgl_digest(simulator->renderer);
+    printf("sequence=%s t=%" PRIu32 " digest=%016" PRIx64 "\n",
+           sequence,
+           time_ms,
+           digest);
+    bool captured = sv_sim_capture_bmp(simulator->display, path);
+    if(!captured) {
+        fprintf(stderr, "capture failed for %s: %s\n", path, SDL_GetError());
+    }
+    return captured;
+}
+
+static bool run_waiting_selection_keyframes(simulator_t *simulator,
+                                            const char *directory);
+
+static bool run_sequence(simulator_t *simulator,
+                         const char *directory,
+                         const char *name,
+                         sv_dashboard_local_input_t input,
+                         unsigned focus_steps_before)
+{
+    static const uint32_t standard_times[] = {
+        0U, 40U, 80U, 120U, 160U, 240U, 320U,
+    };
+    static const uint32_t page_times[] = {
+        0U, 30U, 60U, 90U, 120U, 180U, 220U, 240U,
+    };
+    const uint32_t *times = standard_times;
+    size_t time_count = sizeof(standard_times) / sizeof(standard_times[0]);
+    if(input == SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL) {
+        times = page_times;
+        time_count = sizeof(page_times) / sizeof(page_times[0]);
+    }
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    pump_at(simulator, simulator->now_ms + 1200U);
+    for(unsigned i = 0U; i < focus_steps_before; ++i) {
+        (void)apply_semantic_input(simulator,
+                                   SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT);
+        pump_at(simulator,
+                simulator->now_ms +
+                    SV_DASHBOARD_MOTION_SELECTION_TRANSFER_MS);
+    }
+    bool verify_selection_transfer =
+        input == SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT &&
+        focus_steps_before == 0U;
+    sv_dashboard_lvgl_inspection_t before = {0};
+    if(verify_selection_transfer &&
+       !inspect_renderer(simulator, &before)) return false;
+    int32_t previous_selection_y = before.selection_frame.y;
+    int32_t target_selection_y = previous_selection_y +
+        before.row_marker[1].y - before.row_marker[0].y;
+    uint16_t previous_source_mix = before.row_focus_mix_q16[0];
+    uint16_t previous_target_mix = before.row_focus_mix_q16[1];
+    uint32_t source_selection_color = before.selection_color_rgb;
+    uint32_t base = simulator->now_ms;
+    (void)apply_semantic_input(simulator, input);
+    for(size_t i = 0U; i < time_count; ++i) {
+        pump_at(simulator, base + times[i]);
+        if(verify_selection_transfer) {
+            sv_dashboard_lvgl_inspection_t inspection;
+            if(!inspect_renderer(simulator, &inspection)) return false;
+            if(!simulator->renderer->config.reduced_motion &&
+               times[i] < SV_DASHBOARD_MOTION_SELECTION_TRANSFER_MS) {
+                if(!inspection.selection_transfer_active ||
+                   inspection.selection_frame.y < previous_selection_y ||
+                   inspection.selection_frame.y >= target_selection_y ||
+                   inspection.row_focus_mix_q16[0] > previous_source_mix ||
+                   inspection.row_focus_mix_q16[1] < previous_target_mix) {
+                    return false;
+                }
+            } else if(inspection.selection_transfer_active ||
+                      inspection.selection_frame.y != target_selection_y ||
+                      inspection.row_focus_mix_q16[0] != 0U ||
+                      inspection.row_focus_mix_q16[1] != 65535U ||
+                      inspection.selection_color_rgb ==
+                          source_selection_color) {
+                return false;
+            }
+            previous_selection_y = inspection.selection_frame.y;
+            previous_source_mix = inspection.row_focus_mix_q16[0];
+            previous_target_mix = inspection.row_focus_mix_q16[1];
+        }
+        if(!capture_frame(simulator, directory, name, times[i])) return false;
+    }
+    return true;
+}
+
+static bool run_back_sequence(simulator_t *simulator, const char *directory)
+{
+    static const uint32_t times[] = {
+        0U, 30U, 60U, 90U, 120U, 180U, 220U, 240U,
+    };
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    pump_at(simulator, simulator->now_ms + 220U);
+    (void)apply_semantic_input(simulator,
+                               SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL);
+    pump_at(simulator, simulator->now_ms + 240U);
+    uint32_t base = simulator->now_ms;
+    (void)apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK);
+    for(size_t i = 0U; i < sizeof(times) / sizeof(times[0]); ++i) {
+        pump_at(simulator, base + times[i]);
+        if(!capture_frame(simulator,
+                          directory,
+                          "page-back",
+                          times[i])) return false;
+    }
+    return true;
+}
+
+static bool run_motion_reference_capture(simulator_t *simulator,
+                                         const char *directory)
+{
+    static const uint32_t status_times[] = {
+        0U, 80U, 160U, 240U, 320U, 480U,
+    };
+    static const uint32_t enter_times[] = {
+        0U, 60U, 120U, 180U, 240U, SV_DASHBOARD_MOTION_DETAIL_ENTER_MS,
+    };
+    static const uint32_t exit_times[] = {
+        0U, 60U, 120U, 180U, 240U, SV_DASHBOARD_MOTION_DETAIL_EXIT_MS,
+    };
+    if(simulator == NULL || directory == NULL ||
+       !sv_sim_capture_prepare_directory(directory)) return false;
+
+    reset_simulator(simulator, SV_SIM_SCENARIO_MOTION_REFERENCE);
+    pump_at(simulator, simulator->now_ms + 320U);
+    if(simulator->scenario.state.focus_task_id != 1001U ||
+       !capture_frame(simulator, directory,
+                      "reference-list-initial", 0U)) return false;
+
+    for(uint8_t step = 0U; step < 3U; ++step) {
+        if(!apply_semantic_input(simulator,
+                                 SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT)) {
+            return false;
+        }
+        pump_at(simulator,
+                simulator->now_ms +
+                    SV_DASHBOARD_MOTION_SELECTION_TRANSFER_MS);
+    }
+    if(simulator->scenario.state.focus_task_id != 1004U ||
+       !capture_frame(simulator, directory,
+                      "reference-list-focused-working", 0U)) return false;
+
+    uint32_t status_base = simulator->now_ms;
+    if(!sv_sim_scenario_complete_reference_task(&simulator->scenario)) {
+        return false;
+    }
+    simulator->has_rendered_revision = false;
+    for(size_t index = 0U;
+        index < sizeof(status_times) / sizeof(status_times[0]);
+        ++index) {
+        pump_at(simulator, status_base + status_times[index]);
+        if(!capture_frame(simulator, directory,
+                          "reference-status-ready",
+                          status_times[index])) return false;
+    }
+    sv_dashboard_lvgl_inspection_t inspection;
+    if(!inspect_renderer(simulator, &inspection)) return false;
+    if(simulator->scenario.state.focus_task_id != 1004U ||
+       inspection.logical_controller_count != 0U ||
+       inspection.periodic_controller_count != 0U ||
+       inspection.animated_node_count != 0U) {
+        fprintf(stderr,
+                "motion reference did not settle after status: task=%" PRIu64
+                " logical=%u periodic=%u nodes=%u\n",
+                simulator->scenario.state.focus_task_id,
+                (unsigned)inspection.logical_controller_count,
+                (unsigned)inspection.periodic_controller_count,
+                (unsigned)inspection.animated_node_count);
+        return false;
+    }
+
+    uint32_t detail_base = simulator->now_ms;
+    if(!apply_semantic_input(simulator,
+                             SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) {
+        return false;
+    }
+    for(size_t index = 0U;
+        index < sizeof(enter_times) / sizeof(enter_times[0]);
+        ++index) {
+        pump_at(simulator, detail_base + enter_times[index]);
+        if(!capture_frame(simulator, directory,
+                          "reference-page-detail",
+                          enter_times[index])) return false;
+    }
+    if(simulator->scenario.state.page != SV_DASHBOARD_CORE_PAGE_DETAIL ||
+       simulator->scenario.state.detail_task_id != 1004U) return false;
+
+    uint32_t back_base = simulator->now_ms;
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK)) {
+        return false;
+    }
+    for(size_t index = 0U;
+        index < sizeof(exit_times) / sizeof(exit_times[0]);
+        ++index) {
+        pump_at(simulator, back_base + exit_times[index]);
+        if(!capture_frame(simulator, directory,
+                          "reference-page-back",
+                          exit_times[index])) return false;
+    }
+    if(!inspect_renderer(simulator, &inspection)) return false;
+    bool settled =
+        simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_LIST &&
+        simulator->scenario.state.focus_task_id == 1004U &&
+        inspection.logical_controller_count == 0U &&
+        inspection.periodic_controller_count == 0U &&
+        inspection.animated_node_count == 0U;
+    if(!settled) {
+        fprintf(stderr,
+                "motion reference did not settle after back: page=%u task=%"
+                PRIu64 " logical=%u periodic=%u nodes=%u\n",
+                (unsigned)simulator->scenario.state.page,
+                simulator->scenario.state.focus_task_id,
+                (unsigned)inspection.logical_controller_count,
+                (unsigned)inspection.periodic_controller_count,
+                (unsigned)inspection.animated_node_count);
+    }
+    return settled &&
+           run_waiting_selection_keyframes(simulator, directory);
+}
+
+static bool capture_empty_working_detail(simulator_t *simulator,
+                                         const char *directory)
+{
+    reset_simulator(simulator, SV_SIM_SCENARIO_LOADING);
+    pump_at(simulator, simulator->now_ms + 1200U);
+    uint32_t base = simulator->now_ms;
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) return false;
+
+    const sv_dashboard_lvgl_detail_page_t *page = &simulator->renderer->detail;
+    static const uint32_t times[] = {SV_DASHBOARD_MOTION_DETAIL_ENTER_MS, 3264U};
+    for(size_t i = 0U; i < sizeof(times) / sizeof(times[0]); ++i) {
+        pump_at(simulator, base + times[i]);
+        if(!lv_obj_is_visible(page->working_section_header.root) ||
+           lv_obj_is_visible(page->main_steps.root) ||
+           lv_obj_is_visible(page->current_spinner) ||
+           lv_obj_is_visible(page->body) ||
+           !capture_frame(simulator, directory, "empty-working", times[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool capture_diagnostics(simulator_t *simulator, const char *directory)
+{
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    if(!sv_sim_scenario_open_diagnostics(&simulator->scenario)) return false;
+    render_scenario(simulator);
+    pump_at(simulator, simulator->now_ms + 320U);
+    if(!capture_frame(simulator, directory, "diagnostics", 320U)) return false;
+    return apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK) &&
+           simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_LIST;
+}
+
+static bool settle_detail(simulator_t *simulator,
+                          sv_sim_scenario_kind_t kind)
+{
+    reset_simulator(simulator, kind);
+    pump_at(simulator, simulator->now_ms + 220U);
+    if(!apply_semantic_input(simulator,
+                             SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) {
+        return false;
+    }
+    pump_at(simulator, simulator->now_ms + 220U);
+    if(simulator->scenario.state.page != SV_DASHBOARD_CORE_PAGE_DETAIL) {
+        return false;
+    }
+    sv_detail_interaction_bounds_t bounds;
+    if(!sv_dashboard_lvgl_detail_bounds(simulator->renderer, &bounds)) {
+        return false;
+    }
+    sv_dashboard_action_t bounds_changed =
+        sv_dashboard_action_detail_bounds_changed(bounds);
+    if(!sv_dashboard_reduce(&simulator->scenario.state, &bounds_changed) ||
+       !sv_dashboard_core_present(&simulator->scenario.state,
+                                  &simulator->scenario.render_state)) {
+        return false;
+    }
+    simulator->has_rendered_revision = false;
+    render_scenario(simulator);
+    return true;
+}
+
+static bool run_detail_scroll_sequence(simulator_t *simulator,
+                                       const char *directory,
+                                       const char *name,
+                                       bool toward_bottom)
+{
+    static const uint32_t times[] = {0U, 30U, 60U, 90U, 120U, 180U, 220U};
+    if(!settle_detail(simulator, SV_SIM_SCENARIO_MULTI_TASK)) return false;
+    if(!toward_bottom) {
+        (void)apply_semantic_input(simulator,
+                                   SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN);
+        pump_at(simulator, simulator->now_ms + 220U);
+    }
+
+    (void)apply_semantic_input(
+        simulator,
+        toward_bottom ? SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN :
+                        SV_DASHBOARD_LOCAL_INPUT_SCROLL_UP);
+    uint32_t base = simulator->now_ms;
+    for(size_t i = 0U; i < sizeof(times) / sizeof(times[0]); ++i) {
+        pump_at(simulator, base + times[i]);
+        if(!capture_frame(simulator, directory, name, times[i])) return false;
+    }
+    return true;
+}
+
+static bool run_detail_scroll_hold_sequence(simulator_t *simulator,
+                                            const char *directory)
+{
+    static const uint32_t times[] = {0U, 50U, 100U};
+    if(!settle_detail(simulator, SV_SIM_SCENARIO_DONE)) return false;
+    sv_dashboard_lvgl_inspection_t inspection;
+    if(!inspect_renderer(simulator, &inspection)) return false;
+    int32_t header_y = inspection.detail_header_title.y;
+    int32_t initial_track_y = inspection.detail_track_y;
+    int32_t previous_track_y = initial_track_y;
+    uint32_t base = simulator->now_ms;
+    uint32_t previous = 0U;
+    for(size_t index = 0U; index < sizeof(times) / sizeof(times[0]); ++index) {
+        uint32_t elapsed = times[index];
+        uint32_t delta = ((elapsed - previous) *
+                          SV_DASHBOARD_DETAIL_SCROLL_HOLD_SPEED_PX_PER_SEC) /
+                         1000U;
+        int32_t scroll_before =
+            simulator->scenario.state.detail_interaction.document_scroll_y;
+        if(delta > 0U &&
+           !apply_detail_scroll_delta(simulator, (int32_t)delta)) {
+            return false;
+        }
+        pump_at(simulator, base + elapsed);
+        if(!inspect_renderer(simulator, &inspection)) return false;
+        int32_t scroll_after =
+            simulator->scenario.state.detail_interaction.document_scroll_y;
+        if((delta == 0U && scroll_after != scroll_before) ||
+           (delta > 0U && scroll_after <= scroll_before) ||
+           inspection.detail_track_y > initial_track_y ||
+           inspection.detail_track_y > previous_track_y ||
+           inspection.detail_header_title.y != header_y) {
+            fprintf(stderr,
+                    "detail hold t=%u scroll=%ld/%ld track=%ld initial=%ld "
+                    "previous=%ld header=%ld/%ld\n",
+                    (unsigned)elapsed,
+                    (long)scroll_after,
+                    (long)scroll_before,
+                    (long)inspection.detail_track_y,
+                    (long)initial_track_y,
+                    (long)previous_track_y,
+                    (long)inspection.detail_header_title.y,
+                    (long)header_y);
+            return false;
+        }
+        if(!capture_frame(simulator,
+                          directory,
+                          "detail-scroll-hold",
+                          elapsed)) {
+            return false;
+        }
+        previous_track_y = inspection.detail_track_y;
+        previous = elapsed;
+    }
+    return true;
+}
+
+static bool capture_detail_fixture(simulator_t *simulator,
+                                   const char *directory,
+                                   sv_sim_scenario_kind_t kind)
+{
+    char sequence[64];
+    int length = snprintf(sequence,
+                          sizeof(sequence),
+                          "detail-%s",
+                          sv_sim_scenario_name(kind));
+    if(length <= 0 || (size_t)length >= sizeof(sequence)) return false;
+    if(!settle_detail(simulator, kind)) return false;
+    if(!capture_frame(simulator, directory, sequence, 220U)) return false;
+    if(kind != SV_SIM_SCENARIO_WAITING) return true;
+
+    for(unsigned step = 0U; step < 8U; ++step) {
+        if(simulator->scenario.state.detail_interaction.waiting_focus ==
+           SV_DETAIL_WAITING_OPTIONS) {
+            break;
+        }
+        if(!apply_semantic_input(simulator,
+                                 SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN)) {
+            return false;
+        }
+        pump_at(simulator, simulator->now_ms + 220U);
+    }
+    if(simulator->scenario.state.detail_interaction.waiting_focus !=
+       SV_DETAIL_WAITING_OPTIONS) {
+        return false;
+    }
+    return capture_frame(simulator,
+                         directory,
+                         "detail-waiting-selected",
+                         220U);
+}
+
+static bool run_waiting_selection_keyframes(simulator_t *simulator,
+                                            const char *directory)
+{
+    static const uint32_t times[] = {0U, 55U, 110U, 165U, 220U};
+    if(!settle_detail(simulator, SV_SIM_SCENARIO_WAITING)) return false;
+    for(unsigned step = 0U; step < 8U; ++step) {
+        if(simulator->scenario.state.detail_interaction.waiting_focus ==
+           SV_DETAIL_WAITING_OPTIONS) {
+            break;
+        }
+        if(!apply_semantic_input(simulator,
+                                 SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN)) {
+            return false;
+        }
+        pump_at(simulator, simulator->now_ms + 220U);
+    }
+    sv_dashboard_lvgl_inspection_t inspection = {0};
+    if(simulator->scenario.state.detail_interaction.waiting_focus !=
+           SV_DETAIL_WAITING_OPTIONS ||
+       !inspect_renderer(simulator, &inspection) ||
+       simulator->renderer->staggered_motion.selection_active ||
+       !capture_frame(simulator,
+                      directory,
+                      "waiting-focus-a",
+                      0U)) {
+        return false;
+    }
+
+    const sv_dashboard_lvgl_detail_page_t *page = &simulator->renderer->detail;
+    lv_obj_t *source_glow = page->waiting_option_glow[0].root;
+    lv_obj_t *target_glow = page->waiting_option_glow[1].root;
+    const int32_t track_y = inspection.detail_track_y;
+    const int32_t thumb_y = inspection.detail_scrollbar_thumb_y;
+    const uint64_t initial_option_id = inspection.detail_waiting_selected_option_id;
+    if(inspection.detail_waiting_selected_option_index != 0U ||
+       lv_obj_get_style_opa(source_glow, 0) != LV_OPA_COVER ||
+       lv_obj_get_style_opa(target_glow, 0) != LV_OPA_TRANSP ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN)) {
+        return false;
+    }
+
+    uint32_t base = simulator->now_ms;
+    lv_opa_t previous_source = LV_OPA_COVER;
+    lv_opa_t previous_target = LV_OPA_TRANSP;
+    for(size_t index = 0U; index < sizeof(times) / sizeof(times[0]); ++index) {
+        uint32_t elapsed = times[index];
+        pump_at(simulator, base + elapsed);
+        if(!inspect_renderer(simulator, &inspection) ||
+           inspection.detail_waiting_selected_option_index != 1U ||
+           inspection.detail_waiting_selected_option_id == initial_option_id ||
+           inspection.detail_track_y != track_y ||
+           inspection.detail_scrollbar_thumb_y != thumb_y) {
+            fprintf(stderr, "waiting focus or document position mismatch at %u ms\n", (unsigned)elapsed);
+            return false;
+        }
+
+        /* The highlights of each option are fixed at their respective lines. During the A-B cross-gradient, the document does not move. */
+        lv_opa_t source = lv_obj_get_style_opa(source_glow, 0);
+        lv_opa_t target = lv_obj_get_style_opa(target_glow, 0);
+        bool moving = !simulator->renderer->config.reduced_motion &&
+            elapsed < SV_DASHBOARD_MOTION_WAITING_SELECTION_MS;
+        if(simulator->renderer->staggered_motion.selection_active != moving ||
+           (moving && elapsed == 0U && (source != LV_OPA_COVER || target != LV_OPA_TRANSP)) ||
+           (moving && elapsed > 0U && (source >= previous_source || target <= previous_target ||
+                                      source == LV_OPA_TRANSP || target == LV_OPA_COVER)) ||
+           (!moving && (source != LV_OPA_TRANSP || target != LV_OPA_COVER))) {
+            fprintf(stderr, "waiting selection at %u ms: A=%u B=%u active=%u\n",
+                    (unsigned)elapsed, (unsigned)source, (unsigned)target,
+                    simulator->renderer->staggered_motion.selection_active);
+            return false;
+        }
+        if(!capture_frame(simulator, directory, "waiting-focus-b", elapsed)) return false;
+        previous_source = source;
+        previous_target = target;
+    }
+    return true;
+}
+
+static bool select_waiting_option(simulator_t *simulator,
+                                  uint8_t target_index)
+{
+    if(simulator == NULL) return false;
+    for(unsigned step = 0U; step < 8U &&
+        simulator->scenario.state.detail_interaction.waiting_focus !=
+            SV_DETAIL_WAITING_OPTIONS;
+        ++step) {
+        if(!apply_semantic_input(simulator,
+                                 SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN)) {
+            return false;
+        }
+        pump_at(simulator, simulator->now_ms +
+                           SV_DASHBOARD_MOTION_WAITING_SELECTION_MS);
+    }
+    for(unsigned step = 0U; step < 8U; ++step) {
+        sv_dashboard_lvgl_inspection_t inspection;
+        if(!inspect_renderer(simulator, &inspection)) return false;
+        if(inspection.detail_waiting_selected_option_index == target_index) {
+            return true;
+        }
+        sv_dashboard_local_input_t input =
+            inspection.detail_waiting_selected_option_index < target_index ?
+                SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN :
+                SV_DASHBOARD_LOCAL_INPUT_SCROLL_UP;
+        if(!apply_semantic_input(simulator, input)) return false;
+        pump_at(simulator, simulator->now_ms +
+                           SV_DASHBOARD_MOTION_WAITING_SELECTION_MS);
+    }
+    return false;
+}
+
+static bool capture_waiting_question_transition(
+    simulator_t *simulator,
+    const char *directory,
+    const char *sequence,
+    uint64_t source_waiting_id,
+    uint64_t target_waiting_id,
+    int8_t direction)
+{
+    static const uint32_t times[] = {0U, 80U, 140U, 200U, 270U, 340U};
+    const uint32_t base = simulator->now_ms;
+    uint64_t previous_bound = source_waiting_id;
+    uint8_t bind_count = 0U;
+    for(size_t index = 0U; index < sizeof(times) / sizeof(times[0]); ++index) {
+        const uint32_t elapsed = times[index];
+        pump_at(simulator, base + elapsed);
+        sv_dashboard_lvgl_inspection_t inspection;
+        if(!inspect_renderer(simulator, &inspection)) return false;
+        const bool should_be_active = elapsed < 340U;
+        const uint64_t expected_bound = elapsed < 200U ?
+            source_waiting_id : target_waiting_id;
+        if(inspection.detail_waiting_content_active != should_be_active ||
+           inspection.detail_waiting_content_bound_id != expected_bound ||
+           inspection.detail_waiting_content_target_id != target_waiting_id ||
+           inspection.detail_waiting_content_direction != direction ||
+           !detail_primary_is_visible(simulator, &inspection) ||
+           inspection.logical_controller_count >
+               SV_DASHBOARD_MOTION_MAX_LOGICAL_CONTROLLERS ||
+           inspection.animated_node_count >
+               SV_DASHBOARD_MOTION_MAX_ANIMATED_NODES) {
+            fprintf(stderr,
+                    "%s t=%u active=%u bound=%" PRIu64 "/%" PRIu64
+                    " target=%" PRIu64 "/%" PRIu64 " direction=%d/%d\n",
+                    sequence, (unsigned)elapsed,
+                    inspection.detail_waiting_content_active,
+                    inspection.detail_waiting_content_bound_id,
+                    expected_bound,
+                    inspection.detail_waiting_content_target_id,
+                    target_waiting_id,
+                    inspection.detail_waiting_content_direction,
+                    direction);
+            return false;
+        }
+        if(inspection.detail_waiting_content_bound_id != previous_bound) {
+            if(elapsed != 200U) return false;
+            previous_bound = inspection.detail_waiting_content_bound_id;
+            bind_count++;
+        }
+        if(elapsed == 140U &&
+           inspection.detail_waiting_content_y * direction >= 0) return false;
+        if(elapsed == 200U &&
+           (inspection.detail_waiting_content_y !=
+                direction * SV_DASHBOARD_MOTION_WAITING_TRANSLATION_PX ||
+            inspection.detail_waiting_content_opa != LV_OPA_TRANSP)) {
+            return false;
+        }
+        if(elapsed == 270U &&
+           (inspection.detail_waiting_content_y * direction <= 0 ||
+            inspection.detail_waiting_content_y * direction >=
+                SV_DASHBOARD_MOTION_WAITING_TRANSLATION_PX ||
+            inspection.detail_waiting_content_opa <= LV_OPA_TRANSP ||
+            inspection.detail_waiting_content_opa >= LV_OPA_COVER)) {
+            return false;
+        }
+        if(elapsed == 340U &&
+           (inspection.detail_waiting_content_y != 0 ||
+            inspection.detail_waiting_content_opa != LV_OPA_COVER)) {
+            return false;
+        }
+        if(!capture_frame(simulator, directory, sequence, elapsed)) return false;
+    }
+    return bind_count == 1U;
+}
+
+static bool capture_waiting_completion_transition(
+    simulator_t *simulator,
+    const char *directory)
+{
+    static const uint32_t times[] = {
+        0U, 302U, 377U, 452U, 552U, 652U,
+    };
+    const uint32_t base = simulator->now_ms;
+    for(size_t index = 0U; index < sizeof(times) / sizeof(times[0]); ++index) {
+        const uint32_t elapsed = times[index];
+        pump_at(simulator, base + elapsed);
+        sv_dashboard_lvgl_inspection_t inspection;
+        if(!inspect_renderer(simulator, &inspection)) return false;
+        const bool should_be_active = elapsed < 652U;
+        if(inspection.detail_content_transition_active != should_be_active ||
+           inspection.detail_waiting_content_active ||
+           !detail_primary_is_visible(simulator, &inspection) ||
+           inspection.logical_controller_count >
+               SV_DASHBOARD_MOTION_MAX_LOGICAL_CONTROLLERS ||
+           inspection.animated_node_count >
+               SV_DASHBOARD_MOTION_MAX_ANIMATED_NODES) {
+            fprintf(stderr,
+                    "waiting-complete t=%u content=%u phase=%u waiting=%u\n",
+                    (unsigned)elapsed,
+                    inspection.detail_content_transition_active,
+                    inspection.detail_content_transition_phase,
+                    inspection.detail_waiting_content_active);
+            return false;
+        }
+        if(elapsed < 452U &&
+           inspection.detail_waiting_content_bound_id != 2201U) return false;
+        if(elapsed >= 452U &&
+           inspection.detail_waiting_content_bound_id != 0U) return false;
+        if(!capture_frame(simulator, directory,
+                          "waiting-complete", elapsed)) return false;
+    }
+    return simulator->scenario.waiting_stage == SV_SIM_WAITING_COMPLETED &&
+           simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_DETAIL;
+}
+
+static bool run_waiting_flow_capture(simulator_t *simulator,
+                                     const char *directory)
+{
+    if(simulator == NULL || directory == NULL ||
+       !sv_sim_capture_prepare_directory(directory) ||
+       !settle_detail(simulator, SV_SIM_SCENARIO_WAITING) ||
+       !select_waiting_option(simulator, 1U) ||
+       !apply_semantic_input(simulator,
+                             SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       !capture_waiting_question_transition(
+           simulator, directory, "waiting-forward", 2101U, 2201U, 1) ||
+       !select_waiting_option(simulator, 0U) ||
+       !apply_semantic_input(simulator,
+                             SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       !capture_waiting_question_transition(
+           simulator, directory, "waiting-back", 2201U, 2101U, -1) ||
+       !select_waiting_option(simulator, 0U) ||
+       !apply_semantic_input(simulator,
+                             SV_DASHBOARD_LOCAL_INPUT_ACTIVATE)) {
+        return false;
+    }
+    pump_at(simulator, simulator->now_ms + 340U);
+    if(simulator->scenario.waiting_stage !=
+           SV_SIM_WAITING_QUESTION_AFTERNOON ||
+       !select_waiting_option(simulator, 1U) ||
+       !apply_semantic_input(simulator,
+                             SV_DASHBOARD_LOCAL_INPUT_ACTIVATE)) {
+        return false;
+    }
+    return capture_waiting_completion_transition(simulator, directory);
+}
+
+static bool capture_token_roll_sequence(
+    simulator_t *simulator,
+    const char *directory,
+    const char *sequence,
+    uint64_t token_id,
+    int64_t primary_milli,
+    int64_t secondary_milli,
+    uint8_t expected_role,
+    uint8_t expected_slots)
+{
+    static const uint32_t times[] = {0U, 85U, 170U, 190U, 210U, 230U};
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    /* The entrance animation will preempt the indicator micro-animations. The numerical changes will be announced only after the list is ready. */
+    const uint32_t intro_start = simulator->now_ms;
+    while(!simulator->renderer->mission_board.intro_completed) {
+        if(simulator->now_ms - intro_start >= 2000U) {
+            fprintf(stderr, "%s: mission board intro did not settle\n", sequence);
+            return false;
+        }
+        pump_at(simulator, simulator->now_ms + 16U);
+    }
+    const sv_app_metric_t *metric = NULL;
+    for(uint8_t index = 0U;
+        index < simulator->scenario.state.workspace.metric_count;
+        ++index) {
+        if(simulator->scenario.state.workspace.metrics[index].token_id ==
+           token_id) {
+            metric = &simulator->scenario.state.workspace.metrics[index];
+            break;
+        }
+    }
+    if(metric == NULL ||
+       !sv_sim_scenario_update_metric(
+           &simulator->scenario, token_id, primary_milli, secondary_milli,
+           metric->health)) return false;
+    simulator->has_rendered_revision = false;
+    const uint32_t base = simulator->now_ms;
+    const uint32_t total_ms = SV_DASHBOARD_MOTION_NUMERIC_ROLL_MS +
+        (uint32_t)(expected_slots - 1U) *
+            SV_DASHBOARD_MOTION_NUMERIC_STAGGER_MS;
+    for(size_t index = 0U; index < sizeof(times) / sizeof(times[0]); ++index) {
+        const uint32_t elapsed = times[index];
+        pump_at(simulator, base + elapsed);
+        sv_dashboard_lvgl_inspection_t inspection;
+        if(!inspect_renderer(simulator, &inspection)) return false;
+        const bool expected_active = elapsed < total_ms;
+        if(inspection.numeric_roll_active != expected_active ||
+           (expected_active &&
+            (inspection.numeric_roll_token_id != token_id ||
+             inspection.numeric_roll_value_role != expected_role ||
+             inspection.numeric_roll_changed_slot_count != expected_slots ||
+             inspection.numeric_roll_glyph_node_count !=
+                 expected_slots * 2U)) ||
+           inspection.logical_controller_count >
+               SV_DASHBOARD_MOTION_MAX_LOGICAL_CONTROLLERS ||
+           inspection.animated_node_count >
+               SV_DASHBOARD_MOTION_MAX_ANIMATED_NODES) {
+            fprintf(stderr,
+                    "%s t=%u active=%u/%u token=%" PRIu64
+                    " role=%u slots=%u nodes=%u\n",
+                    sequence, (unsigned)elapsed,
+                    inspection.numeric_roll_active, expected_active,
+                    inspection.numeric_roll_token_id,
+                    inspection.numeric_roll_value_role,
+                    inspection.numeric_roll_changed_slot_count,
+                    inspection.numeric_roll_glyph_node_count);
+            return false;
+        }
+        if(!capture_frame(simulator, directory, sequence, elapsed)) return false;
+    }
+    return true;
+}
+
+static bool run_token_roll_capture(simulator_t *simulator,
+                                   const char *directory)
+{
+    return simulator != NULL && directory != NULL &&
+        sv_sim_capture_prepare_directory(directory) &&
+        capture_token_roll_sequence(
+            simulator, directory, "token-api", 101U, 391700, 71600,
+            0U, 4U) &&
+        capture_token_roll_sequence(
+            simulator, directory, "token-5h", 102U, 67000, 9000,
+            0U, 2U) &&
+        capture_token_roll_sequence(
+            simulator, directory, "token-7d", 102U, 55000, 12000,
+            1U, 2U);
+}
+
+static bool run_detail_top_boundary_capture_suite(simulator_t *simulator,
+                                      const char *directory,
+                                      sv_sim_scenario_kind_t kind,
+                                      const char *prefix)
+{
+    if(!settle_detail(simulator, kind)) return false;
+    (void)apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_UP);
+    pump_at(simulator, simulator->now_ms + 220U);
+    const sv_detail_interaction_t *interaction = &simulator->scenario.state.detail_interaction;
+    if(interaction->page != SV_DETAIL_PAGE_MAIN || interaction->document_has_history ||
+       interaction->document_scroll_y != 0 ||
+       !lv_obj_has_flag(simulator->renderer->detail.history_content, LV_OBJ_FLAG_HIDDEN)) return false;
+    char name[64];
+    int length = snprintf(name, sizeof(name), "%s-detail-top", prefix);
+    return length > 0 && (size_t)length < sizeof(name) &&
+        capture_frame(simulator, directory, name, 220U);
+}
+
+static bool run_working_scroll_header_capture_suite(
+    simulator_t *simulator,
+    const char *directory)
+{
+    if(!settle_detail(simulator, SV_SIM_SCENARIO_WORKING)) return false;
+    sv_dashboard_lvgl_inspection_t inspection;
+    if(!inspect_renderer(simulator, &inspection)) return false;
+    int32_t header_y = inspection.detail_header_title.y;
+    int32_t scrollbar_y = inspection.detail_scrollbar.y;
+    int32_t section_y = inspection.detail_scroll_section_header.y;
+    int32_t section_meta_y = inspection.detail_scroll_section_meta.y;
+    int32_t track_y = inspection.detail_track_y;
+    if(!capture_frame(simulator, directory, "working-scroll-top", 220U)) {
+        return false;
+    }
+    if(!apply_detail_scroll_delta(simulator, 96)) return false;
+    uint32_t scroll_base = simulator->now_ms;
+    pump_at(simulator, scroll_base + 90U);
+    if(!inspect_renderer(simulator, &inspection) ||
+       inspection.detail_header_title.y != header_y ||
+       inspection.detail_scrollbar.y != scrollbar_y ||
+       inspection.detail_scroll_section_header.y - section_y !=
+           inspection.detail_track_y - track_y ||
+       inspection.detail_scroll_section_meta.y - section_meta_y !=
+           inspection.detail_track_y - track_y) {
+        return false;
+    }
+    if(!capture_frame(simulator, directory, "working-scroll-middle", 90U)) {
+        return false;
+    }
+    pump_at(simulator, scroll_base + 220U);
+    return capture_frame(simulator, directory, "working-scroll-end", 220U);
+}
+
+static bool run_list_voice_capture_suite(simulator_t *simulator, const char *directory)
+{
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    pump_at(simulator, simulator->now_ms + 220);
+    if(!capture_frame(simulator, directory, "list-before-recording", 0)) return false;
+    if(!sv_sim_scenario_set_voice_phase(&simulator->scenario, SV_HOST_VOICE_RECORDING)) return false;
+    render_scenario(simulator);
+    uint32_t started = simulator->now_ms;
+    static const uint32_t times[] = {0, 212, 800, 1600};
+    for(unsigned i = 0; i < sizeof(times) / sizeof(times[0]); ++i) {
+        pump_at(simulator, started + times[i]);
+        if(!capture_frame(simulator, directory, "list-recording-start", times[i])) return false;
+    }
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) return false;
+    pump_at(simulator, simulator->now_ms + 220);
+    if(!capture_frame(simulator, directory, "list-recording-enter-detail", 0)) return false;
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK)) return false;
+    pump_at(simulator, simulator->now_ms + 220);
+    if(!sv_sim_scenario_set_voice_phase(&simulator->scenario, SV_HOST_VOICE_NONE)) return false;
+    render_scenario(simulator);
+    pump_at(simulator, simulator->now_ms + 220);
+    if(!capture_frame(simulator, directory, "list-recording-stopped", 0)) return false;
+    reset_simulator(simulator, SV_SIM_SCENARIO_EMPTY);
+    if(!sv_sim_scenario_set_voice_phase(&simulator->scenario, SV_HOST_VOICE_RECORDING)) return false;
+    render_scenario(simulator);
+    pump_at(simulator, simulator->now_ms + 1650);
+    return capture_frame(simulator, directory, "empty-list-recording", 0);
+}
+
+static bool run_voice_capture_suite(simulator_t *simulator,
+                                    const char *directory)
+{
+    static const struct {
+        sv_host_voice_phase_t phase;
+        const char *name;
+    } phases[] = {
+        {SV_HOST_VOICE_RECORDING, "voice-recording"},
+        {SV_HOST_VOICE_TRANSCRIBING, "voice-transcribing"},
+        {SV_HOST_VOICE_TRANSCRIPT_READY, "voice-transcript-ready"},
+        {SV_HOST_VOICE_FAILED, "voice-failed"},
+    };
+    if(!settle_detail(simulator, SV_SIM_SCENARIO_SPEAKING)) return false;
+    if(!sv_sim_scenario_set_voice_phase(&simulator->scenario, SV_HOST_VOICE_NONE)) return false;
+    render_scenario(simulator);
+    pump_at(simulator, simulator->now_ms + 220U);
+    if(!capture_frame(simulator, directory, "beam-before-recording", 0U)) return false;
+    for(size_t index = 0U; index < sizeof(phases) / sizeof(phases[0]); ++index) {
+        if(!sv_sim_scenario_set_voice_phase(&simulator->scenario,
+                                            phases[index].phase)) {
+            return false;
+        }
+        const sv_dashboard_render_state_t *state =
+            sv_sim_scenario_render_state(&simulator->scenario);
+        if(state == NULL || state->detail_index >= state->workspace.count ||
+           !state->workspace.voice_overlay.present ||
+           state->workspace.voice_overlay.target_task_id !=
+               state->detail_task_id ||
+           state->workspace.voice_overlay.phase != phases[index].phase) {
+            return false;
+        }
+        render_scenario(simulator);
+        if(index == 0) {
+            const uint32_t started = simulator->now_ms;
+            static const uint32_t samples[] = {0, 100, 212, 352, 800, 1600};
+            for(unsigned i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
+                pump_at(simulator, started + samples[i]);
+                if(!capture_frame(simulator, directory, "beam-recording-start", samples[i])) return false;
+            }
+            slashvibe_voice_aurora_runtime_set_audio_level(1.0f);
+            pump_at(simulator, started + 2500);
+            if(!capture_frame(simulator, directory, "beam-recording-loud", 2500)) return false;
+        }
+        pump_at(simulator, simulator->now_ms + 220U);
+        if(!capture_frame(simulator, directory, phases[index].name, 220U)) {
+            return false;
+        }
+    }
+    if(!sv_sim_scenario_set_voice_phase(&simulator->scenario,
+                                        SV_HOST_VOICE_NONE)) {
+        return false;
+    }
+    render_scenario(simulator);
+    pump_at(simulator, simulator->now_ms + 220U);
+    const sv_dashboard_render_state_t *state =
+        sv_sim_scenario_render_state(&simulator->scenario);
+    sv_dashboard_lvgl_inspection_t inspection;
+    return inspect_renderer(simulator, &inspection) &&
+           state != NULL && state->detail_index < state->workspace.count &&
+           !state->workspace.voice_overlay.present &&
+           inspection.detail_surface ==
+               SV_DASHBOARD_LVGL_INSPECTION_DETAIL_MAIN &&
+           run_list_voice_capture_suite(simulator, directory);
+}
+
+static bool capture_fixture(simulator_t *simulator,
+                            const char *directory,
+                            sv_sim_scenario_kind_t kind)
+{
+    char sequence[64];
+    int length = snprintf(sequence,
+                          sizeof(sequence),
+                          "fixture-%s",
+                          sv_sim_scenario_name(kind));
+    if(length <= 0 || (size_t)length >= sizeof(sequence)) return false;
+    reset_simulator(simulator, kind);
+    pump_at(simulator, simulator->now_ms + 220U);
+    return capture_frame(simulator, directory, sequence, 0U);
+}
+
+static bool run_boot_capture_suite(simulator_t *simulator,
+                                   const char *directory)
+{
+    static const uint32_t reveal_times[] = {
+        0U, 300U, 599U, 600U, 1000U, 1399U, 1400U,
+    };
+    static const uint32_t exit_times[] = {
+        0U, 150U, 299U, 300U, 450U, 599U, 600U,
+    };
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    uint32_t base = simulator->now_ms;
+    const sv_system_boot_presentation_t presentation = {0};
+    if(!sv_system_boot_show(&simulator->boot,
+                                    &presentation,
+                                    base)) {
+        return false;
+    }
+    for(size_t index = 0U;
+        index < sizeof(reveal_times) / sizeof(reveal_times[0]);
+        ++index) {
+        uint32_t elapsed = reveal_times[index];
+        sv_system_boot_step(&simulator->boot, base + elapsed);
+        pump_at(simulator, base + elapsed);
+        if(!capture_frame(simulator,
+                          directory,
+                          "boot-wordmark",
+                          elapsed)) {
+            return false;
+        }
+    }
+
+    sv_system_boot_request_exit(&simulator->boot, base + 1400U);
+    for(size_t index = 0U;
+        index < sizeof(exit_times) / sizeof(exit_times[0]);
+        ++index) {
+        uint32_t elapsed = exit_times[index];
+        sv_system_boot_step(&simulator->boot,
+                                    base + 1400U + elapsed);
+        pump_at(simulator, base + 1400U + elapsed);
+        if(!capture_frame(simulator,
+                          directory,
+                          "boot-handoff",
+                          elapsed)) {
+            return false;
+        }
+    }
+    return sv_system_boot_is_complete(&simulator->boot);
+}
+
+static bool run_ota_capture_suite(simulator_t *simulator,
+                                  const char *directory)
+{
+    static const struct {
+        const char *name;
+        sv_system_ota_presentation_t presentation;
+    } states[] = {
+        {
+            .name = "ota-receiving-0",
+            .presentation = {
+                .phase = SV_SYSTEM_OTA_RECEIVING,
+                .partition = "ota_1",
+                .expected_size = 4U * 1024U * 1024U,
+                .written = 0U,
+            },
+        },
+        {
+            .name = "ota-receiving-mid",
+            .presentation = {
+                .phase = SV_SYSTEM_OTA_RECEIVING,
+                .partition = "ota_1",
+                .expected_size = 4U * 1024U * 1024U,
+                .written = 2U * 1024U * 1024U,
+            },
+        },
+        {
+            .name = "ota-ready",
+            .presentation = {
+                .phase = SV_SYSTEM_OTA_READY_TO_RESTART,
+                .partition = "ota_1",
+                .expected_size = 4U * 1024U * 1024U,
+                .written = 4U * 1024U * 1024U,
+            },
+        },
+        {
+            .name = "ota-checking-health",
+            .presentation = {
+                .phase = SV_SYSTEM_OTA_CHECKING_HEALTH,
+            },
+        },
+        {
+            .name = "ota-cancelled",
+            .presentation = {
+                .phase = SV_SYSTEM_OTA_CANCELLED,
+                .partition = "ota_1",
+                .expected_size = 4U * 1024U * 1024U,
+                .written = 2U * 1024U * 1024U,
+            },
+        },
+    };
+
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    pump_at(simulator, simulator->now_ms + 220U);
+    for(size_t index = 0U; index < sizeof(states) / sizeof(states[0]); ++index) {
+        if(!sv_system_ota_render(&simulator->ota,
+                                         &states[index].presentation)) {
+            return false;
+        }
+        pump_at(simulator, simulator->now_ms + 30U);
+        if(!capture_frame(simulator,
+                          directory,
+                          states[index].name,
+                          0U)) {
+            return false;
+        }
+    }
+    sv_system_ota_hide(&simulator->ota);
+    return true;
+}
+
+static bool validate_mission_marker_geometry(simulator_t *simulator)
+{
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    pump_at(simulator, simulator->now_ms + 1200U);
+    sv_dashboard_lvgl_inspection_t inspection;
+    if(!inspect_renderer(simulator, &inspection)) return false;
+    for(uint8_t index = 0U;
+        index < SV_DASHBOARD_LVGL_VISIBLE_ROWS;
+        ++index) {
+        const sv_dashboard_lvgl_rect_t *marker =
+            &inspection.row_marker[index];
+        int32_t center_x = marker->x + marker->width / 2;
+        int32_t center_y = marker->y + marker->height / 2;
+        int32_t expected_center_x = SV_DASHBOARD_LVGL_ROW_X +
+            SV_DASHBOARD_LVGL_ROW_MARKER_CENTER_X;
+        int32_t expected_center_y = SV_DASHBOARD_LVGL_LIST_Y +
+            SV_DASHBOARD_LVGL_ROW_Y +
+            (int32_t)index * SV_DASHBOARD_LVGL_ROW_STEP +
+            SV_DASHBOARD_LVGL_ROW_MARKER_CENTER_Y;
+        if(center_x != expected_center_x || center_y != expected_center_y) {
+            fprintf(stderr,
+                    "marker geometry mismatch at row %u: actual=(%ld,%ld) expected=(%ld,%ld)\n",
+                    (unsigned)index,
+                    (long)center_x,
+                    (long)center_y,
+                    (long)expected_center_x,
+                    (long)expected_center_y);
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool validate_detail_geometry(simulator_t *simulator)
+{
+    if(!settle_detail(simulator, SV_SIM_SCENARIO_DONE)) return false;
+    sv_dashboard_lvgl_inspection_t inspection;
+    if(!inspect_renderer(simulator, &inspection)) return false;
+    int32_t marker_center_x = inspection.detail_header_marker.x +
+                              inspection.detail_header_marker.width / 2;
+    int32_t marker_center_y = inspection.detail_header_marker.y +
+                              inspection.detail_header_marker.height / 2;
+    if(marker_center_x != 32 || marker_center_y != SV_DASHBOARD_LVGL_HEADER_H / 2) {
+        fprintf(stderr,
+                "detail marker geometry mismatch: (%ld,%ld)\n",
+                (long)marker_center_x,
+                (long)marker_center_y);
+        return false;
+    }
+
+    if(!settle_detail(simulator, SV_SIM_SCENARIO_WORKING)) return false;
+    if(!inspect_renderer(simulator, &inspection)) return false;
+    if(simulator->scenario.state.detail_interaction.document_has_history ||
+       simulator->scenario.state.detail_interaction.document_main_start != 0 ||
+       !lv_obj_has_flag(simulator->renderer->detail.history_content, LV_OBJ_FLAG_HIDDEN)) {
+        fprintf(stderr, "History must not occupy space above Primary\n");
+        return false;
+    }
+    return true;
+}
+
+static bool run_capture_suite(simulator_t *simulator,
+                              const char *directory,
+                              sv_sim_scenario_kind_t fixture_kind)
+{
+    if(!sv_sim_capture_prepare_directory(directory)) return false;
+    if(!validate_interactive_motion_progression(simulator)) return false;
+    if(!validate_mission_marker_geometry(simulator)) return false;
+    if(!validate_detail_geometry(simulator)) return false;
+    if(!run_boot_capture_suite(simulator, directory)) return false;
+    if(!run_ota_capture_suite(simulator, directory)) return false;
+    if(!capture_fixture(simulator, directory, fixture_kind)) return false;
+    if(!capture_detail_fixture(simulator, directory, SV_SIM_SCENARIO_DONE)) {
+        return false;
+    }
+    if(!capture_detail_fixture(simulator, directory, SV_SIM_SCENARIO_WORKING)) {
+        return false;
+    }
+    if(!capture_detail_fixture(simulator, directory, SV_SIM_SCENARIO_LOADING)) {
+        return false;
+    }
+    if(!capture_detail_fixture(simulator,
+                               directory,
+                               SV_SIM_SCENARIO_WORKING_OUTPUT)) {
+        return false;
+    }
+    if(!capture_detail_fixture(simulator, directory, SV_SIM_SCENARIO_WAITING)) {
+        return false;
+    }
+    if(!capture_detail_fixture(simulator, directory, SV_SIM_SCENARIO_ERROR)) {
+        return false;
+    }
+    if(!capture_detail_fixture(simulator, directory, SV_SIM_SCENARIO_IDLE)) {
+        return false;
+    }
+    if(!capture_detail_fixture(simulator, directory, SV_SIM_SCENARIO_UNKNOWN)) {
+        return false;
+    }
+    if(!run_detail_top_boundary_capture_suite(simulator,
+                                  directory,
+                                  SV_SIM_SCENARIO_WORKING,
+                                  "working")) return false;
+    if(!run_detail_top_boundary_capture_suite(simulator,
+                                  directory,
+                                  SV_SIM_SCENARIO_DONE,
+                                  "done")) return false;
+    if(!run_working_scroll_header_capture_suite(simulator, directory)) {
+        return false;
+    }
+    if(!run_voice_capture_suite(simulator, directory)) return false;
+    if(!run_sequence(simulator,
+                     directory,
+                     "focus-next",
+                     SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT,
+                     0U)) return false;
+    if(!run_sequence(simulator,
+                     directory,
+                     "focus-working",
+                     SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT,
+                     1U)) return false;
+    if(!run_sequence(simulator,
+                     directory,
+                     "list-scroll",
+                     SV_DASHBOARD_LOCAL_INPUT_FOCUS_NEXT,
+                     3U)) return false;
+    if(!run_sequence(simulator,
+                     directory,
+                     "page-detail",
+                     SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL,
+                     0U)) return false;
+    if(!run_sequence(simulator,
+                     directory,
+                     "page-detail-working",
+                     SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL,
+                     2U)) return false;
+    if(!capture_empty_working_detail(simulator, directory)) return false;
+    if(!run_back_sequence(simulator, directory)) return false;
+    if(!capture_diagnostics(simulator, directory)) return false;
+    if(!run_detail_scroll_sequence(simulator,
+                                   directory,
+                                   "detail-scroll-down",
+                                   true)) return false;
+    if(!run_detail_scroll_sequence(simulator,
+                                   directory,
+                                   "detail-scroll-up",
+                                   false)) return false;
+    return run_detail_scroll_hold_sequence(simulator, directory);
+}
+
+/* Only the original content should be used to cover each detail: the content/font remains unchanged, and the fade-in for groups and the fade-out for the main text are consistent. */
+static bool page_motion_failure(const char *name, int line)
+{
+    fprintf(stderr, "%s: motion matrix failed at line %d\n", name, line);
+    return false;
+}
+
+static bool header_center_matches(lv_obj_t *object, lv_obj_t *bar, int32_t height)
+{
+    lv_area_t object_area, bar_area;
+    lv_obj_get_coords(object, &object_area);
+    lv_obj_get_coords(bar, &bar_area);
+    int32_t error = 2 * (object_area.y1 - bar_area.y1) + height - lv_obj_get_height(bar);
+    return error >= -1 && error <= 1;
+}
+
+/* The icon file should have a white space around the asymmetric background: Verify the actual color pattern, rather than using a 40px image frame. */
+static bool provider_icon_is_centered(lv_obj_t *image, lv_obj_t *bar)
+{
+    const lv_image_dsc_t *source = lv_image_get_src(image);
+    if(source == NULL || source->header.cf != LV_COLOR_FORMAT_ARGB8888) return false;
+    int32_t top = source->header.h, bottom = -1;
+    uint32_t stride = source->header.stride ? source->header.stride : source->header.w * 4U;
+    for(uint32_t y = 0; y < source->header.h; ++y) {
+        for(uint32_t x = 0; x < source->header.w; ++x) {
+            const uint8_t *pixel = source->data + y * stride + x * 4;
+            uint8_t low = pixel[0], high = pixel[0];
+            for(unsigned c = 1; c < 3; ++c) {
+                if(pixel[c] < low) low = pixel[c];
+                if(pixel[c] > high) high = pixel[c];
+            }
+            if(pixel[3] > 32 && high - low > 24) {
+                if((int32_t)y < top) top = y;
+                if((int32_t)y > bottom) bottom = y;
+            }
+        }
+    }
+    if(bottom < top) return false;
+    lv_area_t image_area, bar_area;
+    lv_obj_get_coords(image, &image_area);
+    lv_obj_get_coords(bar, &bar_area);
+    int32_t error = 2 * (image_area.y1 - bar_area.y1) + top + bottom -
+        (lv_obj_get_height(bar) - 1);
+    if(error < -1 || error > 1) {
+        fprintf(stderr, "provider icon visible-center offset: %ld half-pixels\n", (long)error);
+        return false;
+    }
+    return true;
+}
+
+/* Simulate P4 facade calls: The render parameter is a temporary snapshot, which only ticks once and does not depend on the simulator's post-processing. */
+static bool check_shared_motion_lifecycle(simulator_t *simulator)
+{
+    reset_simulator(simulator, SV_SIM_SCENARIO_WAITING);
+    pump_at(simulator, simulator->now_ms + 1200);
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) return false;
+    pump_at(simulator, simulator->now_ms + 240);
+    sv_dashboard_lvgl_t *r = simulator->renderer;
+    sv_dashboard_lvgl_stop_animations(r);
+    int32_t stopped[10];
+    memcpy(stopped, r->staggered_motion.value, sizeof(stopped));
+    sv_dashboard_lvgl_tick(r, simulator->now_ms + 20);
+    if(sv_dashboard_page_motion_controllers(&r->staggered_motion) != 0 ||
+       memcmp(stopped, r->staggered_motion.value, sizeof(stopped)) != 0) return false;
+    sv_dashboard_render_state_t temporary = simulator->scenario.render_state;
+    sv_dashboard_lvgl_render(r, &temporary, simulator->now_ms + 30);
+    if(memcmp(stopped, r->staggered_motion.value, sizeof(stopped)) != 0) return false;
+    int32_t cached_scroll = r->staggered_motion.document_scroll_y;
+    temporary.detail_interaction.document_scroll_y = 123456;
+    temporary.detail_index = UINT8_MAX;
+    sv_dashboard_lvgl_tick(r, simulator->now_ms + 40);
+    if(r->staggered_motion.document_scroll_y != cached_scroll) return false;
+    sv_dashboard_lvgl_render_diagnostics(r, &simulator->scenario.diagnostics_presentation,
+                                         simulator->now_ms + 50);
+    sv_dashboard_lvgl_tick(r, simulator->now_ms + 60);
+    if(!lv_obj_has_flag(r->detail_cover, LV_OBJ_FLAG_HIDDEN) ||
+       sv_dashboard_page_motion_controllers(&r->staggered_motion) != 0) return false;
+    puts("shared P4 motion: stop/resume, temporary snapshot lifetime, Diagnostics interruption PASS");
+    return true;
+}
+
+static void count_page_motion_invalidations(lv_event_t *event)
+{
+    ++*(size_t *)lv_event_get_user_data(event);
+}
+
+static bool check_page_motion_regressions(simulator_t *simulator)
+{
+    bool ok = true;
+    reset_simulator(simulator, SV_SIM_SCENARIO_WAITING);
+    pump_at(simulator, simulator->now_ms + 1200);
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) return false;
+    pump_at(simulator, simulator->now_ms + 1200);
+    sv_dashboard_lvgl_t *r = simulator->renderer;
+    size_t invalidations = 0;
+    uint32_t event_index = lv_display_get_event_count(simulator->display);
+    lv_display_add_event_cb(simulator->display, count_page_motion_invalidations,
+                            LV_EVENT_INVALIDATE_AREA, &invalidations);
+    /* Advance the page controller individually, excluding periodic animations such as the status light sphere. */
+    for(unsigned i = 0; i < 10; ++i) {
+        sv_dashboard_page_motion_present(&r->staggered_motion, r, NULL,
+                                          simulator->now_ms + i * 20);
+        lv_obj_update_layout(r->root);
+    }
+    lv_display_delete_event(simulator->display, event_index);
+    printf("waiting settled page controller invalidations: %zu (expected 0)\n", invalidations);
+    ok = invalidations == 0;
+
+    /* When the selection box is switching back, return: Exiting only changes the page appearance, without continuing to play the internal animations. */
+    for(unsigned step = 0; step < 3 && !r->staggered_motion.selection_active; ++step) {
+        if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN)) return false;
+        pump_at(simulator, simulator->now_ms + 50);
+    }
+    if(!r->config.reduced_motion && !r->staggered_motion.selection_active) return false;
+    int32_t selection_before[4];
+    memcpy(selection_before, r->staggered_motion.selection_value, sizeof(selection_before));
+    uint64_t outgoing_task_id = r->detail.task_id;
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK)) return false;
+    pump_at(simulator, simulator->now_ms + 60);
+    ok = ok && !r->staggered_motion.selection_active &&
+        memcmp(selection_before, r->staggered_motion.selection_value, sizeof(selection_before)) == 0;
+    if(!r->config.reduced_motion) {
+        sv_dashboard_render_state_t refresh = simulator->scenario.render_state;
+        refresh.revision++;
+        sv_dashboard_lvgl_render(r, &refresh, simulator->now_ms);
+        ok = ok && r->detail.task_id == outgoing_task_id &&
+            memcmp(selection_before, r->staggered_motion.selection_value, sizeof(selection_before)) == 0;
+    }
+    printf("Waiting exit retains selection and outgoing content: %s\n", ok ? "PASS" : "FAIL");
+
+    reset_simulator(simulator, SV_SIM_SCENARIO_DONE);
+    pump_at(simulator, simulator->now_ms + 1200);
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) return false;
+    pump_at(simulator, simulator->now_ms + 1200);
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN)) return false;
+    pump_at(simulator, simulator->now_ms + 700);
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK)) return false;
+    pump_at(simulator, simulator->now_ms + 60);
+    int32_t before = lv_obj_get_y(r->detail.track);
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) return false;
+    pump_at(simulator, simulator->now_ms);
+    int32_t after = lv_obj_get_y(r->detail.track);
+    if(!r->config.reduced_motion) {
+        printf("Primary exit reversal document y: %ld -> %ld (expected continuous)\n",
+               (long)before, (long)after);
+        ok = ok && before == after;
+    }
+    pump_at(simulator, simulator->now_ms + 1200);
+    /* OPEN_DETAIL Back to Primary; the default interaction state is not enabled yet. document_scroll_y */
+    lv_area_t main_area, viewport_area;
+    lv_obj_get_coords(r->detail.main_content, &main_area);
+    lv_obj_get_coords(r->detail.viewport, &viewport_area);
+    printf("reopened Primary top: %ld, viewport top: %ld\n",
+           (long)main_area.y1, (long)viewport_area.y1);
+    ok = ok && main_area.y1 == viewport_area.y1;
+    printf("page motion regressions: %s\n", ok ? "PASS" : "FAIL");
+    return ok;
+}
+
+static bool check_all_page_motion(simulator_t *simulator, const char *directory)
+{
+    static const sv_sim_scenario_kind_t kinds[] = {
+        SV_SIM_SCENARIO_WAITING, SV_SIM_SCENARIO_DONE, SV_SIM_SCENARIO_WORKING,
+        SV_SIM_SCENARIO_LOADING, SV_SIM_SCENARIO_WORKING_OUTPUT,
+        SV_SIM_SCENARIO_ERROR, SV_SIM_SCENARIO_IDLE, SV_SIM_SCENARIO_UNKNOWN,
+    };
+    simulator->motion_demo_enabled = false;
+    for(unsigned k = 0; k < sizeof(kinds)/sizeof(kinds[0]); ++k) {
+        const char *name = sv_sim_scenario_name(kinds[k]);
+        reset_simulator(simulator, kinds[k]);
+        pump_at(simulator, simulator->now_ms + 1200);
+        for(unsigned i = 0; i < 2; ++i) {
+            sv_dashboard_lvgl_provider_card_t *card = &simulator->renderer->mission_board.provider_cards[i];
+            if(lv_obj_is_visible(card->image) && !provider_icon_is_centered(card->image,
+                simulator->renderer->mission_board.header_scrim)) return page_motion_failure(name, __LINE__);
+            lv_obj_t *labels[] = {card->name, card->primary_roll.base, card->support_primary, card->secondary_roll.base};
+            for(unsigned j = 0; j < 4; ++j) {
+                if(lv_obj_is_visible(labels[j]) && !header_center_matches(labels[j],
+                    simulator->renderer->mission_board.header_scrim,
+                    lv_font_get_line_height(lv_obj_get_style_text_font(labels[j], 0)))) {
+                    fprintf(stderr, "%s: list font line is not centered\n", name);
+                    return false;
+                }
+            }
+        }
+        if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) return page_motion_failure(name, __LINE__);
+        sv_dashboard_lvgl_detail_page_t *p = &simulator->renderer->detail;
+        lv_obj_t *body = !lv_obj_has_flag(p->waiting_question, LV_OBJ_FLAG_HIDDEN) ? p->waiting_question :
+            !lv_obj_has_flag(p->main_steps.root, LV_OBJ_FLAG_HIDDEN) ? p->main_steps.root :
+            !lv_obj_has_flag(p->current_step, LV_OBJ_FLAG_HIDDEN) ? p->current_step : p->body;
+        const lv_font_t *body_font = lv_obj_get_style_text_font(p->body, 0);
+        const lv_font_t *header_font = p->header_title_roll.font;
+        char saved_body[sizeof(p->body_text)];
+        memcpy(saved_body, p->body_text, sizeof(saved_body));
+        sv_dashboard_state_t domain = simulator->scenario.state;
+        uint32_t start = simulator->now_ms;
+        char sequence[80];
+        snprintf(sequence, sizeof(sequence), "%s-enter", name);
+        for(uint32_t t = 0; t <= 800; t += 40) {
+            pump_at(simulator, start + t);
+            if(simulator->renderer->logical_controller_count > SV_DASHBOARD_MOTION_MAX_LOGICAL_CONTROLLERS ||
+               simulator->renderer->animated_node_count > SV_DASHBOARD_PAGE_MOTION_MAX_NODES) {
+                fprintf(stderr, "%s: motion bounds exceeded controllers=%u nodes=%u\n", name,
+                    simulator->renderer->logical_controller_count, simulator->renderer->animated_node_count);
+                return false;
+            }
+            if(!header_center_matches(p->header_title_roll.current, p->header_root,
+                    lv_font_get_line_height(p->header_title_roll.font)) ||
+               !header_center_matches(p->header_marker.root, p->header_root,
+                    lv_obj_get_height(p->header_marker.root))) {
+                fprintf(stderr, "%s: detail font line or status orb is not centered\n", name);
+                return false;
+            }
+            if(lv_obj_get_height(simulator->renderer->mission_board.header_scrim) != SV_DASHBOARD_LVGL_HEADER_H ||
+               lv_obj_get_height(p->header_root) != SV_DASHBOARD_LVGL_HEADER_H ||
+               lv_obj_get_y(p->viewport) != SV_DASHBOARD_LVGL_HEADER_H ||
+               memcmp(&domain, &simulator->scenario.state, sizeof(domain)) != 0 ||
+               memcmp(saved_body, p->body_text, sizeof(saved_body)) != 0 ||
+               lv_obj_get_style_text_font(p->body, 0) != body_font ||
+               p->header_title_roll.font != header_font) {
+                fprintf(stderr, "%s: presentation changed content/font/domain\n", name);
+                return page_motion_failure(name, __LINE__);
+            }
+            if(!simulator->renderer->config.reduced_motion && (t == 160 || t == 240)) {
+                lv_opa_t heading_opa = lv_obj_get_style_opa(p->working_section_header.root, 0);
+                lv_opa_t body_opa = lv_obj_get_style_opa(body, 0);
+                if(heading_opa <= body_opa || heading_opa == 0 || body_opa == LV_OPA_COVER ||
+                   lv_obj_get_style_translate_x(body, 0) <= 0 ||
+                   lv_obj_get_x(simulator->renderer->detail_cover) != 0) {
+                    fprintf(stderr, "%s: missing staggered fade/translation at %u (header=%u body=%u)\n",
+                        name, t, heading_opa, body_opa);
+                    return page_motion_failure(name, __LINE__);
+                }
+            }
+            if(t == SV_DASHBOARD_MOTION_DETAIL_ENTER_MS &&
+               (lv_obj_get_style_opa(p->working_section_header.root, 0) != LV_OPA_COVER ||
+                lv_obj_get_style_opa(body, 0) != LV_OPA_COVER ||
+                lv_obj_get_style_translate_x(body, 0) != 0 ||
+                simulator->renderer->staggered_motion.transition_active)) {
+                return page_motion_failure(name, __LINE__);
+            }
+            if(directory != NULL && !capture_frame(simulator, directory, sequence, t)) return page_motion_failure(name, __LINE__);
+        }
+        if(lv_obj_get_style_opa(body, 0) != LV_OPA_COVER || lv_obj_get_style_translate_x(body, 0) != 0) return page_motion_failure(name, __LINE__);
+        (void)apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_UP);
+        pump_at(simulator, simulator->now_ms + 700);
+        if(simulator->scenario.state.detail_interaction.page != SV_DETAIL_PAGE_MAIN ||
+           simulator->scenario.state.detail_interaction.document_has_history ||
+           simulator->scenario.state.detail_interaction.document_scroll_y != 0 ||
+           !lv_obj_has_flag(p->history_content, LV_OBJ_FLAG_HIDDEN)) return page_motion_failure(name, __LINE__);
+        /* Primary is exiting during scrolling, and the main text groups fade out, with the position remaining the same as the previous frame. */
+        (void)apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN);
+        pump_at(simulator, simulator->now_ms + 60);
+        int32_t before_y = lv_obj_get_y(p->track);
+        if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK)) return page_motion_failure(name, __LINE__);
+        start = simulator->now_ms;
+        snprintf(sequence, sizeof(sequence), "%s-detail-exit", name);
+        for(uint32_t t = 0; t <= 480; t += 40) {
+            pump_at(simulator, start + t);
+            if(t < 440 && lv_obj_get_y(p->track) != before_y) return page_motion_failure(name, __LINE__);
+            if(!simulator->renderer->config.reduced_motion && t == 160) {
+                lv_opa_t body_opa = lv_obj_get_style_opa(body, 0);
+                if(body_opa == 0 || body_opa == LV_OPA_COVER) return page_motion_failure(name, __LINE__);
+            }
+            if(directory != NULL && !capture_frame(simulator, directory, sequence, t)) return page_motion_failure(name, __LINE__);
+        }
+        if(!lv_obj_has_flag(simulator->renderer->detail_cover, LV_OBJ_FLAG_HIDDEN)) return page_motion_failure(name, __LINE__);
+        printf("all-page-motion %s: content/font, stagger, scroll, Primary exit PASS\n", name);
+    }
+    return true;
+}
+
+static void usage(FILE *stream, const char *program)
+{
+    fprintf(stream,
+            "Usage: %s [--scenario empty|list|one-task|multi-task|done|working|loading|working-output|waiting|error|idle|unknown|speaking|motion-reference] "
+            "[--capture-dir PATH] [--capture-once-dir PATH] "
+            "[--capture-ota-dir PATH] "
+            "[--capture-motion-reference-dir PATH] "
+            "[--capture-waiting-flow-dir PATH] "
+            "[--capture-token-roll-dir PATH] [--capture-voice-beam-dir PATH] [--motion-demo] [--segment1-demo] [--segment1-manual] [--capture-segment1-dir PATH] [--check-segment1] [--reduced-motion]\n",
+            program);
+}
+
+static bool validate_renderer_lifecycle(
+    lv_obj_t *parent,
+    const sv_dashboard_lvgl_config_t *config)
+{
+    const size_t size = sv_dashboard_lvgl_storage_size();
+    const size_t alignment = sv_dashboard_lvgl_storage_alignment();
+    if(parent == NULL || config == NULL || size == 0U || alignment == 0U) {
+        return false;
+    }
+
+    uint8_t *allocation = calloc(1U, size + alignment + 1U);
+    if(allocation == NULL) return false;
+    uintptr_t aligned_address = (uintptr_t)allocation;
+    while((aligned_address % alignment) != 0U) ++aligned_address;
+    void *aligned_storage = (void *)aligned_address;
+    void *misaligned_storage = (void *)(aligned_address + 1U);
+    sv_dashboard_lvgl_t *renderer = (sv_dashboard_lvgl_t *)(uintptr_t)1U;
+    uint32_t child_count = lv_obj_get_child_count(parent);
+
+    bool valid =
+        !sv_dashboard_lvgl_init(&renderer,
+                                misaligned_storage,
+                                size,
+                                parent,
+                                config) &&
+        renderer == NULL &&
+        !sv_dashboard_lvgl_init(&renderer,
+                                aligned_storage,
+                                size - 1U,
+                                parent,
+                                config) &&
+        renderer == NULL &&
+        sv_dashboard_lvgl_init(&renderer,
+                               aligned_storage,
+                               size,
+                               parent,
+                               config);
+    if(valid) {
+        sv_dashboard_lvgl_deinit(&renderer);
+        valid = renderer == NULL &&
+                lv_obj_get_child_count(parent) == child_count &&
+                sv_dashboard_lvgl_init(&renderer,
+                                       aligned_storage,
+                                       size,
+                                       parent,
+                                       config);
+    }
+    sv_dashboard_lvgl_deinit(&renderer);
+    valid = valid && renderer == NULL &&
+            lv_obj_get_child_count(parent) == child_count;
+    free(allocation);
+    return valid;
+}
+
+int main(int argc, char **argv)
+{
+    sv_sim_scenario_kind_t scenario_kind = SV_SIM_SCENARIO_MULTI_TASK;
+    const char *capture_directory = NULL;
+    const char *capture_once_directory = NULL;
+    const char *capture_ota_directory = NULL;
+    bool markdown_detail=false, plain_reply=false;
+    const char *capture_motion_reference_directory = NULL;
+    const char *capture_waiting_flow_directory = NULL;
+    const char *capture_token_roll_directory = NULL;
+    const char *capture_voice_beam_directory = NULL;
+    bool motion_demo = false;
+    bool segment1_demo = false;
+    bool segment1_manual = false;
+    bool segment1_check = false;
+    const char *segment1_capture = NULL;
+    bool reduced_motion = false;
+    for(int i = 1; i < argc; ++i) {
+        if(strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            usage(stdout, argv[0]);
+            return 0;
+        } else if(strcmp(argv[i], "--markdown") == 0) {
+            markdown_detail=true;scenario_kind=SV_SIM_SCENARIO_DONE;
+            sv_sim_scenario_enable_markdown_demo(6);
+        } else if(strcmp(argv[i], "--plain-reply") == 0) {
+            plain_reply=true;
+        } else if(strcmp(argv[i], "--compact") == 0) {
+            /* Accepted for old launchers; main's surrounding layout always wins. */
+        } else if(strcmp(argv[i], "--markdown-case") == 0 && i+1<argc) {
+            const char *name=argv[++i];unsigned sample=11;
+            for(unsigned n=0;n<11;n++)if(!strcmp(name,sv_md_sample_name(n)))sample=n;
+            if(sample==11)return 2;
+            markdown_detail=true;scenario_kind=SV_SIM_SCENARIO_DONE;
+            sv_sim_scenario_enable_markdown_demo(sample);
+        } else if(strcmp(argv[i], "--scenario") == 0 && i + 1 < argc) {
+            if(!sv_sim_scenario_parse(argv[++i], &scenario_kind)) {
+                usage(stderr, argv[0]);
+                return 2;
+            }
+        } else if(strcmp(argv[i], "--capture-dir") == 0 && i + 1 < argc) {
+            capture_directory = argv[++i];
+        } else if(strcmp(argv[i], "--capture-ota-dir") == 0 && i + 1 < argc) {
+            capture_ota_directory = argv[++i];
+        } else if(strcmp(argv[i], "--capture-once-dir") == 0 &&
+                  i + 1 < argc) {
+            capture_once_directory = argv[++i];
+        } else if(strcmp(argv[i], "--capture-motion-reference-dir") == 0 &&
+                  i + 1 < argc) {
+            capture_motion_reference_directory = argv[++i];
+        } else if(strcmp(argv[i], "--capture-waiting-flow-dir") == 0 &&
+                  i + 1 < argc) {
+            capture_waiting_flow_directory = argv[++i];
+        } else if(strcmp(argv[i], "--capture-token-roll-dir") == 0 &&
+                  i + 1 < argc) {
+            capture_token_roll_directory = argv[++i];
+        } else if(strcmp(argv[i], "--capture-voice-beam-dir") == 0 && i + 1 < argc) {
+            capture_voice_beam_directory = argv[++i];
+        } else if(strcmp(argv[i], "--check-segment1") == 0) {
+            segment1_check = true;
+        } else if(strcmp(argv[i], "--segment1-manual") == 0) {
+            segment1_manual = true;
+        } else if(strcmp(argv[i], "--segment1-demo") == 0) {
+            segment1_demo = true;
+        } else if(strcmp(argv[i], "--capture-segment1-dir") == 0 && i + 1 < argc) {
+            segment1_capture = argv[++i];
+        } else if(strcmp(argv[i], "--reduced-motion") == 0) {
+            reduced_motion = true;
+        } else if(strcmp(argv[i], "--motion-demo") == 0) {
+            motion_demo = true;
+            scenario_kind = SV_SIM_SCENARIO_MOTION_REFERENCE;
+        } else {
+            usage(stderr, argv[0]);
+            return 2;
+        }
+    }
+    const unsigned capture_mode_count =
+        (capture_directory != NULL) +
+        (capture_once_directory != NULL) +
+        (capture_ota_directory != NULL) +
+        (capture_motion_reference_directory != NULL) +
+        (capture_waiting_flow_directory != NULL) +
+        (capture_token_roll_directory != NULL) + (capture_voice_beam_directory != NULL);
+    if(capture_mode_count > 1U || (motion_demo && capture_mode_count > 0U) ||
+       ((segment1_manual || segment1_demo || segment1_check || segment1_capture != NULL) && (motion_demo || capture_mode_count > 0U)) ||
+       ((unsigned)segment1_manual + (unsigned)segment1_demo + (unsigned)segment1_check + (unsigned)(segment1_capture != NULL) > 1U)) {
+        usage(stderr, argv[0]);
+        return 2;
+    }
+
+    simulator_t simulator = {0};
+    simulator.segment1_enabled = segment1_manual || segment1_demo || segment1_check || segment1_capture != NULL;
+    if(simulator.segment1_enabled) scenario_kind = SV_SIM_SCENARIO_MOTION_REFERENCE;
+    s_simulator = &simulator;
+    lv_init();
+    simulator.display = lv_sdl_window_create(800, 480);
+    if(simulator.display == NULL) return 1;
+    lv_tick_set_cb(controlled_tick);
+    lv_sdl_window_set_title(simulator.display, "SlashVibe Shared Dashboard Renderer");
+    lv_sdl_mouse_create();
+    lv_sdl_mousewheel_create();
+
+    sv_dashboard_lvgl_config_t config = {
+        .markdown_fonts = plain_reply ? (sv_md_fonts_t){0} : sv_dashboard_markdown_fonts(),
+        .reduced_motion = reduced_motion,
+        .staggered_page_motion = true,
+        .fonts = {
+            .provider = &space_grotesk_500_26,
+            .provider_value = &space_grotesk_700_18,
+            .provider_badge = &space_grotesk_700_18,
+            .provider_metric = &space_grotesk_700_24,
+            .token_value = &space_grotesk_500_64,
+            .token_value_medium = &space_grotesk_700_52,
+            .token_value_small = &space_grotesk_700_44,
+            .status = &space_grotesk_700_24,
+            .title = &slashvibe_font_space_grotesk_28,
+            .title_selected = &space_grotesk_700_28,
+            .detail_title = &space_grotesk_700_32,
+            /* Keep simulator detail header typography identical to P4. */
+            .detail_header = &space_grotesk_500_24,
+            .detail_status = &space_grotesk_500_28,
+            .detail_meta = &slashvibe_font_geist_regular_20,
+            .detail_body = &slashvibe_font_geist_regular_24,
+            .detail_step = &slashvibe_font_geist_regular_24,
+            .detail_current_step = &space_grotesk_500_24,
+            .detail_output = &slashvibe_font_geist_regular_28,
+            .detail_history_meta = &slashvibe_font_geist_regular_24,
+            .detail_history_body = &slashvibe_font_geist_regular_28,
+        },
+        .input_cb = handle_semantic_input,
+        .input_user_data = &simulator,
+    };
+    if(!validate_renderer_lifecycle(lv_screen_active(), &config)) return 1;
+    if(!slashvibe_voice_aurora_runtime_init(lv_screen_active())) return 1;
+    slashvibe_voice_aurora_runtime_set_motion_enabled(!reduced_motion);
+    size_t renderer_storage_size = sv_dashboard_lvgl_storage_size();
+    simulator.renderer_storage = calloc(1U, renderer_storage_size);
+    if(simulator.renderer_storage == NULL ||
+       !sv_dashboard_lvgl_init(&simulator.renderer,
+                               simulator.renderer_storage,
+                               renderer_storage_size,
+                               lv_screen_active(),
+                               &config)) return 1;
+    slashvibe_voice_aurora_runtime_prepare(simulator.now_ms);
+    const sv_system_boot_config_t boot_config = {.reduced_motion = reduced_motion};
+    if(!sv_system_boot_init(&simulator.boot,
+                                    lv_layer_top(),
+                                    &boot_config)) return 1;
+    const sv_system_ota_config_t ota_config = {
+        .title_font = sv_ui_font_with_cjk_fallback(&space_grotesk_700_28),
+        .status_font = sv_ui_font_with_cjk_fallback(&space_grotesk_500_20),
+        .percent_font = &space_grotesk_700_20,
+    };
+    if(!sv_system_ota_init(&simulator.ota,
+                                   lv_layer_top(),
+                                   &ota_config)) return 1;
+
+    reset_simulator(&simulator, scenario_kind);
+    if(markdown_detail) {
+        if(!settle_detail(&simulator, SV_SIM_SCENARIO_DONE)) return 1;
+        pump_at(&simulator, simulator.now_ms + 500U);
+        pump_at(&simulator, simulator.now_ms + 500U);
+        if(!plain_reply && sv_md_memory().live == 0U) return 1;
+        if(capture_once_directory != NULL) {
+            if(!sv_sim_capture_prepare_directory(capture_once_directory)) return 1;
+            char path[1024];
+            snprintf(path, sizeof(path), "%s/markdown-detail-top.bmp", capture_once_directory);
+            if(!sv_sim_capture_bmp(simulator.display, path)) return 1;
+            size_t allocations = sv_md_memory().allocations;
+            for(unsigned i=0; i<8; i++) {
+                (void)apply_semantic_input(&simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN);
+                pump_at(&simulator, simulator.now_ms + 250U);
+            }
+            snprintf(path, sizeof(path), "%s/markdown-detail-scroll.bmp", capture_once_directory);
+            if(!sv_sim_capture_bmp(simulator.display, path)) return 1;
+            if(sv_md_memory().allocations != allocations) return 1;
+            if(!apply_semantic_input(&simulator, SV_DASHBOARD_LOCAL_INPUT_BACK)) return 1;
+            pump_at(&simulator, simulator.now_ms + 500U);
+            pump_at(&simulator, simulator.now_ms + 500U);
+            snprintf(path, sizeof(path), "%s/markdown-list-title.bmp", capture_once_directory);
+            if(!sv_sim_capture_bmp(simulator.display, path)) return 1;
+            sv_system_ota_destroy(&simulator.ota);
+            sv_system_boot_destroy(&simulator.boot);
+            sv_dashboard_lvgl_deinit(&simulator.renderer);
+            free(simulator.renderer_storage);
+            if(sv_md_memory().live != 0U) return 1;
+            printf("Markdown detail: existing page, shared scrolling, no reparse on scroll, teardown PASS\n");
+            return 0;
+        }
+    }
+
+
+    if(segment1_manual) {
+        if(!start_segment1_manual(&simulator)) return 1;
+    } else if(motion_demo || simulator.segment1_enabled) {
+        start_motion_demo(&simulator);
+    }
+
+    if(segment1_capture != NULL || segment1_check) {
+        if(segment1_capture != NULL && !sv_sim_capture_prepare_directory(segment1_capture)) return 1;
+        uint32_t epoch = simulator.now_ms;
+        bool ok = true;
+        int32_t detail_exit_y = 0;
+        for(uint32_t t = 0; t < (segment1_check ? 28000U : 14000U) && ok; t += 20) {
+            simulator.now_ms = epoch + t;
+            update_motion_demo(&simulator);
+            sv_dashboard_state_t domain_before = simulator.scenario.state;
+            pump_at(&simulator, epoch + t);
+            if(memcmp(&domain_before, &simulator.scenario.state, sizeof(domain_before)) != 0) {
+                fprintf(stderr, "segment1 presentation mutated domain state at %u\n", t);
+                ok = false;
+                break;
+            }
+            if(!simulator.motion_demo_enabled) { ok = false; break; }
+            if(t % 14000 == 6400 || t % 14000 == 9000) {
+                sv_dashboard_lvgl_inspection_t inspection;
+                bool at_b = t % 14000 == 9000;
+                ok = inspect_renderer(&simulator, &inspection) &&
+                    inspection.detail_track_y == -(at_b ?
+                        LV_MIN(230, simulator.scenario.state.detail_interaction.document_scroll_max) : 0);
+                if(!ok) fprintf(stderr, "segment1 actual document track mismatch at %u: actual=%ld main=%ld scroll=%ld target=%ld\n", t, (long)inspection.detail_track_y, (long)simulator.scenario.state.detail_interaction.document_main_start, (long)simulator.scenario.state.detail_interaction.document_scroll_y, (long)simulator.renderer->staggered_motion.scroll_target);
+            }
+            if(ok && t % 14000 == 6400) {
+                sv_dashboard_lvgl_detail_page_t *p = &simulator.renderer->detail;
+                const sv_host_task_t *task = &simulator.scenario.render_state.workspace.tasks[
+                    simulator.scenario.render_state.detail_index];
+                ok = strcmp(lv_label_get_text(p->waiting_question), task->waiting.question) == 0 &&
+                    strcmp(p->working_section_header.title_text, "Waiting") == 0;
+                for(uint8_t i = 0; i < task->waiting.option_count && ok; ++i) {
+                    ok = strcmp(lv_label_get_text(p->waiting_option[i]), task->waiting.options[i].label) == 0 &&
+                        lv_obj_get_style_text_font(p->waiting_option[i], 0) == p->config.body;
+                }
+                if(!ok) fprintf(stderr, "segment1 changed original content/font\n");
+            }
+            if(ok && t % 14000 == 9000) {
+                const sv_detail_interaction_t *d = &simulator.scenario.state.detail_interaction;
+                ok = d->selected_option_index == 1 &&
+                    d->document_scroll_y == LV_MIN(230, d->document_scroll_max) && !d->document_has_history;
+                if(!ok) fprintf(stderr, "segment1 B/scroll mismatch: index=%u scroll=%ld\n",
+                    d->selected_option_index, (long)d->document_scroll_y);
+            }
+            if(segment1_check && t % 14000 == 9400) {
+                for(unsigned step = 0; step < 8; ++step) {
+                    (void)apply_semantic_input(&simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_UP);
+                }
+            }
+            if(segment1_check && t % 14000 == 10200) {
+                const sv_detail_interaction_t *d = &simulator.scenario.state.detail_interaction;
+                ok = d->page == SV_DETAIL_PAGE_MAIN && !d->document_has_history &&
+                    d->document_scroll_y == 0;
+                if(!ok) fprintf(stderr, "segment1 hidden History top boundary failed\n");
+            }
+            if(segment1_check && t % 14000 == 10980) {
+                detail_exit_y = lv_obj_get_y(simulator.renderer->detail.track);
+            }
+            if(segment1_check && (t % 14000 == 11000 || t % 14000 == 11160)) {
+                sv_dashboard_lvgl_detail_page_t *p = &simulator.renderer->detail;
+                ok = lv_obj_get_y(p->track) == detail_exit_y;
+                if(!reduced_motion && t % 14000 == 11160) {
+                    lv_opa_t opacity = lv_obj_get_style_opa(p->working_section_header.root, 0);
+                    ok = ok && opacity > LV_OPA_TRANSP && opacity < LV_OPA_COVER;
+                }
+                if(!ok) fprintf(stderr, "segment1 Primary exit jumped or failed to fade\n");
+            }
+            if(t % 14000 == 13000) ok = simulator.scenario.state.page == SV_DASHBOARD_CORE_PAGE_LIST &&
+                simulator.scenario.state.workspace.tasks[2].state == SV_HOST_TASK_RUN;
+            if(ok && segment1_capture != NULL) ok = capture_frame(&simulator, segment1_capture, "segment1", t);
+        }
+        if(ok && segment1_check) {
+            /* There should be no flashing during the intermediate round-trip; the callback for the input and recording status is not modified by the animation. */
+            ok = apply_semantic_input(&simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL);
+            pump_at(&simulator, simulator.now_ms + 240);
+            int32_t before[10];
+            memcpy(before, simulator.renderer->staggered_motion.value, sizeof(before));
+            ok = ok && apply_semantic_input(&simulator, SV_DASHBOARD_LOCAL_INPUT_BACK);
+            if(!reduced_motion) ok = ok && memcmp(before, simulator.renderer->staggered_motion.value, sizeof(before)) == 0;
+            pump_at(&simulator, simulator.now_ms + 60);
+            memcpy(before, simulator.renderer->staggered_motion.value, sizeof(before));
+            ok = ok && apply_semantic_input(&simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL);
+            if(!reduced_motion) ok = ok && memcmp(before, simulator.renderer->staggered_motion.value, sizeof(before)) == 0;
+            pump_at(&simulator, simulator.now_ms + 1000);
+            ok = ok && simulator.scenario.state.page == SV_DASHBOARD_CORE_PAGE_DETAIL;
+            /* The working text scrolling should not end before it is completed. The exit should freeze the actual frame, rather than the target. */
+            (void)apply_semantic_input(&simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN);
+            pump_at(&simulator, simulator.now_ms + 60);
+            int32_t scrolling_y = lv_obj_get_y(simulator.renderer->detail.track);
+            ok = ok && apply_semantic_input(&simulator, SV_DASHBOARD_LOCAL_INPUT_BACK);
+            pump_at(&simulator, simulator.now_ms + 160);
+            ok = ok && lv_obj_get_y(simulator.renderer->detail.track) == scrolling_y;
+            if(!reduced_motion) {
+                ok = ok && lv_obj_get_style_opa(simulator.renderer->detail.working_section_header.root, 0) < LV_OPA_COVER;
+            }
+            if(!ok) fprintf(stderr, "Primary mid-scroll exit: before=%ld after=%ld retained=%ld opacity=%u page=%d\n",
+                (long)scrolling_y, (long)lv_obj_get_y(simulator.renderer->detail.track),
+                (long)simulator.renderer->staggered_motion.presented_scroll_y,
+                lv_obj_get_style_opa(simulator.renderer->detail.working_section_header.root, 0),
+                simulator.scenario.state.page);
+            printf("segment1 original content/font, domain immutability, Primary exit, scroll geometry, rapid reversal: %s\n", ok ? "PASS" : "FAIL");
+        }
+        if(ok && segment1_check) ok = check_page_motion_regressions(&simulator);
+        if(ok && segment1_check) ok = check_shared_motion_lifecycle(&simulator);
+        if(ok) ok = check_all_page_motion(&simulator, segment1_capture);
+        sv_system_ota_destroy(&simulator.ota);
+        sv_system_boot_destroy(&simulator.boot);
+        sv_dashboard_lvgl_deinit(&simulator.renderer);
+        free(simulator.renderer_storage);
+        return ok ? 0 : 1;
+    }
+
+    if(capture_directory != NULL || capture_once_directory != NULL ||
+       capture_ota_directory != NULL ||
+       capture_motion_reference_directory != NULL ||
+       capture_waiting_flow_directory != NULL ||
+       capture_token_roll_directory != NULL || capture_voice_beam_directory != NULL) {
+        bool captured = capture_ota_directory != NULL ?
+            sv_sim_capture_prepare_directory(capture_ota_directory) &&
+                run_ota_capture_suite(&simulator, capture_ota_directory) :
+            capture_voice_beam_directory != NULL ?
+            sv_sim_capture_prepare_directory(capture_voice_beam_directory) &&
+                run_voice_capture_suite(&simulator, capture_voice_beam_directory) :
+            capture_waiting_flow_directory != NULL ?
+            run_waiting_flow_capture(
+                &simulator, capture_waiting_flow_directory) :
+            capture_token_roll_directory != NULL ?
+            run_token_roll_capture(
+                &simulator, capture_token_roll_directory) :
+            capture_motion_reference_directory != NULL ?
+            run_motion_reference_capture(
+                &simulator, capture_motion_reference_directory) :
+            capture_once_directory != NULL ?
+            sv_sim_capture_prepare_directory(capture_once_directory) &&
+                capture_fixture(&simulator,
+                                capture_once_directory,
+                                scenario_kind) :
+            run_capture_suite(&simulator, capture_directory, scenario_kind);
+        sv_system_ota_destroy(&simulator.ota);
+        sv_system_boot_destroy(&simulator.boot);
+        sv_dashboard_lvgl_deinit(&simulator.renderer);
+        free(simulator.renderer_storage);
+        return captured ? 0 : 1;
+    }
+
+    SDL_AddEventWatch(watch_key_down, &simulator);
+    uint32_t last_wall_ms = SDL_GetTicks();
+    for(;;) {
+        uint32_t wall_ms = SDL_GetTicks();
+        if(!simulator.paused) simulator.now_ms += wall_ms - last_wall_ms;
+        last_wall_ms = wall_ms;
+        update_keyboard(&simulator);
+        update_motion_demo(&simulator);
+        update_scroll_hold(&simulator);
+        sv_dashboard_action_t tick = {
+            .kind = SV_DASHBOARD_ACTION_TICK,
+            .value.now_ms = simulator.now_ms,
+        };
+        if(simulator.boot.active || simulator.ota.active) {
+            tick.kind = SV_DASHBOARD_ACTION_USER_ACTIVITY;
+        }
+        if(sv_dashboard_reduce(&simulator.scenario.state, &tick)) {
+            (void)sv_dashboard_core_present(&simulator.scenario.state,
+                                            &simulator.scenario.render_state);
+        }
+        render_interactive_frame(&simulator);
+        SDL_Delay(5U);
+    }
+}

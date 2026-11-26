@@ -1,0 +1,23 @@
+{
+  "source": "user-provided Figma exports attached on 2026-08-18",
+  "usage": "visual reference and source for the shared retained status-glow component",
+  "production_rule": "Only generated A8 masks are compiled. The PNGs remain replaceable source evidence; no page screenshot is embedded.",
+  "render_profile": {
+    "halo_alpha_gain_permille": 1450,
+    "core_alpha_gain_permille": 1150,
+    "reason": "Approximate Figma blur/plus-lighter output through LVGL normal RGB565 blending"
+  },
+  "files": [
+    {"file": "status_glow_idle_no_core.png", "role": "gray halo without core", "size": [103, 103], "sha256": "1a9cf64e3ccf0f0e8037c62ce3c689ad0b560cebb669a9798206aa4a0fd362b9"},
+    {"file": "status_glow_error_no_core.png", "role": "red halo without core", "size": [98, 98], "sha256": "edce03bd1185f25b926daea3395d8b1f3ae43d4d66610e3802596da45bee76d4"},
+    {"file": "status_glow_core_white.png", "role": "white core", "size": [35, 35], "sha256": "3dde23d288f24a1c80a744132e65ff8eca29d3a6ebc5e8b568710d893ed8b690"},
+    {"file": "status_glow_done_composite.png", "role": "green halo and core composite", "size": [98, 98], "sha256": "c435a04739508c0ea63568312f06127a0e38111175f1e7a0a9299daa893ba6fa"},
+    {"file": "status_glow_waiting_composite.png", "role": "yellow halo and core composite", "size": [108, 108], "sha256": "a190c54a39edc5ef861bb1fa10cd718d4119da3232143e91457a6662b9234fc4"},
+    {"file": "status_glow_working_composite.png", "role": "blue halo and core composite", "size": [98, 98], "sha256": "4c30a88f090810c16d2869bdb3f5c7d44ed80d93da17efffade51f64da88bdf6"},
+    {"file": "status_glow_error_composite.png", "role": "red halo and core composite", "size": [98, 98], "sha256": "58a3de1c6aa63585247c47a1e5aec71b07e10192923dc029059ff2333b828278"},
+    {"file": "status_glow_idle_composite.png", "role": "gray halo and core composite", "size": [103, 103], "sha256": "cf965988da6f455994f6049fa75ffa9ae3ee11db4c22d7986518e3a435d44379"},
+    {"file": "status_glow_waiting_no_core.png", "role": "yellow halo without core", "size": [108, 108], "sha256": "d72f389be9f8127268022c2876c454548714802a6c758da8ab5e293327dfe054"},
+    {"file": "status_glow_done_no_core.png", "role": "green halo without core", "size": [98, 98], "sha256": "4b391bd1d4b80008fc97fc43bfd3524d4e7f5712d0577e8343b987fb5f075677"},
+    {"file": "status_glow_working_no_core.png", "role": "blue halo without core", "size": [98, 98], "sha256": "f8310d2e0bdadd4f12a1eab76c7a0a2be202859dd957d79c9d4c85b975187ef8"}
+  ]
+}

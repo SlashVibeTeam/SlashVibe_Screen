@@ -1,0 +1,43 @@
+set(SLASHVIBE_DASHBOARD_ASSET_DIR "${CMAKE_CURRENT_LIST_DIR}/../../assets/renderer")
+
+set(SLASHVIBE_DASHBOARD_LVGL_SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/motion/slashvibe_dashboard_lvgl_page_motion.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/voice_beam/voice_beam.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/voice_beam/voice_beam_model.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/voice_beam/voice_beam_intro.c"
+    "${CMAKE_CURRENT_LIST_DIR}/pages/slashvibe_dashboard_lvgl_renderer.c"
+    "${CMAKE_CURRENT_LIST_DIR}/input/slashvibe_dashboard_lvgl_input.c"
+    "${CMAKE_CURRENT_LIST_DIR}/motion/slashvibe_dashboard_lvgl_motion_catalog.c"
+    "${CMAKE_CURRENT_LIST_DIR}/pages/slashvibe_dashboard_lvgl_detail_presentation.c"
+    "${CMAKE_CURRENT_LIST_DIR}/pages/slashvibe_dashboard_lvgl_detail_status.c"
+    "${CMAKE_CURRENT_LIST_DIR}/pages/slashvibe_dashboard_lvgl_mission_board_page.c"
+    "${CMAKE_CURRENT_LIST_DIR}/pages/slashvibe_dashboard_lvgl_diagnostics_page.c"
+    "${CMAKE_CURRENT_LIST_DIR}/pages/slashvibe_dashboard_lvgl_detail_page.c"
+    "${CMAKE_CURRENT_LIST_DIR}/pages/detail/slashvibe_dashboard_lvgl_detail_document.c"
+    "${CMAKE_CURRENT_LIST_DIR}/pages/detail/slashvibe_dashboard_lvgl_detail_main.c"
+    "${CMAKE_CURRENT_LIST_DIR}/pages/detail/slashvibe_dashboard_lvgl_detail_history.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_reading_marker.c"
+    "${CMAKE_CURRENT_LIST_DIR}/pages/detail/slashvibe_dashboard_lvgl_detail_voice.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_detail_components.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_detail_section_header.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_activity_dots.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_effects.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_task_row.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_text_roll.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_provider_card.c"
+    "${SLASHVIBE_DASHBOARD_ASSET_DIR}/slashvibe_dashboard_lvgl_detail_assets.c"
+    "${SLASHVIBE_DASHBOARD_ASSET_DIR}/slashvibe_provider_assets.c"
+    "${SLASHVIBE_DASHBOARD_ASSET_DIR}/generated/slashvibe_img_detail_assets.c"
+    "${SLASHVIBE_DASHBOARD_ASSET_DIR}/generated/slashvibe_img_claude_40.c"
+    "${SLASHVIBE_DASHBOARD_ASSET_DIR}/generated/slashvibe_img_codex_40.c"
+    "${SLASHVIBE_DASHBOARD_ASSET_DIR}/generated/slashvibe_img_status_glow_a8.c"
+    "${SLASHVIBE_DASHBOARD_ASSET_DIR}/generated/fonts/space_grotesk_700_22.c"
+    "${SLASHVIBE_DASHBOARD_ASSET_DIR}/generated/fonts/space_grotesk_700_44.c"
+    "${SLASHVIBE_DASHBOARD_ASSET_DIR}/generated/fonts/space_grotesk_700_52.c"
+)
+
+set(SLASHVIBE_DASHBOARD_LVGL_INCLUDE_DIRS
+    "${SLASHVIBE_DASHBOARD_ASSET_DIR}"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/voice_beam"
+    "${CMAKE_CURRENT_LIST_DIR}/include"
+)

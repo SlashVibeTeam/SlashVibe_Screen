@@ -1,0 +1,11 @@
+#pragma once
+#include <stdbool.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_err.h"
+TaskHandle_t adapter_ui_owner(void);
+esp_err_t adapter_ui_calls_start(void);
+esp_err_t adapter_ui_calls_stop(void);
+bool adapter_ui_calls_pending(void);
+void adapter_ui_calls_cancel_queued(void);
+void adapter_ui_calls_process(void);

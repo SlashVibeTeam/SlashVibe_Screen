@@ -1,0 +1,50 @@
+--- a/sv_vendor_rx.c
++++ b/sv_vendor_rx.c
+@@ -50,6 +50,7 @@
+   uint8_t  ep_in;
+   uint8_t  ep_out;
+   uint16_t rx_xfer_len;
++  uint8_t *active_rx;
+   #endif
+ } vendord_interface_t;
+
+@@ -65,6 +66,9 @@
+ #if CFG_TUD_EDPT_DEDICATED_HWFIFO == 0 || !CFG_TUD_VENDOR_TXRX_BUFFERED
+ typedef struct {
+   TUD_EPBUF_DEF(epout, CFG_TUD_VENDOR_RX_EPSIZE);
++  #if !CFG_TUD_VENDOR_TXRX_BUFFERED && !CFG_TUD_VENDOR_RX_MANUAL_XFER
++  TUD_EPBUF_DEF(epout_alt, CFG_TUD_VENDOR_RX_EPSIZE);
++  #endif
+   TUD_EPBUF_DEF(epin, CFG_TUD_VENDOR_TX_EPSIZE);
+ } vendord_epbuf_t;
+
+@@ -325,7 +329,8 @@
+         p_vendor->ep_out     = desc_ep->bEndpointAddress;
+     #if CFG_TUD_VENDOR_RX_MANUAL_XFER == 0
+         // Prepare for incoming data
+-        TU_ASSERT(usbd_edpt_xfer(rhport, p_vendor->ep_out, _vendord_epbuf[idx].epout, rx_xfer_len, false), 0);
++        p_vendor->active_rx = _vendord_epbuf[idx].epout;
++        TU_ASSERT(usbd_edpt_xfer(rhport, p_vendor->ep_out, p_vendor->active_rx, rx_xfer_len, false), 0);
+     #endif
+       }
+   #endif
+@@ -365,9 +370,17 @@
+   #else
+   if (ep_addr == p_vendor->ep_out) {
+     // Non-FIFO mode: invoke callback with buffer
++    #if CFG_TUD_VENDOR_RX_MANUAL_XFER == 0
++    // The USB task delivers completions serially. DMA can fill the other
++    // packet buffer while the application copies this one into its JPEG.
++    uint8_t *completed = p_vendor->active_rx;
++    p_vendor->active_rx = completed == _vendord_epbuf[idx].epout
++        ? _vendord_epbuf[idx].epout_alt : _vendord_epbuf[idx].epout;
++    bool armed = usbd_edpt_xfer(rhport, ep_addr, p_vendor->active_rx, p_vendor->rx_xfer_len, false);
++    tud_vendor_rx_cb(idx, completed, xferred_bytes);
++    return armed;
++    #else
+     tud_vendor_rx_cb(idx, _vendord_epbuf[idx].epout, xferred_bytes);
+-    #if CFG_TUD_VENDOR_RX_MANUAL_XFER == 0
+-    usbd_edpt_xfer(rhport, p_vendor->ep_out, _vendord_epbuf[idx].epout, p_vendor->rx_xfer_len, false);
+     #endif
+   } else if (ep_addr == p_vendor->ep_in) {
+     // Send complete

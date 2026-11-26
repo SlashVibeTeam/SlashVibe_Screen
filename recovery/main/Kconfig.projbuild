@@ -1,0 +1,19 @@
+menu "SlashVibe recovery"
+
+    choice SLASHVIBE_RECOVERY_BOARD_PROFILE
+        prompt "Recovery board profile"
+        default SLASHVIBE_RECOVERY_BOARD_REAL_V6
+
+        config SLASHVIBE_RECOVERY_BOARD_REAL_V6
+            bool "real_v6_boe_3_97_no_small"
+    endchoice
+
+    config SLASHVIBE_RECOVERY_BOARD_PROFILE_NAME
+        string
+        default "real_v6_boe_3_97_no_small" if SLASHVIBE_RECOVERY_BOARD_REAL_V6
+
+    config SLASHVIBE_RECOVERY_DISPLAY_ENABLE
+        bool "Enable the raw Recovery status display"
+        default y
+
+endmenu

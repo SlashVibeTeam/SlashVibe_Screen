@@ -1,0 +1,90 @@
+#pragma once
+
+#include "lvgl.h"
+#include "sv_ui_common_fonts.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+LV_FONT_DECLARE(slashvibe_font_geist_medium_12);
+LV_FONT_DECLARE(slashvibe_font_geist_medium_16);
+LV_FONT_DECLARE(slashvibe_font_geist_medium_20);
+LV_FONT_DECLARE(slashvibe_font_geist_medium_24);
+LV_FONT_DECLARE(slashvibe_font_geist_medium_28);
+LV_FONT_DECLARE(slashvibe_font_geist_medium_32);
+LV_FONT_DECLARE(slashvibe_font_geist_regular_12);
+LV_FONT_DECLARE(slashvibe_font_geist_regular_14);
+LV_FONT_DECLARE(slashvibe_font_geist_regular_16);
+LV_FONT_DECLARE(slashvibe_font_geist_regular_20);
+LV_FONT_DECLARE(slashvibe_font_geist_regular_24);
+LV_FONT_DECLARE(slashvibe_font_geist_regular_28);
+LV_FONT_DECLARE(slashvibe_font_geist_regular_32);
+LV_FONT_DECLARE(slashvibe_font_space_grotesk_12);
+LV_FONT_DECLARE(slashvibe_font_space_grotesk_14);
+LV_FONT_DECLARE(slashvibe_font_space_grotesk_16);
+LV_FONT_DECLARE(slashvibe_font_space_grotesk_20);
+LV_FONT_DECLARE(slashvibe_font_space_grotesk_24);
+LV_FONT_DECLARE(slashvibe_font_space_grotesk_28);
+LV_FONT_DECLARE(slashvibe_font_space_grotesk_32);
+LV_FONT_DECLARE(space_grotesk_700_18);
+LV_FONT_DECLARE(space_grotesk_700_24);
+LV_FONT_DECLARE(space_grotesk_400_26);
+LV_FONT_DECLARE(space_grotesk_500_26);
+LV_FONT_DECLARE(space_grotesk_400_24);
+LV_FONT_DECLARE(space_grotesk_500_24);
+LV_FONT_DECLARE(space_grotesk_500_28);
+LV_FONT_DECLARE(space_grotesk_500_32);
+LV_FONT_DECLARE(space_grotesk_400_32);
+LV_FONT_DECLARE(space_grotesk_700_32);
+LV_FONT_DECLARE(space_grotesk_400_18);
+LV_FONT_DECLARE(space_grotesk_400_20);
+LV_FONT_DECLARE(space_grotesk_700_22);
+LV_FONT_DECLARE(space_grotesk_700_44);
+LV_FONT_DECLARE(space_grotesk_700_52);
+LV_FONT_DECLARE(space_grotesk_500_64);
+
+#define SV_UI_FONT_GEIST_MEDIUM_12 SV_UI_CJK_FONT(slashvibe_font_geist_medium_12)
+#define SV_UI_FONT_GEIST_MEDIUM_16 SV_UI_CJK_FONT(slashvibe_font_geist_medium_16)
+#define SV_UI_FONT_GEIST_MEDIUM_20 SV_UI_CJK_FONT(slashvibe_font_geist_medium_20)
+#define SV_UI_FONT_GEIST_MEDIUM_24 SV_UI_CJK_FONT(slashvibe_font_geist_medium_24)
+#define SV_UI_FONT_GEIST_MEDIUM_28 SV_UI_CJK_FONT(slashvibe_font_geist_medium_28)
+#define SV_UI_FONT_GEIST_MEDIUM_32 SV_UI_CJK_FONT(slashvibe_font_geist_medium_32)
+#define SV_UI_FONT_GEIST_REGULAR_12 SV_UI_CJK_FONT(slashvibe_font_geist_regular_12)
+#define SV_UI_FONT_GEIST_REGULAR_14 SV_UI_CJK_FONT(slashvibe_font_geist_regular_14)
+#define SV_UI_FONT_GEIST_REGULAR_16 SV_UI_CJK_FONT(slashvibe_font_geist_regular_16)
+#define SV_UI_FONT_GEIST_REGULAR_20 SV_UI_CJK_FONT(slashvibe_font_geist_regular_20)
+#define SV_UI_FONT_GEIST_REGULAR_24 SV_UI_CJK_FONT(slashvibe_font_geist_regular_24)
+#define SV_UI_FONT_GEIST_REGULAR_28 SV_UI_CJK_FONT(slashvibe_font_geist_regular_28)
+#define SV_UI_FONT_GEIST_REGULAR_32 SV_UI_CJK_FONT(slashvibe_font_geist_regular_32)
+#define SV_UI_FONT_SPACE_GROTESK_12 SV_UI_CJK_FONT(slashvibe_font_space_grotesk_12)
+#define SV_UI_FONT_SPACE_GROTESK_14 SV_UI_CJK_FONT(slashvibe_font_space_grotesk_14)
+#define SV_UI_FONT_SPACE_GROTESK_16 SV_UI_CJK_FONT(slashvibe_font_space_grotesk_16)
+#define SV_UI_FONT_SPACE_GROTESK_20 SV_UI_CJK_FONT(slashvibe_font_space_grotesk_20)
+#define SV_UI_FONT_SPACE_GROTESK_24 SV_UI_CJK_FONT(slashvibe_font_space_grotesk_24)
+#define SV_UI_FONT_SPACE_GROTESK_28 SV_UI_CJK_FONT(slashvibe_font_space_grotesk_28)
+#define SV_UI_FONT_SPACE_GROTESK_32 SV_UI_CJK_FONT(slashvibe_font_space_grotesk_32)
+#define SV_UI_FONT_SPACE_GROTESK_BOLD_18 SV_UI_CJK_FONT(space_grotesk_700_18)
+#define SV_UI_FONT_SPACE_GROTESK_BOLD_24 SV_UI_CJK_FONT(space_grotesk_700_24)
+#define SV_UI_FONT_SPACE_GROTESK_26 SV_UI_CJK_FONT(space_grotesk_400_26)
+#define SV_UI_FONT_SPACE_GROTESK_MEDIUM_26 SV_UI_CJK_FONT(space_grotesk_500_26)
+#define SV_UI_FONT_SPACE_GROTESK_REGULAR_24 SV_UI_CJK_FONT(space_grotesk_400_24)
+#define SV_UI_FONT_SPACE_GROTESK_MEDIUM_24 SV_UI_CJK_FONT(space_grotesk_500_24)
+#define SV_UI_FONT_SPACE_GROTESK_MEDIUM_28 SV_UI_CJK_FONT(space_grotesk_500_28)
+#define SV_UI_FONT_SPACE_GROTESK_MEDIUM_32 SV_UI_CJK_FONT(space_grotesk_500_32)
+#define SV_UI_FONT_SPACE_GROTESK_REGULAR_32 SV_UI_CJK_FONT(space_grotesk_400_32)
+#define SV_UI_FONT_SPACE_GROTESK_BOLD_32 SV_UI_CJK_FONT(space_grotesk_700_32)
+#define SV_UI_FONT_SPACE_GROTESK_REGULAR_18 SV_UI_CJK_FONT(space_grotesk_400_18)
+#define SV_UI_FONT_SPACE_GROTESK_REGULAR_20 SV_UI_CJK_FONT(space_grotesk_400_20)
+#define SV_UI_FONT_SPACE_GROTESK_BOLD_22 SV_UI_CJK_FONT(space_grotesk_700_22)
+#define SV_UI_FONT_SPACE_GROTESK_BOLD_44 SV_UI_CJK_FONT(space_grotesk_700_44)
+#define SV_UI_FONT_SPACE_GROTESK_BOLD_52 SV_UI_CJK_FONT(space_grotesk_700_52)
+#define SV_UI_FONT_SPACE_GROTESK_MEDIUM_64 SV_UI_CJK_FONT(space_grotesk_500_64)
+#define SV_UI_FONT_MISSION_TITLE \
+    sv_ui_font_with_mission_cjk_fallback(&slashvibe_font_space_grotesk_28)
+#define SV_UI_FONT_MISSION_TITLE_SELECTED \
+    sv_ui_font_with_mission_cjk_bold_fallback(&space_grotesk_700_28)
+
+#ifdef __cplusplus
+}
+#endif

@@ -1,0 +1,21 @@
+menu "SlashVibe Dashboard"
+
+    config SLASHVIBE_LARGE_DASHBOARD_ENABLE
+        bool "Use large-screen dashboard UI"
+        default y
+
+    config SLASHVIBE_VOICE_AURORA_ENABLE
+        bool "Show global recording orb and voice beam"
+        depends on SLASHVIBE_LARGE_DASHBOARD_ENABLE
+        default y
+
+    config SLASHVIBE_UI_REDUCED_MOTION
+        bool "Use reduced-motion dashboard presentation"
+        depends on SLASHVIBE_LARGE_DASHBOARD_ENABLE
+        default n
+        help
+            Replaces non-essential dashboard and recording beam motion with
+            their static presentation. This is a firmware profile option;
+            it does not add a Screen CONFIG wire field.
+
+endmenu

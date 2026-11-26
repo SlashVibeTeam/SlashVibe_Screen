@@ -1,0 +1,64 @@
+set(debug_command_sources
+    src/commands/help/slashvibe_command_catalog.c
+    src/commands/help/slashvibe_help_command.c
+    src/commands/help/slashvibe_help_command_output.c
+    src/commands/display/slashvibe_fade_command.c
+    src/commands/display/slashvibe_fade_command_output.c
+    src/commands/display/main/slashvibe_main_profile.c
+    src/commands/display/main/slashvibe_video_mode.c
+    src/commands/display/aurora/slashvibe_aurora_command.c
+    src/commands/display/aurora/slashvibe_aurora_command_action.c
+    src/commands/display/aurora/slashvibe_aurora_command_bool.c
+    src/commands/display/aurora/slashvibe_aurora_command_choice.c
+    src/commands/display/aurora/slashvibe_aurora_command_dispatch.c
+    src/commands/display/aurora/slashvibe_aurora_command_lock.c
+    src/commands/display/aurora/slashvibe_aurora_command_scalar.c
+    src/commands/display/aurora/slashvibe_aurora_command_status.c
+    src/commands/display/aurora/slashvibe_aurora_command_surface.c
+    src/commands/display/main/slashvibe_main_command.c
+    src/commands/display/main/slashvibe_main_demo_command.c
+    src/commands/display/main/slashvibe_main_demo_command_output.c
+    src/commands/display/main/slashvibe_main_lcd_command.c
+    src/commands/display/main/slashvibe_main_lcd_command_output.c
+    src/commands/display/main/slashvibe_main_start_command.c
+    src/commands/display/main/slashvibe_main_start_command_output.c
+    src/commands/display/main/slashvibe_main_video_command.c
+    src/commands/display/main/slashvibe_main_video_command_output.c
+    src/commands/hostlink/slashvibe_hostlink_command.c
+    src/commands/hostlink/slashvibe_hostlink_command_output.c
+    src/commands/router/slashvibe_debug_command.c
+    src/commands/router/slashvibe_debug_command_dispatch.c
+    src/commands/router/slashvibe_debug_command_input.c
+    src/commands/router/slashvibe_debug_command_output.c
+    src/commands/common/slashvibe_command_parse.c
+    src/commands/common/slashvibe_hex_command.c
+    src/commands/audio/slashvibe_beep_command.c
+    src/commands/audio/slashvibe_beep_command_output.c
+    src/commands/system/slashvibe_boot_command.c
+    src/commands/system/slashvibe_boot_command_output.c
+    src/commands/system/slashvibe_device_command.c
+    src/commands/system/slashvibe_device_command_output.c
+    src/commands/system/slashvibe_restart_command.c
+    src/commands/system/slashvibe_restart_command_output.c
+    src/commands/system/slashvibe_psram_command.c
+    src/commands/system/slashvibe_psram_command_output.c
+    src/commands/display/slashvibe_lcd_command.c
+    src/commands/display/slashvibe_blend_command.c
+    src/commands/display/slashvibe_blend_command_output.c
+    src/commands/display/slashvibe_display_raw_command.c
+    src/commands/display/slashvibe_display_raw_command_output.c
+    src/commands/display/slashvibe_lcd_gpio_command.c
+    src/commands/display/slashvibe_lcd_gpio_command_output.c
+    src/commands/display/slashvibe_lcd_runtime_command.c
+    src/commands/display/slashvibe_lcd_runtime_command_output.c
+    src/commands/display/slashvibe_lcd_spi_command.c
+    src/commands/display/slashvibe_lcd_spi_command_output.c
+    src/commands/display/slashvibe_lcd_start_command.c
+    src/commands/display/slashvibe_lcd_start_command_output.c
+)
+
+# Device commands use real component interfaces; their integration tests provide the hardware ports.
+set(debug_device_command_sources
+    src/commands/device/slashvibe_hall_command.c
+    src/commands/device/slashvibe_tx_usb_command.c
+    src/commands/device/slashvibe_led_command.c)

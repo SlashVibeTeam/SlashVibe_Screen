@@ -1,0 +1,63 @@
+menu "SlashVibe maintenance logging"
+    config DEBUG_LOG_ENABLE
+        bool "Enable maintenance logs"
+        default n
+        help
+            Enable local development diagnostics and explicit TX log output.
+            Protocol replies, error results and OTA health checks remain active.
+
+endmenu
+
+if !SLASHVIBE_RECOVERY_BOARD_REAL_V6
+menu "SlashVibe display diagnostics"
+
+    config SLASHVIBE_MAIN_LCD_DEFAULT_START_PROFILE
+        string "Default SVDBG MAIN START profile"
+        default "txt"
+
+    config SLASHVIBE_FPS_MONITOR_ENABLE
+        bool "Enable LVGL FPS monitor logs"
+        default n
+
+    config SLASHVIBE_BENCH_ENABLE
+        bool "Enable large LCD benchmark loop"
+        default n
+
+    config SLASHVIBE_DRAW_PROBE_ENABLE
+        bool "Enable bounded software draw timing diagnostics"
+        default n
+
+    config SLASHVIBE_OTA_FIRST_DIAG
+        bool "Start in OTA-first diagnostic mode"
+        default y
+
+    config SLASHVIBE_BACKLIGHT_GPIO_DIAGNOSTIC
+        bool "Run main LCD backlight GPIO diagnostic loop at boot"
+        default n
+
+    config SLASHVIBE_MAIN_LCD_BRINGUP_PATTERN
+        bool "Draw LVGL color bars after normal main LCD startup"
+        default n
+
+    config SLASHVIBE_MAIN_LCD_INTERNAL_PATTERN_ONLY
+        bool "Start only the main LCD internal test pattern"
+        default n
+
+    config SLASHVIBE_BOOT_HEARTBEAT
+        bool "Run GPIO heartbeat after app init"
+        default n
+
+    config SLASHVIBE_MINIMAL_GPIO_HEARTBEAT
+        bool "Run minimal GPIO heartbeat before app init"
+        default n
+
+    config SLASHVIBE_AW_SPEAKER_PLAYBACK_ENABLE
+        bool "Play AW366M RX PCM through the local speaker"
+        depends on SLASHVIBE_MIC_CONTROL_ENABLE && SLASHVIBE_AUDIO_DIAG_ENABLE
+        default n
+        help
+            Optional engineering diagnostic. Mirrors 32 kHz mono PCM from
+            AW366M through the local speaker. Keep disabled for release images.
+
+endmenu
+endif

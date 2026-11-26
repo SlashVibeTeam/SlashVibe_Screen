@@ -1,0 +1,12 @@
+set(SV_SYSTEM_VIEW_SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/../../assets/fonts/common/slashvibe_font_geist_medium_14.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../../assets/fonts/common/space_grotesk_500_20.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../../assets/fonts/common/space_grotesk_700_20.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../../assets/fonts/space_grotesk/space_grotesk_700_28.c"
+    "${CMAKE_CURRENT_LIST_DIR}/src/system_views/sv_system_boot.c"
+    "${CMAKE_CURRENT_LIST_DIR}/src/system_views/sv_system_boot_motion.c"
+    "${CMAKE_CURRENT_LIST_DIR}/src/system_views/sv_system_ota.c"
+    "${CMAKE_CURRENT_LIST_DIR}/src/system_views/sv_system_ota_presentation.c"
+    "${CMAKE_CURRENT_LIST_DIR}/src/system_views/brand.c"
+    "${CMAKE_CURRENT_LIST_DIR}/assets/generated/slashvibe_img_boot_brand_269x44.c"
+)

@@ -1,0 +1,358 @@
+menu "SlashVibe V6 shared power pin"
+
+    config SLASHVIBE_POGO_EN_GPIO
+        int "POGO power-switch enable GPIO" if !SLASHVIBE_RECOVERY_BOARD_REAL_V6
+        depends on SLASHVIBE_POGO_POWER_ENABLE || SLASHVIBE_RECOVERY_BOARD_REAL_V6
+        default 25
+        range 0 54
+
+endmenu
+
+menu "SlashVibe USB device identity"
+
+    config SLASHVIBE_USB_VID
+        hex "USB vendor ID"
+        default 0x303A
+
+    config SLASHVIBE_USB_PID
+        hex "USB product ID"
+        default 0x40A2
+
+    config SLASHVIBE_USB_MANUFACTURER_STRING
+        string "USB manufacturer string"
+        default "SlashVibe"
+
+    config SLASHVIBE_USB_PRODUCT_STRING
+        string "USB product string"
+        default "SlashVibe-Recovery" if SLASHVIBE_RECOVERY_BOARD_REAL_V6
+        default "SlashVibe V1"
+
+    config SLASHVIBE_USB_SERIAL_STRING
+        string "USB serial string"
+        default ""
+        help
+            Leave empty to use the chip's factory eFuse MAC as 12 uppercase hex digits.
+
+    config SLASHVIBE_USB_CDC_STRING
+        string "USB CDC interface string"
+        default "SlashVibe-Recovery-Link" if SLASHVIBE_RECOVERY_BOARD_REAL_V6
+        default "SlashVibe-Link"
+
+if !SLASHVIBE_RECOVERY_BOARD_REAL_V6
+
+    config SLASHVIBE_USB_AUDIO_CONTROL_STRING
+        string "USB audio control interface string"
+        default "SV Mic"
+
+    config SLASHVIBE_USB_SPEAKER_STRING
+        string "USB speaker string"
+        default "SV Speaker"
+
+    config SLASHVIBE_USB_MIC_STRING
+        string "USB microphone string"
+        default "SV Mic"
+
+endif
+
+endmenu
+
+menu "SlashVibe V6 native display"
+
+    config SLASHVIBE_MAIN_LCD_BL_GPIO
+        int "Main LCD backlight GPIO"
+        default 22
+        range 0 54
+
+    config SLASHVIBE_MAIN_LCD_DSI_LDO_CHAN
+        int "Main LCD DSI PHY LDO channel"
+        default 4
+        range 1 4
+
+    config SLASHVIBE_MAIN_LCD_BL_EN_GPIO
+        int "Main LCD backlight enable GPIO"
+        default -1
+        range -1 54
+
+    config SLASHVIBE_MAIN_LCD_RST_GPIO
+        int "Main LCD reset GPIO"
+        default 21
+        range 0 54
+
+    config SLASHVIBE_MAIN_LCD_RST_PROTECT_SHORT_TO_GND
+        bool "Disable main LCD reset GPIO if the board shorts it to GND"
+        default n
+
+    config BSP_DISPLAY_BRIGHTNESS_LEDC_CH
+    int "LEDC channel index"
+    default 1
+    range 0 7
+    help
+        LEDC channel is used to generate PWM signal that controls display brightness.
+        Set LEDC index that should be used.
+
+endmenu
+
+if !SLASHVIBE_RECOVERY_BOARD_REAL_V6
+
+menu "SlashVibe V6 board"
+
+    choice SLASHVIBE_BOARD_PROFILE
+        prompt "Board profile"
+        default SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
+
+        config SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
+            bool "real_v6_boe_3_97_no_small"
+    endchoice
+
+    config SLASHVIBE_BOARD_PROFILE_NAME
+        string
+        default "real_v6_boe_3_97_no_small" if SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
+
+    choice SLASHVIBE_MAIN_LCD_PROFILE
+        prompt "Main LCD profile"
+        default SLASHVIBE_MAIN_LCD_BOE_3_97
+
+        config SLASHVIBE_MAIN_LCD_BOE_3_97
+            bool "boe_3_97_st7701s"
+            select LCD_DSI_ISR_CACHE_SAFE
+    endchoice
+
+    config SLASHVIBE_MAIN_LCD_PROFILE_NAME
+        string
+        default "boe_3_97_st7701s" if SLASHVIBE_MAIN_LCD_BOE_3_97
+
+    config SLASHVIBE_SMALL_LCD_ENABLE
+        bool
+        default n
+        help
+            V6 has no auxiliary LCD. Kept as a disabled capability fact.
+
+endmenu
+
+menu "SlashVibe USB audio port"
+
+    config SLASHVIBE_USB_AUDIO_ENABLE
+        bool "Enable USB UAC microphone interface"
+        default n
+
+    config SLASHVIBE_USB_AUDIO_SAMPLE_RATE_HZ
+        int "USB UAC microphone sample rate (Hz)"
+        depends on SLASHVIBE_USB_AUDIO_ENABLE
+        range 8000 96000
+        default 32000
+
+endmenu
+
+    menu "Display"
+        config BSP_LCD_DRAW_BUFFER_HEIGHT
+            int "LVGL partial draw buffer height"
+            default 52
+            range 16 480
+            help
+                Number of display rows held in the LVGL partial draw buffer.
+                The production default is the last BOE-qualified value. Change
+                it only when a same-device A/B qualification demonstrates a
+                better value.
+
+        config BSP_LCD_DPI_BUFFER_NUMS
+            int "Set number of frame buffers"
+            default 3
+            range 1 3
+            help
+                Let DPI LCD driver create a specified number of frame-size buffers. Only when it is set to multiple can the avoiding tearing be turned on.
+
+        choice BSP_LCD_COLOR_FORMAT
+            prompt "Select LCD color format"
+            default BSP_LCD_COLOR_FORMAT_RGB565
+            help
+                Select the LCD color format RGB565/RGB888.
+
+            config BSP_LCD_COLOR_FORMAT_RGB565
+                bool "RGB565"
+            config BSP_LCD_COLOR_FORMAT_RGB888
+                bool "RGB888"
+        endchoice
+    endmenu
+
+menu "SlashVibe V6 JL receiver ports"
+
+    config SLASHVIBE_AW_UART_NUM
+        int "AW366M runtime UART peripheral"
+        range 1 4
+        default 1
+
+    config SLASHVIBE_AW_UART_BAUD_RATE
+        int "AW366M UART v1 baud rate"
+        range 9600 2000000
+        default 1000000
+        help
+            Arch freezes the AW RX to P4 link at 1 Mbps, 8N1, without flow
+            control. Override only for bounded hardware diagnostics.
+
+    config SLASHVIBE_AW_UART_TX_GPIO
+        int "P4 TX GPIO to AW366M RX"
+        range 0 54
+        default 10
+
+    config SLASHVIBE_AW_UART_RX_GPIO
+        int "P4 RX GPIO from AW366M TX"
+        range 0 54
+        default 11
+
+    config SLASHVIBE_AW_I2S_NUM
+        int "AW366M audio I2S peripheral"
+        range 0 2
+        default 0
+
+    config SLASHVIBE_AW_I2S_DATA_GPIO
+        int "AW366M I2S data input GPIO"
+        range 0 54
+        default 12
+
+    config SLASHVIBE_AW_I2S_LRCK_GPIO
+        int "AW366M I2S LRCK input GPIO"
+        range 0 54
+        default 13
+
+    config SLASHVIBE_AW_I2S_SCLK_GPIO
+        int "AW366M I2S bit clock input GPIO"
+        range 0 54
+        default 14
+
+endmenu
+
+menu "SlashVibe V6 speaker"
+
+    config SLASHVIBE_SPEAKER_I2S_NUM
+        int "Speaker I2S peripheral"
+        range 0 2
+        default 1
+
+    config SLASHVIBE_POWER_AMP_EN_GPIO
+        int "Speaker power amplifier enable GPIO"
+        default 32
+        range 0 54
+
+    config SLASHVIBE_POWER_AMP_ACTIVE_HIGH
+        bool "Speaker power amplifier enable is active high"
+        default y
+
+    config SLASHVIBE_SPEAKER_I2S_SDATA_GPIO
+        int "Speaker I2S serial data GPIO"
+        default 29
+        range 0 54
+
+    config SLASHVIBE_SPEAKER_I2S_BCLK_GPIO
+        int "Speaker I2S bit clock GPIO"
+        default 30
+        range 0 54
+
+    config SLASHVIBE_SPEAKER_I2S_LRCLK_GPIO
+        int "Speaker I2S left/right clock GPIO"
+        default 31
+        range 0 54
+
+endmenu
+
+menu "SlashVibe V6 LED and POGO power"
+
+    # The V6 onboard LED starts off.
+    # GPIO=-1 disables LED GPIO initialization and the LED command.
+    config SLASHVIBE_BOARD_LED_GPIO
+        int
+        default 44
+
+    config SLASHVIBE_BOARD_LED_ACTIVE_LOW
+        bool
+        default y
+
+    config SLASHVIBE_POGO_POWER_ENABLE
+        bool "Enable current-board POGO 5 V output"
+        select GPIO_CTRL_FUNC_IN_IRAM
+        select ESP_TIMER_IN_IRAM
+        default y
+        help
+            Control the TPS25221 POGO 5 V switch. An active-low fault disables
+            output immediately. After 3 seconds, restore output if FAULT has
+            cleared, or check again every 3 seconds while it persists. The
+            chip current limit and thermal protection operate independently.
+
+    config SLASHVIBE_POGO_FAULT_GPIO
+        int "POGO power-switch active-low fault GPIO"
+        depends on SLASHVIBE_POGO_POWER_ENABLE
+        default 24
+        range 0 54
+
+endmenu
+
+menu "SlashVibe V6 TX USB port"
+
+    config SLASHVIBE_TX_USB_MAINTENANCE_ENABLE
+        bool "Enable P4 FS Host to TX USB maintenance session"
+        depends on (SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL) && SLASHVIBE_POGO_POWER_ENABLE
+        default n
+        help
+            CDC maintenance, TX OTA, pairing and bounded diagnostics. The HS
+            TinyUSB Device and TX-to-RX-to-UART MicControl path are unchanged.
+            This must remain disabled until revised hardware is confirmed.
+
+    config SLASHVIBE_TX_USB_GPIO26_27_CONFIRMED
+        bool "CONFIRM GPIO26(D-) and GPIO27(D+) are wired to TX USB"
+        depends on SLASHVIBE_TX_USB_MAINTENANCE_ENABLE
+        default n
+        help
+            Mandatory hardware safety gate. ESP32-P4 FS USB Host peripheral 1
+            uses the internal PHY on GPIO26 D- and GPIO27 D+. Enable only after
+            verifying the actual current PCB routes this pair to TX USB and no
+            display or other circuit drives either pin.
+
+    if SLASHVIBE_TX_USB_MAINTENANCE_ENABLE
+
+    config SLASHVIBE_TX_USB_AC710_COMPAT
+        bool "Use AC710 TX USB maintenance protocol"
+        default y
+        help
+            Select TX USB channels 1/2/4/5 independently of the RX UART/I2S
+            adapter. Disable for the legacy AW366 TX USB profile.
+
+    config SLASHVIBE_TX_USB_VID
+        hex "Expected TX CDC VID"
+        default 0x3654
+
+    config SLASHVIBE_TX_USB_PID
+        hex "Expected TX CDC base PID"
+        default 0x4655
+
+    config SLASHVIBE_TX_USB_ALLOW_ANY_PID
+        bool "Allow any PID for configured VID before protocol handshake"
+        default n
+        help
+            TX may derive PID from its USB class bitmap. When enabled, VID is
+            still matched during enumeration and two valid maintenance ping
+            replies are required before the session becomes protocol-ready.
+
+    config SLASHVIBE_TX_USB_CDC_INTERFACE
+        int "TX CDC interface index"
+        range 0 15
+        default 0
+
+    config SLASHVIBE_TX_USB_PING_TIMEOUT_MS
+        int "Maintenance ping timeout (ms)"
+        range 50 5000
+        default 500
+
+    config SLASHVIBE_TX_USB_HEARTBEAT_MS
+        int "Maintenance heartbeat period (ms)"
+        range 100 10000
+        default 1000
+
+    config SLASHVIBE_TX_USB_VBUS_STABLE_MS
+        int "Healthy POGO VBUS settling time before enumeration (ms)"
+        range 100 5000
+        default 500
+
+    endif
+
+endmenu
+
+endif

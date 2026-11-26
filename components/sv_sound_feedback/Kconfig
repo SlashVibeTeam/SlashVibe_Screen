@@ -1,0 +1,8 @@
+menu "SlashVibe sound feedback"
+
+    config SLASHVIBE_AUDIO_DIAG_ENABLE
+        bool "Enable speaker beep diagnostics"
+        select SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY if SPIRAM
+        select FREERTOS_TASK_CREATE_ALLOW_EXT_MEM if SPIRAM
+        default y
+endmenu
