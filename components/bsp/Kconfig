@@ -186,7 +186,7 @@ menu "SlashVibe V6 JL receiver ports"
         range 9600 2000000
         default 1000000
         help
-            Arch freezes the AW RX to P4 link at 1 Mbps, 8N1, without flow
+            The AW RX to P4 link is fixed at 1 Mbps, 8N1, without flow
             control. Override only for bounded hardware diagnostics.
 
     config SLASHVIBE_AW_UART_TX_GPIO

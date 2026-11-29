@@ -1,10 +1,8 @@
 # Screen repository agent instructions
 
 This repository owns the ESP32-P4 Screen firmware, LVGL UI, HostLink/CDC,
-Recovery, Simulator, and device maintenance implementation.
-Cross-device architecture and wire contracts are maintained separately. This
-repository documents the Screen implementation, compatibility limits, and
-verification procedures.
+Recovery, Simulator, and device maintenance implementation, and documents the
+Screen implementation, compatibility limits, and verification procedures.
 
 ## Before working
 
