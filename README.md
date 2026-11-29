@@ -1,5 +1,7 @@
 # SlashVibe Screen SDK
 
+> **SlashVibe is on Kickstarter.** Back the device before the campaign ends on December 10: [https://www.kickstarter.com/projects/loda/slashvibe](https://www.kickstarter.com/projects/loda/slashvibe)
+
 Develop and build firmware for SlashVibe Screen. The SDK includes the ESP32-P4 board support package, an LVGL UI runtime, USB host integration, microphone and input services, firmware update support, and a separate factory Recovery image. Applications plug into the shared runtime through a small C interface.
 
 SlashVibe Screen has 16 MiB of flash, PSRAM, and one 3.97-inch BOE display with an 800 x 480 logical canvas. Board configuration and pin assignments are defined in [the BSP settings](components/bsp/Kconfig) and [firmware defaults](sdkconfig.defaults).
@@ -206,8 +208,24 @@ Verify display output, physical inputs, audio, and TX connections on SlashVibe S
 
 For cross-device development, check the framing used by this build and the capabilities negotiated with the device. [Screen HDLC implementation](components/sv_usb_hdlc/)
 
-## Licensing
+## Contributing
 
-SlashVibe Screen source code is available under the GNU Affero General Public License version 3 (AGPL-3.0) or a separately agreed commercial license. AGPL-3.0 permits use, study, modification, and distribution, including commercial use, under its terms. When distributing covered software, follow the license's corresponding-source requirements. For a modified version that supports remote interaction over a network, offer corresponding source to those users as required by the license. [GNU AGPL-3.0 license text](LICENSE)
+We welcome issues and pull requests. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first: run the checks, sign off your commits, and open a pull request targeting `main` using the repository template.
+
+Questions and ideas are welcome on our [Discord](https://discord.com/invite/VXBQ4wPphY).
+
+Found a security issue? Please don't open a public issue — follow [SECURITY.md](SECURITY.md).
+
+## License
+
+The SlashVibe Screen SDK is governed by the standard GNU Affero General Public License v3.0 (AGPL-3.0), available in [LICENSE](LICENSE).
+
+Use of the SlashVibe Screen SDK for commercial purposes is permitted, subject to full compliance with the terms and conditions of the AGPL-3.0 license.
+
+Should you require a commercial license that provides an exemption from the AGPL-3.0 requirements, please contact us at hello@slashvibe.ai.
 
 Third-party components and assets carry their own notices. [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+### Trademarks
+
+SlashVibe and the SlashVibe logo are trademarks and are not licensed under the AGPL-3.0. You may say that your project works with or is based on SlashVibe. Please don't use the name or logo as the name of your own product, or in a way that suggests your build is official or endorsed by us.
