@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-To report a security issue, please use the GitHub Security Advisories tab to ["Open a draft security advisory"](https://github.com/SlashVibeTeam/SlashVibe_Screen/security/advisories/new). <!-- TODO(admin): enable private vulnerability reporting when the repository goes public; the link does not work until then -->
+To report a security issue, please use the GitHub Security Advisories tab to ["Open a draft security advisory"](https://github.com/SlashVibeTeam/SlashVibe_Screen/security/advisories/new).
 
 **Please do not create public issues for security-related reports.**
 
