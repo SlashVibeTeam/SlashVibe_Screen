@@ -158,6 +158,17 @@ Confirm the target device, partition layout, and Mac app compatibility before wr
 - **Blank device.** Build and flash Recovery with ESP-IDF and the SDK, then install the normal application through Mac app OTA. [Blank-board flashing guide](tools/firmware/flash_blank_board.md)
 - **Existing device that needs factory recovery.** Use the maintenance workflow for devices with installed firmware or data. [Factory maintenance and Recovery](docs/development/factory_flash_recovery.md)
 
+## Controller and receiver firmware
+
+SlashVibe has two more pieces of firmware besides the screen firmware in this repository:
+
+- **Wireless controller (TX):** the handheld part with the microphone, joystick, buttons, and battery. It sends audio and input over a 2.4 GHz link. When docked, it connects to the screen over USB for pairing, updates, and maintenance.
+- **Receiver (RX):** a radio module inside SlashVibe Screen. It receives audio and input from the controller and passes them to the screen over UART (control and status) and I2S (audio).
+
+Both run on a dedicated wireless audio chip and are built with that chip's proprietary SDK. Their source code is not included in this repository. They ship as prebuilt firmware packages, which official firmware updates install through the screen. You do not need to build them to develop screen firmware.
+
+We will publish the complete communication protocol between the screen, the receiver, and the controller: message framing, control and status messages, input and battery reports, audio format, pairing, and firmware updates. Until then, the screen-side implementation in this repository is the reference: [RX control and audio](components/slashvibe_mic_control/README.md), [TX USB maintenance](components/slashvibe_tx_usb_maintenance/README.md), [pairing](components/sv_mic/README.md), and [shared wire codec](components/slashvibe_wire/).
+
 ## Verify changes
 
 Run the SDK host checks on macOS or Linux. They require a host C11/C++20 toolchain, CMake, and Python 3, and cover Dashboard commands, recording cues, settings, and CDC reconnect behavior.
