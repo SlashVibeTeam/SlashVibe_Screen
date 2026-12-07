@@ -8,6 +8,10 @@
 #include "slashvibe_dashboard_local_input.h"
 #include "slashvibe_diagnostics_projection.h"
 
+enum {
+    SV_SIM_MUSE_TASK_ID = 1002U,
+};
+
 typedef enum {
     SV_SIM_SCENARIO_EMPTY = 0,
     SV_SIM_SCENARIO_LIST,

@@ -1,5 +1,0 @@
-dependencies:
-  espressif/esp_tinyusb:
-    version: "2.2.0"
-  espressif/tinyusb:
-    version: "0.21.0~1"

@@ -32,7 +32,6 @@
 #include "slashvibe_hostlink_protocol.h"
 #include "slashvibe_hostlink_snapshot.h"
 #include "slashvibe_hostlink_snapshot_log.h"
-#include "hostlink/sound_assets.h"
 #include "slashvibe_hostlink_settings_config.h"
 #include "slashvibe_settings_sync.h"
 #include "slashvibe_settings_service.h"
@@ -499,8 +498,7 @@ static uint32_t device_feature_flags(void)
            HOSTLINK_SNAPSHOT_TRANSACTION_TIMEOUT_MS, &state_ready)) {
         return 0U;
     }
-    uint32_t flags = SLASHVIBE_HOSTLINK_FEATURE_ACK |
-                     SLASHVIBE_HOSTLINK_FEATURE_SOUND_ASSETS;
+    uint32_t flags = SLASHVIBE_HOSTLINK_FEATURE_ACK;
     if(settings_ready) {
         flags |= SLASHVIBE_HOSTLINK_FEATURE_CONFIG_SYNC_V2;
     }
@@ -889,51 +887,6 @@ static void receive_snapshot(const uint8_t *data, size_t size, uint32_t generati
 }
 
 /* File I/O and its transaction state belong exclusively to the CDC reader. */
-static sv_sound_upload_t s_sound_upload;
-static uint32_t s_sound_session;
-static uint32_t s_sound_binding;
-
-static bool sound_binding_current(void)
-{
-    uint32_t binding = usb_cdc_runtime_connection_generation();
-    taskENTER_CRITICAL(&s_session_mux);
-    uint32_t session = s_session_generation;
-    bool ready = s_protocol_ready && !s_protocol_reset_pending &&
-        !(s_pending_cdc_transitions & (HOSTLINK_PENDING_CDC_DISCONNECTED | HOSTLINK_PENDING_CDC_TIMED_OUT));
-    taskEXIT_CRITICAL(&s_session_mux);
-    if(s_sound_session != session || s_sound_binding != binding || !ready) {
-        sv_sound_upload_reset(&s_sound_upload);
-        s_sound_session = session;
-        s_sound_binding = binding;
-    }
-    return ready;
-}
-
-static void sound_result(const uint8_t *result, size_t length)
-{
-    if(length) note_tx_result(sv_usb_frame_write(SV_USB_DEVICE, result, length,
-                                                 s_sound_binding, HOSTLINK_TX_TIMEOUT_MS));
-}
-
-void slashvibe_hostlink_device_poll(void)
-{
-    if(!s_sound_upload.active_id || !sound_binding_current()) return;
-    uint8_t result[SV_SOUND_RESULT_SIZE];
-    size_t size = usb_ota_session_runtime_is_active() ?
-        sv_sound_upload_cancel(&s_sound_upload, ESP_ERR_INVALID_STATE, result) :
-        sv_sound_upload_expire(&s_sound_upload, hostlink_now_ms(), result);
-    sound_result(result, size);
-}
-
-static void receive_sound_asset(const uint8_t *data, size_t length)
-{
-    if(!sound_binding_current()) return;
-    uint8_t result[SV_SOUND_RESULT_SIZE];
-    bool busy = usb_ota_session_runtime_is_active() || usb_audio_runtime_is_active();
-    size_t size = sv_sound_upload_receive(&s_sound_upload, data, length, busy, hostlink_now_ms(), result);
-    sound_result(result, size);
-}
-
 static void receive_host_display_state(const uint8_t *body, size_t size)
 {
     /* Existing host-display-state-v1 payload on the device HDLC address. */
@@ -982,9 +935,6 @@ void slashvibe_hostlink_device_frame(const uint8_t *body, size_t size)
             SLASHVIBE_HOSTLINK_HOST_FEATURE_RETURN_HOST_SESSION_ACTION, generation);
     } else if(body[0] == SLASHVIBE_HOSTLINK_OPCODE_HOST_DISPLAY_STATE) {
         receive_host_display_state(body, size);
-    } else if(body[0] >= SLASHVIBE_HOSTLINK_OPCODE_SOUND_ASSET_BEGIN &&
-              body[0] <= SLASHVIBE_HOSTLINK_OPCODE_SOUND_ASSET_CLEAR) {
-        receive_sound_asset(body, size);
     } else if(body[0] == SLASHVIBE_HOSTLINK_OPCODE_RECORDING_STATE) {
         receive_recording_state(body, size);
     } else if(body[0] == 0x29) {

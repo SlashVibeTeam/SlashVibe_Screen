@@ -10,11 +10,10 @@ to activate ESP-IDF v5.5.4.
 1. Run `python tools/firmware/build.py --init-git-excludes` once in the
    checkout. Run `sh tools/verify_sdk.sh` on macOS or Linux with a host
    C11/C++20 toolchain, CMake, and Python 3.
-2. Run `python tools/firmware/build.py`, then repeat with `--app recorder`,
-   `--app task_reader`, and `--recovery`. Verify that the normal and
-   Recovery builds produce identical partition tables. Preserve the
-   output for each application before switching because normal builds
-   share one output directory.
+2. Run `python tools/firmware/build.py`, then repeat with `--app recorder`
+   and `--app task_reader`. Verify that the image fits the V6 application
+   slots. Preserve any output you need before switching applications because
+   they share one build directory.
 3. Follow the [application example](../../README.md#add-your-own-application)
    in an isolated checkout. Verify that `--app hello_screen` selects the
    new source and produces an application image. Record this as a local
@@ -33,18 +32,18 @@ channel for device installation.
 Use the same clean candidate on the supported board. Confirm the target
 device, serial connector, and partition layout before writing firmware.
 
-1. Use the [blank-board guide](../../tools/firmware/flash_blank_board.md)
-   on an erased developer board. Verify that the device boots as Recovery.
-2. In the compatible SlashVibe Mac app, verify that Recovery is discovered
-   and can install the local application image with its matching UI
-   resource image when required. Confirm the application version, running
-   and configured slots, and `OTA_HEALTH state=valid pending_verify=0`.
-3. Repeat the OTA verification from a provisioned device. Use the
-   [OTA lifecycle and reconciliation procedure](ota.md#lifecycle) for
-   interrupted updates.
-4. Run the [hardware checks](../../tests/README.md), including display and
-   optics, physical input, AW UART/I2S, audio, TX USB, Recovery round
-   trips, and stability. Use the existing CDC owner.
+1. Use the [V6 ROM flashing guide](rom_flash_v6.md) on a blank developer
+   board. Verify that the application boots in `ota_0`.
+2. Verify standard reinstallation on a provisioned board, including
+   preservation of pairing and settings. Verify reinstallation after both
+   application slots become unusable on a designated test board.
+3. Verify a normal A/B OTA and rollback in the compatible Mac app. Confirm
+   the image identity, version, expected slots, and
+   `OTA_HEALTH state=valid pending_verify=0`. Follow the
+   [OTA lifecycle](ota.md#lifecycle) for interrupted updates.
+4. Run the [hardware checks](../../tests/README.md), including display,
+   optics, physical input, AW UART/I²S, audio, TX USB, and stability. Use the
+   existing CDC owner.
 
 Record the Mac app version, board profile, image identity, partitions, and
 result with the test evidence. Mark hardware checks `BLOCKED_V6` when a

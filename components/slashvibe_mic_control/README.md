@@ -1,5 +1,7 @@
 # The JL RX protocol adaptation for P4
 
+The [RX and TX protocol reference](../../docs/development/cross_device_protocol.md#rx-and-tx) describes the link, framing and channel assignments.
+
 This component includes JL RX control messages, encoding and decoding of AC710 battery status and Hall messages, conversion to PCM format, and UART full-frame transmission algorithms. Common COBS and CRC32C are provided by `slashvibe_wire`.
 
 | Work | The code attribution |

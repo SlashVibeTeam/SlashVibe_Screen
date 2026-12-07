@@ -7,6 +7,8 @@
 #include "esp_err.h"
 #include "esp_partition.h"
 
+#define SV_OTA_HEALTH_NVS_NAMESPACE "sv_boot_v2"
+
 #ifdef __cplusplus
 extern "C" {
 #endif

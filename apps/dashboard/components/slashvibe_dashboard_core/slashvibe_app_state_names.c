@@ -15,21 +15,7 @@ const char *sv_app_connection_status_text(sv_app_connection_t connection)
 
 const char *sv_app_provider_name(sv_host_provider_t provider)
 {
-    switch(provider) {
-    case SV_HOST_PROVIDER_CLAUDE:
-        return "Claude Code";
-    case SV_HOST_PROVIDER_CODEX:
-        return "Codex CLI";
-    case SV_HOST_PROVIDER_CODEX_APP:
-        return "Codex";
-    case SV_HOST_PROVIDER_GEMINI:
-        return "Gemini CLI";
-    case SV_HOST_PROVIDER_CURSOR:
-        return "Cursor Agent";
-    case SV_HOST_PROVIDER_UNKNOWN:
-    default:
-        return "Unknown";
-    }
+    return slashvibe_provider_name(provider);
 }
 
 const char *sv_app_task_state_name(sv_host_task_state_t state)

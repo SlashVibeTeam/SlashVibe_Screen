@@ -2,7 +2,7 @@
 
 > **SlashVibe is on Kickstarter.** Back the device before the campaign ends on December 10: [https://www.kickstarter.com/projects/loda/slashvibe](https://www.kickstarter.com/projects/loda/slashvibe)
 
-Develop and build firmware for SlashVibe Screen. The SDK includes the ESP32-P4 board support package, an LVGL UI runtime, USB host integration, microphone and input services, firmware update support, and a separate factory Recovery image. Applications plug into the shared runtime through a small C interface.
+Develop and build firmware for SlashVibe Screen. The SDK includes the ESP32-P4 board support package, an LVGL UI runtime, USB host integration, microphone and input services, firmware update support, and a desktop simulator. Applications plug into the shared runtime through a small C interface.
 
 SlashVibe Screen has 16 MiB of flash, PSRAM, and one 3.97-inch BOE display with an 800 x 480 logical canvas. Board configuration and pin assignments are defined in [the BSP settings](components/bsp/Kconfig) and [firmware defaults](sdkconfig.defaults).
 
@@ -69,11 +69,11 @@ python tools/firmware/build.py
 
 Run the first command once per checkout. It stores rules for generated files in the local Git excludes. The build command selects Dashboard by default and uses the board settings in [sdkconfig.defaults](sdkconfig.defaults) and the standard [partition layout](partitions.csv). Run `python tools/firmware/build.py --help` for all options.
 
-The build produces `lvgl_demo_v9.bin` (application), `lvgl_demo_v9.elf` (executable with symbols), and `mmap_build/ui_pack/ui_assets_N/ui_assets_N.bin` for each default resource slot (`N` is 0 or 1). The command reports the output directory, and [version.txt](version.txt) supplies the application version.
+The build produces `lvgl_demo_v9.bin` and its `lvgl_demo_v9.elf` symbol file. Fonts, UI resources, and built-in sounds are embedded in the application image. The command reports the output directory, and [version.txt](version.txt) supplies the application version.
 
 - Use `--app recorder` or `--app task_reader` to build an example. Switching applications reuses the build directory, so copy any images you need before rebuilding.
-- Use `--recovery` to build the standalone Recovery image, or `--configure-only` to check the configuration without compiling.
-- Add `--dirty-owner "local app edits"` when building with intentional local source changes. For an unpacked source archive, use the [direct ESP-IDF build commands](tools/firmware/flash_blank_board.md#1-build-the-application-and-recovery).
+- Use `--configure-only` to check configuration without compiling.
+- Add `--dirty-owner "local app edits"` when building with intentional local source changes. For an unpacked source archive, use the [direct ESP-IDF build commands](tools/firmware/flash_blank_board.md).
 
 ### 4. Start developing
 
@@ -140,23 +140,22 @@ The common runtime initializes the board and provides the page's LVGL parent and
 
 ## Preview Dashboard on your desktop
 
-The simulator compiles the same Dashboard state and LVGL renderer as the firmware and supplies desktop fixtures for tasks and status. It requires a C11 host compiler, CMake 3.22 or later, Ninja, and the LVGL 9.4.0 source tree. CMake uses an installed SDL2 when available and can fetch a pinned SDL2 revision otherwise.
-
-From the SDK root on macOS or Linux, run the simulator after ESP-IDF has populated `managed_components/lvgl__lvgl`.
+On macOS or Linux, install a host toolchain with C11 and C++ support, CMake 3.22 or later, and Ninja. From the SDK root, build and open Dashboard.
 
 ```sh
-sh tools/simulator/run_lvgl_simulator.sh --scenario multi-task
+sh tools/simulator/run_lvgl_simulator.sh
 ```
 
-If you already have the matching LVGL sources elsewhere, pass `--lvgl-root /absolute/path/to/lvgl__lvgl`. Use the arrow keys to move focus and open or close task details. Pass `--capture-once-dir` with an output directory to save a representative frame. For Dashboard colors, sizing, or animation, start with the renderer's [style catalog](apps/dashboard/components/slashvibe_dashboard_lvgl/internal/slashvibe_dashboard_lvgl_style_catalog.h) and recheck the relevant fixture. [Simulator controls and scenarios](simulator/README.md) / [UI development workflow](docs/development/ui_style_workflow.md)
+The simulator shares Dashboard state and its LVGL renderer with the firmware and builds without ESP-IDF. The first launch from a fresh checkout downloads the pinned LVGL 9.4.0 sources and SDL2 if it is missing. Later launches reuse dependencies in `.build/lvgl-simulator`. For an offline first build, use an installed SDL2 and pass `--lvgl-root /absolute/path/to/lvgl-9.4.0` to use a matching local source tree.
+
+Use the arrow keys to move focus and open or close task details. Pass `--capture-once-dir` with an output directory to save a representative frame. For Dashboard colors, sizing, or animation, start with the renderer's [style catalog](apps/dashboard/components/slashvibe_dashboard_lvgl/internal/slashvibe_dashboard_lvgl_style_catalog.h) and recheck the relevant fixture. [Simulator controls and scenarios](simulator/README.md) / [UI development workflow](docs/development/ui_style_workflow.md)
 
 ## Install firmware on SlashVibe Screen
 
-Confirm the target device, partition layout, and Mac app compatibility before writing firmware. The standard layout reserves the 512 KiB `factory` slot for Recovery. Normal firmware runs in the 3 MiB `ota_0` or `ota_1` slot, each with its own UI resource partition. The normal image can exceed the factory slot, which triggers an expected build warning. The generic `idf.py flash` command targets that factory address. Use the deployment workflows below. [Partition layout](partitions.csv)
+Confirm the board, partition layout, and Mac app compatibility before writing firmware. The V6 layout provides two 8128 KiB application slots and stores UI and audio assets in the application image. [Partition layout](partitions.csv)
 
-- **Provisioned device.** Install normal firmware through the existing Mac app-owned OTA transport. Use matching application and UI resource images for a combined update. After reboot, confirm the expected application name, version, and image identity. Check that the running and configured partitions both match the target slot. Confirm `OTA_HEALTH state=valid pending_verify=0` before treating the installation as complete. If activation remains uncertain, keep the activation journal and reconcile device state before retrying or starting a new installation. [OTA workflow](docs/development/ota.md)
-- **Blank device.** Build and flash Recovery with ESP-IDF and the SDK, then install the normal application through Mac app OTA. [Blank-board flashing guide](tools/firmware/flash_blank_board.md)
-- **Existing device that needs factory recovery.** Use the maintenance workflow for devices with installed firmware or data. [Factory maintenance and Recovery](docs/development/factory_flash_recovery.md)
+- **Provisioned V6 with a matching layout.** Use Mac app-owned OTA. After reboot, confirm the expected application, version and ELF identity, running and configured slots, and `OTA_HEALTH state=valid pending_verify=0`. Keep the activation journal if the result is uncertain. [OTA workflow](docs/development/ota.md)
+- **Blank V6, older partition layout, or two unusable application slots.** Use the standard ESP-IDF ROM flashing workflow. [V6 ROM flashing](docs/development/rom_flash_v6.md)
 
 ## Controller and receiver firmware
 
@@ -167,11 +166,11 @@ SlashVibe has two more pieces of firmware besides the screen firmware in this re
 
 Both run on a dedicated wireless audio chip and are built with that chip's proprietary SDK. Their source code cannot be published because the chip's SDK is licensed under terms that do not allow redistribution. They ship as prebuilt firmware packages, which official firmware updates install through the screen. You do not need to build them to develop screen firmware.
 
-The complete communication protocol is public. The screen-side code in this repository implements everything the screen exchanges with the receiver and the controller: message framing, control and status messages, input and battery reports, audio format, pairing, and firmware updates. See [RX control and audio](components/slashvibe_mic_control/README.md), [TX USB maintenance](components/slashvibe_tx_usb_maintenance/README.md), [pairing](components/sv_mic/README.md), and [shared wire codec](components/slashvibe_wire/). The protocol between the Mac app and the device is documented in [SlashVibe_APP](https://github.com/SlashVibeTeam/SlashVibe_APP).
+The complete communication protocol is public. The screen-side code in this repository implements everything the screen exchanges with the receiver and the controller: message framing, control and status messages, input and battery reports, audio format, pairing, and firmware updates. See [RX control and audio](components/slashvibe_mic_control/README.md), [TX USB maintenance](components/slashvibe_tx_usb_maintenance/README.md), [pairing](components/sv_mic/README.md), and [shared wire codec](components/slashvibe_wire/). The [cross-device protocol reference](docs/development/cross_device_protocol.md) documents the Screen-facing links. The protocol between the Mac app and the device is documented in [SlashVibe_APP](https://github.com/SlashVibeTeam/SlashVibe_APP).
 
 ## Verify changes
 
-Run the SDK host checks on macOS or Linux. They require a host C11/C++20 toolchain, CMake, and Python 3, and cover Dashboard commands, recording cues, settings, and CDC reconnect behavior.
+Run the SDK host checks on macOS or Linux. They require a host C11/C++20 toolchain, CMake, and Python 3, and cover Dashboard commands, recording cues, settings, CDC reconnection and the USB speaker receive ring.
 
 ```sh
 sh tools/verify_sdk.sh
@@ -192,7 +191,6 @@ Verify display output, physical inputs, audio, and TX connections on SlashVibe S
 | [apps/include/sv_app.h](apps/include/sv_app.h) | Application descriptor and lifecycle hooks. |
 | [Dashboard core](apps/dashboard/components/slashvibe_dashboard_core/), [Dashboard renderer](apps/dashboard/components/slashvibe_dashboard_lvgl/) | Dashboard state, action handling, and presentation logic in the core. Pages, widgets, styling, and motion in the shared LVGL renderer. |
 | [apps/dashboard/](apps/dashboard/) | Device-side Dashboard adapters, task integration, input handling, and app-specific assets. |
-| [recovery/](recovery/), [recovery/main/recovery_main.c](recovery/main/recovery_main.c) | Independent ESP-IDF project and entry point for factory Recovery, with minimal maintenance and native status display. |
 
 ### Shared components
 
@@ -204,7 +202,7 @@ Verify display output, physical inputs, audio, and TX connections on SlashVibe S
 | [sv_streaming](components/sv_streaming/), [usb_device_uac](components/usb_device_uac/), [usb_host_cdc_acm](components/usb_host_cdc_acm/) | USB Vendor JPEG display streaming, USB audio device, and CDC host driver for TX maintenance. |
 | [sv_input](components/sv_input/), [sv_mic](components/sv_mic/), [sv_sound_feedback](components/sv_sound_feedback/) | Joystick and button routing, microphone PCM and pairing, and queued audio cues. |
 | [slashvibe_mic_control](components/slashvibe_mic_control/), [slashvibe_tx_usb_maintenance](components/slashvibe_tx_usb_maintenance/), [slashvibe_wire](components/slashvibe_wire/) | RX UART control, TX USB maintenance, and shared wire codec primitives. |
-| [sv_settings](components/sv_settings/), [sv_ota](components/sv_ota/), [debug](components/debug/) | NVS-backed settings, firmware and resource update handling, and device diagnostics. |
+| [sv_settings](components/sv_settings/), [sv_ota](components/sv_ota/), [debug](components/debug/) | NVS-backed settings, application OTA and boot health, and device diagnostics. |
 
 ### Tools and references
 

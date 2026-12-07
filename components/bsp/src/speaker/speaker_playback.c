@@ -2,9 +2,45 @@
 
 #include "esp_attr.h"
 #include "esp_timer.h"
+#include <string.h>
 
 /* The speaker operation lock owns this CPU-side staging block during each write. */
 static EXT_RAM_BSS_ATTR int16_t s_speaker_stereo[SV_SPEAKER_DMA_FRAMES * 2];
+static atomic_uint s_speaker_volume_bps = SV_SPEAKER_VOLUME_MAX_BPS;
+
+esp_err_t sv_speaker_set_volume_bps(uint16_t volume_bps)
+{
+    if (volume_bps > SV_SPEAKER_VOLUME_MAX_BPS) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    atomic_store_explicit(&s_speaker_volume_bps, volume_bps, memory_order_relaxed);
+    return ESP_OK;
+}
+
+uint16_t sv_speaker_get_volume_bps(void)
+{
+    return (uint16_t)atomic_load_explicit(&s_speaker_volume_bps, memory_order_relaxed);
+}
+
+static const int16_t *prepare_stereo(const int16_t *pcm, size_t count,
+                                     uint8_t channels, uint16_t volume_bps)
+{
+    if (channels == 2 && volume_bps == SV_SPEAKER_VOLUME_MAX_BPS) {
+        return pcm;
+    }
+    if (volume_bps == 0) {
+        memset(s_speaker_stereo, 0, count * 2 * sizeof(*s_speaker_stereo));
+        return s_speaker_stereo;
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        const int16_t left = pcm[i * channels];
+        const int16_t right = pcm[i * channels + channels - 1];
+        s_speaker_stereo[2 * i] = (int16_t)((int32_t)left * volume_bps / SV_SPEAKER_VOLUME_MAX_BPS);
+        s_speaker_stereo[2 * i + 1] = (int16_t)((int32_t)right * volume_bps / SV_SPEAKER_VOLUME_MAX_BPS);
+    }
+    return s_speaker_stereo;
+}
 
 esp_err_t sv_speaker_begin(const sv_speaker_format_t *format, uint32_t timeout_ms,
                            sv_speaker_session_t *session)
@@ -80,11 +116,9 @@ esp_err_t sv_speaker_write_observed(sv_speaker_session_t session, const int16_t 
         const size_t offset = total_bytes / (2 * sizeof(int16_t));
         size_t count = frames - offset;
         if(count > SV_SPEAKER_DMA_FRAMES) count = SV_SPEAKER_DMA_FRAMES;
-        const int16_t *source = pcm + offset * sv_speaker_state.format.channels;
-        if(sv_speaker_state.format.channels == 1) {
-            for(size_t i = 0; i < count; ++i) s_speaker_stereo[2 * i] = s_speaker_stereo[2 * i + 1] = source[i];
-            source = s_speaker_stereo;
-        }
+        const uint8_t channels = sv_speaker_state.format.channels;
+        const int16_t *source = prepare_stereo(pcm + offset * channels, count, channels,
+                                               sv_speaker_get_volume_bps());
         size_t bytes = 0;
         /* The IDF timeout applies repeatedly to DMA waits. Poll one chunk here so
          * this public call has one deadline, even for large application buffers. */

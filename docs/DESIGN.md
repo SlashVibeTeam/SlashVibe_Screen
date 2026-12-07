@@ -204,7 +204,7 @@ The teaching process is initiated by Mac after the official firmware is confirme
 - `TRANSCRIBING`, `TRANSCRIPT_READY`, `SUBMITTING`, `FAILED` do not display status descriptions.
   Transcript text or separate page. The wire phase, decode, owned transcript buffer, and event interfaces continue.
   Retain the elements, so that they can be re-bound and presented later without compromising protocol compatibility.
-- The display priority is fixed at `Boot/Recovery/OTA > blocking system modal > Voice Aurora > page`.
+- The display priority is fixed at `Boot/OTA > blocking system modal > Voice Aurora > page`.
   When the system takes priority, Aurora will immediately hide the element. When the display is resumed, the latest Host phase will be synchronized and projected first, and then a decision will be made on whether to re-display the element.
   Do not flash back past the expiry date before the grab.
 - `slashvibe_voice_aurora_runtime` is the only owner of the Voice overlay, and it is only updated within LVGL/UI tasks.
@@ -226,7 +226,7 @@ The teaching process is initiated by Mac after the official firmware is confirme
 - The composite device consisting of normal V6 Dashboard is installed by the BSP. CDC is streamed decoded by a single reader to HostLink, and the complete frames are serialized using BSP write locking. Settings, device services, and OTA share this connection.
 - The vendor receives a full-screen JPEG. The UI task buffers after borrowing DSI, the JPEG worker decodes it, and the UI task then submits the panel. When the stream is terminated or the application enters OTA, first, the in-transit decoding and panel transfer are completed, and then LVGL is resumed.
 - UAC2 Two-way audio is activated by the independent AudioStreaming interface in 32 kHz monochannel S16. Retrieving `sv_mic` I2S reader and PCM frame pool playing by UAC Mission to board I2S, CDC Delivery of voice keys and audio echoes.
-- The independent Recovery is used for maintenance and native rendering using CDC. For details on the operating mode, interfaces, and integration scope, refer to the USB guide.
+- V6 ships fonts, UI assets, and sounds inside the application. The normal application provides CDC maintenance and A/B OTA. Blank boards, older partition layouts, and recovery after both slots fail use [standard ESP-IDF ROM flashing](development/rom_flash_v6.md). See the [cross-device protocol](development/cross_device_protocol.md) for link ownership and capabilities.
 
 [USB Device Implementation](../components/bsp/src/usb_device/) · [HostLink Implementation](../components/sv_hostlink/)
 

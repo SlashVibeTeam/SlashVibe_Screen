@@ -64,6 +64,8 @@ void uac_device_spk_suspend(bool suspended);
 bool uac_device_spk_active(void);
 /* Only for the playback worker inside output_cb. */
 bool uac_device_spk_batch_current(void);
+/* Rate of the current playback batch, or zero if its USB session has ended. */
+uint32_t uac_device_spk_batch_sample_rate(void);
 uint32_t uac_device_spk_usb_bytes(void);
 uint32_t uac_device_spk_fifo_need_peak(void);
 void uac_device_spk_feedback_stats(uint32_t *packets, uint32_t *value);

@@ -5,7 +5,6 @@
 
 #include "lvgl.h"
 #include "slashvibe_app_state.h"
-#include "slashvibe_dashboard_lvgl_effects.h"
 #include "slashvibe_dashboard_lvgl_text_roll.h"
 #include "../motion/slashvibe_dashboard_lvgl_motion_catalog.h"
 
@@ -13,7 +12,6 @@ typedef struct {
     const lv_font_t *status;
     const lv_font_t *title;
     const lv_font_t *title_selected;
-    const sv_dashboard_lvgl_status_breathing_profile_t *breathing;
     bool reduced_motion;
 } sv_dashboard_lvgl_task_row_config_t;
 
@@ -30,7 +28,7 @@ typedef struct {
 typedef struct {
     lv_obj_t *container;
     lv_obj_t *surface;
-    sv_dashboard_lvgl_status_glow_t marker;
+    lv_obj_t *agent_logo;
     sv_dashboard_lvgl_text_roll_t status_roll;
     lv_obj_t *status;
     lv_obj_t *title;
@@ -47,7 +45,6 @@ typedef struct {
     sv_host_task_state_t state;
     bool selected;
     bool presented_y_initialized;
-    bool motion_suspended;
     bool reduced_motion;
     uint16_t focus_mix_q16;
     uint16_t focus_surface_mix_q16;
@@ -71,17 +68,14 @@ void sv_dashboard_lvgl_task_row_render(
     sv_dashboard_lvgl_task_row_t *row,
     const sv_dashboard_lvgl_task_row_view_t *view,
     uint32_t now_ms);
+void sv_dashboard_lvgl_task_row_set_agent_logo(
+    sv_dashboard_lvgl_task_row_t *row,
+    const lv_image_dsc_t *logo);
 void sv_dashboard_lvgl_task_row_step_motion(
     sv_dashboard_lvgl_task_row_t *row,
-    uint32_t now_ms,
-    bool marker_periodic_enabled);
-bool sv_dashboard_lvgl_task_row_marker_motion_active(
-    const sv_dashboard_lvgl_task_row_t *row);
+    uint32_t now_ms);
 void sv_dashboard_lvgl_task_row_suspend_motion(
     sv_dashboard_lvgl_task_row_t *row);
-void sv_dashboard_lvgl_task_row_suspend_motion_at(
-    sv_dashboard_lvgl_task_row_t *row,
-    uint32_t now_ms);
 
 void sv_dashboard_lvgl_task_row_hide(
     sv_dashboard_lvgl_task_row_t *row);

@@ -24,8 +24,6 @@ const char *sv_ui_resource_health_reason_name(
 {
     switch(reason) {
         case SV_UI_RESOURCE_HEALTH_READY: return "ready";
-        case SV_UI_RESOURCE_HEALTH_PARTITION_UNAVAILABLE:
-            return "partition_unavailable";
         case SV_UI_RESOURCE_HEALTH_MANIFEST_INCOMPATIBLE:
             return "manifest_incompatible";
         case SV_UI_RESOURCE_HEALTH_REQUIRED_FONT_MISSING:

@@ -2,6 +2,7 @@
 
 #include <string.h>
 #include "persistence.h"
+#include "storage.h"
 
 #if !defined(SLASHVIBE_HOST_TEST)
 #include "freertos/FreeRTOS.h"
@@ -25,6 +26,7 @@ static bool s_initialized;
 static bool s_persistence_ready;
 static bool s_degraded;
 static bool s_persistence_pending;
+static bool s_pending_speaker_volume;
 static uint32_t s_stored_revision;
 static uint32_t s_failed_revision;
 static uint32_t s_load_errors;
@@ -125,6 +127,10 @@ static void apply_fields(sv_settings_t *candidate,
         candidate->startup_sound_enabled = values->startup_sound_enabled;
     if((field_mask & SV_SETTINGS_FIELD_STARTUP_PRESET) != 0U)
         candidate->startup_preset = values->startup_preset;
+    if ((field_mask & SV_SETTINGS_FIELD_SPEAKER_VOLUME) != 0U) {
+        candidate->speaker_volume_bps = values->speaker_volume_bps;
+        candidate->speaker_volume_state = SV_SETTINGS_SPEAKER_VOLUME_SET;
+    }
 }
 
 static uint32_t changed_fields(const sv_settings_t *lhs,
@@ -137,6 +143,10 @@ static uint32_t changed_fields(const sv_settings_t *lhs,
     if(lhs->sound_effects != rhs->sound_effects) mask |= SV_SETTINGS_FIELD_SOUND_EFFECTS;
     if(lhs->startup_sound_enabled != rhs->startup_sound_enabled) mask |= SV_SETTINGS_FIELD_STARTUP_SOUND;
     if(lhs->startup_preset != rhs->startup_preset) mask |= SV_SETTINGS_FIELD_STARTUP_PRESET;
+    if (lhs->speaker_volume_bps != rhs->speaker_volume_bps ||
+        lhs->speaker_volume_state != rhs->speaker_volume_state) {
+        mask |= SV_SETTINGS_FIELD_SPEAKER_VOLUME;
+    }
     return mask;
 }
 
@@ -152,9 +162,11 @@ static void enter_degraded(const sv_settings_t *last_persisted)
     clear_request_cache();
 }
 
-static esp_err_t persist_settings(const sv_settings_t *snapshot)
+static esp_err_t persist_settings(const sv_settings_t *snapshot, bool speaker_volume)
 {
-    esp_err_t result = sv_settings_save(snapshot);
+    esp_err_t result = speaker_volume ?
+        sv_settings_save_speaker_volume(snapshot->speaker_volume_bps, snapshot->revision) :
+        sv_settings_save(snapshot);
     if(result == ESP_OK) {
         s_stored_revision = snapshot->revision;
         s_failed_revision = 0;
@@ -169,6 +181,7 @@ static void capture_view_locked(sv_settings_view_t *out)
 {
     out->snapshot = s_snapshot;
     out->runtime_consistent = !s_degraded;
+    out->supports_speaker_volume = s_platform.supports_speaker_volume;
     out->load_errors = s_load_errors;
     out->save_errors = s_save_errors;
     if(s_degraded) out->persistence = SV_SETTINGS_STORAGE_UNKNOWN;
@@ -204,6 +217,7 @@ esp_err_t sv_settings_init(const sv_settings_platform_t *platform)
     s_stored_revision = 0;
     s_failed_revision = 0;
     s_persistence_pending = false;
+    s_pending_speaker_volume = false;
     s_initialized = false;
     s_persistence_ready = false;
     s_degraded = false;
@@ -211,13 +225,32 @@ esp_err_t sv_settings_init(const sv_settings_platform_t *platform)
     esp_err_t load = sv_settings_load(&loaded);
     if(load == ESP_OK) s_stored_revision = loaded.revision;
     else if(load != ESP_ERR_NVS_NOT_FOUND) ++s_load_errors;
+    if (platform->supports_speaker_volume) {
+        uint32_t volume_revision;
+        const esp_err_t volume_load = sv_settings_load_speaker_volume(
+            &loaded.speaker_volume_bps, &volume_revision);
+        if (volume_load == ESP_OK) {
+            loaded.speaker_volume_state = SV_SETTINGS_SPEAKER_VOLUME_SET;
+            if (volume_revision > loaded.revision) {
+                loaded.revision = volume_revision;
+                if (load == ESP_OK) {
+                    s_stored_revision = volume_revision;
+                }
+            }
+        } else if (volume_load != ESP_ERR_NVS_NOT_FOUND) {
+            loaded.speaker_volume_state = SV_SETTINGS_SPEAKER_VOLUME_UNAVAILABLE;
+            ++s_load_errors;
+        }
+    }
     s_snapshot = loaded;
     clear_request_cache();
-    esp_err_t result = s_platform.apply(&loaded, SV_SETTINGS_FIELD_KNOWN_MASK);
+    uint32_t runtime_mask = platform->supports_speaker_volume ?
+        SV_SETTINGS_FIELD_ALL_MASK : SV_SETTINGS_FIELD_KNOWN_MASK;
+    esp_err_t result = s_platform.apply(&loaded, runtime_mask);
     if(result == ESP_OK) {
         s_initialized = true;
         s_persistence_ready = true;
-        if(load == ESP_ERR_NVS_NOT_FOUND && persist_settings(&loaded) != ESP_OK) {
+        if(load == ESP_ERR_NVS_NOT_FOUND && persist_settings(&loaded, false) != ESP_OK) {
             if(sv_settings_prepare_persistence()) {
                 s_pending_snapshot = loaded;
                 s_persistence_pending = true;
@@ -230,7 +263,7 @@ esp_err_t sv_settings_init(const sv_settings_platform_t *platform)
         }
     } else {
         const sv_settings_t defaults = sv_settings_defaults();
-        (void)s_platform.apply(&defaults, SV_SETTINGS_FIELD_KNOWN_MASK);
+        (void)s_platform.apply(&defaults, runtime_mask);
     }
     unlock_service();
     return result;
@@ -272,13 +305,31 @@ bool sv_settings_service_get_with_timeout(sv_settings_t *snapshot,
     return ready;
 }
 
+static sv_settings_sync_status_t validate_patch(uint32_t field_mask,
+                                                const sv_settings_t *values)
+{
+    if (field_mask != SV_SETTINGS_FIELD_SPEAKER_VOLUME) {
+        return sv_settings_snapshot_validate(values, field_mask);
+    }
+    if (values == NULL) {
+        return SV_SETTINGS_SYNC_INVALID_REQUEST;
+    }
+    return values->speaker_volume_bps <= SV_SETTINGS_SPEAKER_VOLUME_MAX_BPS ?
+        SV_SETTINGS_SYNC_OK : SV_SETTINGS_SYNC_INVALID_VALUE;
+}
+
 static sv_settings_sync_status_t apply_locked(
     bool defer_save, uint32_t field_mask,
     const sv_settings_t *values,
     sv_settings_t *authoritative)
 {
-    sv_settings_sync_status_t status = sv_settings_snapshot_validate(values, field_mask);
+    sv_settings_sync_status_t status = validate_patch(field_mask, values);
     if(status != SV_SETTINGS_SYNC_OK) return status;
+    const bool speaker_volume = field_mask == SV_SETTINGS_FIELD_SPEAKER_VOLUME;
+    if (speaker_volume && (!s_platform.supports_speaker_volume ||
+        s_snapshot.speaker_volume_state == SV_SETTINGS_SPEAKER_VOLUME_UNAVAILABLE)) {
+        return SV_SETTINGS_SYNC_PERSIST_FAILED;
+    }
     sv_settings_t candidate = s_snapshot;
     apply_fields(&candidate, values, field_mask);
     uint32_t effective_field_mask = field_mask;
@@ -301,7 +352,7 @@ static sv_settings_sync_status_t apply_locked(
         if(authoritative != NULL) *authoritative = s_snapshot;
         return SV_SETTINGS_SYNC_APPLY_FAILED;
     }
-    if(!defer_save && persist_settings(&candidate) != ESP_OK) {
+    if(!defer_save && persist_settings(&candidate, speaker_volume) != ESP_OK) {
         if(s_platform.apply(&previous, changes) == ESP_OK) {
             if(authoritative != NULL) *authoritative = s_snapshot;
             return SV_SETTINGS_SYNC_PERSIST_FAILED;
@@ -314,6 +365,7 @@ static sv_settings_sync_status_t apply_locked(
     s_persistence_pending = defer_save;
     if(defer_save) {
         s_pending_snapshot = candidate;
+        s_pending_speaker_volume = speaker_volume;
         s_failed_revision = 0;
         sv_settings_schedule_persistence();
     } else {
@@ -329,7 +381,10 @@ sv_settings_sync_status_t sv_settings_service_apply(
     sv_settings_t *authoritative)
 {
     if(!lock_service()) return SV_SETTINGS_SYNC_BUSY;
-    sv_settings_sync_status_t status = s_initialized && !s_degraded ?
+    /* A synchronous write can only subsume an outstanding write to the same record. */
+    const bool different_pending_record = s_persistence_pending &&
+        s_pending_speaker_volume != (field_mask == SV_SETTINGS_FIELD_SPEAKER_VOLUME);
+    sv_settings_sync_status_t status = s_initialized && !s_degraded && !different_pending_record ?
         apply_locked(false, field_mask, values, authoritative) : SV_SETTINGS_SYNC_BUSY;
     unlock_service();
     return status;
@@ -341,7 +396,7 @@ static sv_settings_sync_status_t apply_deferred_locked(uint32_t expected_revisio
     uint32_t mask, const sv_settings_t *values)
 {
     if(mask == 0) return SV_SETTINGS_SYNC_INVALID_REQUEST;
-    sv_settings_sync_status_t status = sv_settings_snapshot_validate(values, mask);
+    sv_settings_sync_status_t status = validate_patch(mask, values);
     if(status != SV_SETTINGS_SYNC_OK) return status;
     if(s_degraded) return SV_SETTINGS_SYNC_BUSY;
     if(expected_revision != s_snapshot.revision) return SV_SETTINGS_SYNC_REVISION_CONFLICT;
@@ -382,7 +437,12 @@ bool sv_settings_service_handle_deferred(
     }
     sv_settings_sync_status_t status;
     if(command->kind == SV_SETTINGS_SYNC_COMMAND_APPLY_PATCH) {
-        status = apply_deferred_locked(command->expected_revision, command->field_mask, &command->snapshot);
+        if ((command->field_mask & ~SV_SETTINGS_FIELD_KNOWN_MASK) != 0U) {
+            status = SV_SETTINGS_SYNC_UNKNOWN_FIELD;
+        } else {
+            status = apply_deferred_locked(command->expected_revision, command->field_mask,
+                                           &command->snapshot);
+        }
     } else if(command->kind == SV_SETTINGS_SYNC_COMMAND_GET_SNAPSHOT) {
         status = s_degraded ? SV_SETTINGS_SYNC_BUSY : SV_SETTINGS_SYNC_OK;
     } else {
@@ -409,7 +469,7 @@ esp_err_t sv_settings_service_retry_persistence(void)
         unlock_service();
         return ESP_OK;
     }
-    esp_err_t result = persist_settings(&s_pending_snapshot);
+    esp_err_t result = persist_settings(&s_pending_snapshot, s_pending_speaker_volume);
     if(result == ESP_OK) {
         s_persistence_pending = false;
         s_persistence_ready = true;

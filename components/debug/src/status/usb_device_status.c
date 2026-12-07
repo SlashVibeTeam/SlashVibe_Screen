@@ -182,12 +182,7 @@ static void collect_audio(slashvibe_device_command_status_t *status)
 
 static void collect_ota(slashvibe_device_command_status_t *status)
 {
-    sv_ui_asset_boot_get_status(&status->ui_assets);
-    for(unsigned slot = 0U; slot < 2U; ++slot) {
-        if(sv_ui_asset_metadata_load(slot, &status->ui_metadata[slot],
-                                    &status->ui_metadata_state[slot]) != ESP_OK)
-            status->ui_metadata_state[slot] = SV_UI_ASSET_METADATA_CORRUPT;
-    }
+    status->ui_assets = sv_ui_resource_health_snapshot();
 
     const esp_partition_t *running = esp_ota_get_running_partition();
     const esp_partition_t *configured = esp_ota_get_boot_partition();

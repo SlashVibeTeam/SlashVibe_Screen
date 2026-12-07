@@ -13,7 +13,7 @@
 #include "usb_device_diag.h"
 
 static const char *const stages[] = {
-    "pogo_ready", "services_prepared", "health_ready", "recovery_ready", "display_start",
+    "pogo_ready", "services_prepared", "health_ready", "early_usb_ready", "display_start",
     "boot_visible", "usb_ready", "services_ready", "ui_ready", "display_unavailable",
     "streaming_bound", "streaming_unavailable",
 };

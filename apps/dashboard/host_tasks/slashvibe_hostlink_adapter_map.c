@@ -15,21 +15,8 @@ sv_app_connection_t sv_hostlink_adapter_connection_from_status(slashvibe_hostlin
 
 sv_host_provider_t sv_hostlink_adapter_provider_from_hostlink(slashvibe_provider_t provider)
 {
-    switch(provider) {
-    case SLASHVIBE_PROVIDER_CLAUDE_CODE:
-        return SV_HOST_PROVIDER_CLAUDE;
-    case SLASHVIBE_PROVIDER_CODEX_CLI:
-        return SV_HOST_PROVIDER_CODEX;
-    case SLASHVIBE_PROVIDER_CODEX_APP:
-        return SV_HOST_PROVIDER_CODEX_APP;
-    case SLASHVIBE_PROVIDER_GEMINI_CLI:
-        return SV_HOST_PROVIDER_GEMINI;
-    case SLASHVIBE_PROVIDER_CURSOR_AGENT:
-        return SV_HOST_PROVIDER_CURSOR;
-    case SLASHVIBE_PROVIDER_UNKNOWN:
-    default:
-        return SV_HOST_PROVIDER_UNKNOWN;
-    }
+    return (unsigned)provider < SLASHVIBE_TASK_PROVIDER_COUNT ? provider :
+        SLASHVIBE_PROVIDER_UNKNOWN;
 }
 
 sv_host_task_state_t sv_hostlink_adapter_task_state_from_hostlink(slashvibe_board_state_t state)

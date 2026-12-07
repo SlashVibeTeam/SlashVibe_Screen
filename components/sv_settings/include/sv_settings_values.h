@@ -13,7 +13,10 @@ enum {
     SV_SETTINGS_FIELD_SOUND_EFFECTS = 1U << 3,
     SV_SETTINGS_FIELD_STARTUP_SOUND = 1U << 4,
     SV_SETTINGS_FIELD_STARTUP_PRESET = 1U << 5,
+    /* The legacy binary settings payload carries only these six bits. */
     SV_SETTINGS_FIELD_KNOWN_MASK = 0x3FU,
+    SV_SETTINGS_FIELD_SPEAKER_VOLUME = 1U << 6,
+    SV_SETTINGS_FIELD_ALL_MASK = SV_SETTINGS_FIELD_KNOWN_MASK | SV_SETTINGS_FIELD_SPEAKER_VOLUME,
 };
 
 typedef enum {
@@ -31,7 +34,16 @@ typedef enum {
     SV_SETTINGS_SYNC_BUSY = 11,
 } sv_settings_sync_status_t;
 
-enum { SV_SETTINGS_STARTUP_PRESET_COUNT = 3 };
+enum {
+    SV_SETTINGS_STARTUP_PRESET_COUNT = 3,
+    SV_SETTINGS_SPEAKER_VOLUME_MAX_BPS = 10000,
+};
+
+typedef enum {
+    SV_SETTINGS_SPEAKER_VOLUME_UNSET = 0,
+    SV_SETTINGS_SPEAKER_VOLUME_SET,
+    SV_SETTINGS_SPEAKER_VOLUME_UNAVAILABLE,
+} sv_settings_speaker_volume_state_t;
 
 typedef struct {
     uint32_t revision;
@@ -40,4 +52,6 @@ typedef struct {
     bool sound_effects;
     bool startup_sound_enabled;
     uint8_t startup_preset;
+    uint16_t speaker_volume_bps;
+    sv_settings_speaker_volume_state_t speaker_volume_state;
 } sv_settings_t;

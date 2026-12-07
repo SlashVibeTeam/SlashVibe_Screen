@@ -1,5 +1,7 @@
 # P4-to-TX USB maintenance
 
+The [RX and TX protocol reference](../../docs/development/cross_device_protocol.md#rx-and-tx) describes the transport and channel assignments.
+
 This component is responsible for the TXUSB protocol codec and maintaining sessions, and relies solely on `slashvibe_wire`.
 `slashvibe_aw_uart_v1.*` Keep the existing API names and the still used AW/AC710 protocol branch.
 The source code has been transferred from the RX component to this location. The USB driver, POGO power supply gating, and the OTA integration are located in

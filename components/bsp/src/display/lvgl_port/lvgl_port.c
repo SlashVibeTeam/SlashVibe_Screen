@@ -70,7 +70,7 @@ lv_display_t *bsp_display_start_with_config(bsp_display_cfg_t *cfg)
 
     disp = bsp_display_lcd_init(cfg);
     if(!disp) {
-        ESP_LOGE(TAG, "LCD display unavailable; leaving runtime in recovery mode");
+        ESP_LOGE(TAG, "LCD display unavailable; keeping USB maintenance available");
         return NULL;
     }
     bsp_diag_log("BSP: LCD init returned display");

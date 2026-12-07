@@ -31,7 +31,6 @@ idf_component_register(
         ${app_sources}
         slashvibe_app_runtime.c
         ota/boot_health_bindings.c
-        ota/resource_readiness.c
         slashvibe_boot_services.c
         slashvibe_boot_timeline.c
         slashvibe_board_boot.c
@@ -83,11 +82,8 @@ if(CONFIG_SLASHVIBE_USB_AUDIO_ENABLE)
 endif()
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE SV_DETAIL_MARKDOWN_ENABLE=1)
-if(CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL AND NOT CONFIG_SLASHVIBE_UI_ASSETS_EMBEDDED)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE SLASHVIBE_UI_ASSET_OTA=1)
-endif()
 
-# SVBIN UI lifecycle v1.
+# OTA workflow UI: docs/development/cross_device_protocol.md.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE SLASHVIBE_OTA_UI=1)
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE SV_SELECTED_APP_NAME="${selected_app}")

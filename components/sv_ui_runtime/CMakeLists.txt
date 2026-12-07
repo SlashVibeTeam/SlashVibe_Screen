@@ -13,7 +13,7 @@ idf_component_register(SRCS ${SV_SYSTEM_VIEW_SOURCES}
                             src/display/display_lifecycle.c src/display/display_lifecycle_phase_rules.c
                        INCLUDE_DIRS include
                        REQUIRES lvgl__lvgl sv_input
-                       PRIV_REQUIRES esp_mmap_assets app_update freertos esp_timer esp_lcd
+                       PRIV_REQUIRES freertos esp_timer esp_lcd
                                      esp_lvgl_adapter bsp sv_settings esp_driver_ppa esp_mm esp_psram esp_hw_support)
 
 set(SLASHVIBE_UI_ASSET_SOURCE_DIR "${PROJECT_DIR}/assets/ui_pack")
@@ -24,29 +24,11 @@ foreach(required_asset cjk16.bin cjk24.bin cjk26.bin cjk32.bin manifest.txt)
     endif()
 endforeach()
 
-if(CONFIG_SLASHVIBE_UI_ASSETS_EMBEDDED)
-    foreach(asset cjk16.bin cjk24.bin cjk26.bin cjk32.bin manifest.txt)
-        target_add_binary_data(${COMPONENT_LIB}
-            "${SLASHVIBE_UI_ASSET_SOURCE_DIR}/${asset}" BINARY
-            RENAME_TO "slashvibe_ui_${asset}")
-    endforeach()
-else()
-    spiffs_create_partition_assets(
-        ui_assets_0
-        "${SLASHVIBE_UI_ASSET_SOURCE_DIR}"
-        FLASH_IN_PROJECT
-        IMPORT_INC_PATH "${CMAKE_CURRENT_BINARY_DIR}"
-        MMAP_FILE_SUPPORT_FORMAT ".bin,.txt"
-    )
-
-    spiffs_create_partition_assets(
-        ui_assets_1
-        "${SLASHVIBE_UI_ASSET_SOURCE_DIR}"
-        FLASH_IN_PROJECT
-        IMPORT_INC_PATH "${CMAKE_CURRENT_BINARY_DIR}"
-        MMAP_FILE_SUPPORT_FORMAT ".bin,.txt"
-    )
-endif()
+foreach(asset cjk16.bin cjk24.bin cjk26.bin cjk32.bin manifest.txt)
+    target_add_binary_data(${COMPONENT_LIB}
+        "${SLASHVIBE_UI_ASSET_SOURCE_DIR}/${asset}" BINARY
+        RENAME_TO "slashvibe_ui_${asset}")
+endforeach()
 
 # Visible Unicode spaces also occur in plain system/application labels.
 include("${CMAKE_CURRENT_LIST_DIR}/../esp_lvgl_adapter/cmake/lvgl_text_compat.cmake")

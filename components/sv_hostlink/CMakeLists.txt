@@ -9,6 +9,3 @@ set_source_files_properties(src/session/slashvibe_hostlink.c PROPERTIES
     COMPILE_OPTIONS "-Werror=frame-larger-than=4096")
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE SLASHVIBE_OTA_UI=1)
-if(CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL AND NOT CONFIG_SLASHVIBE_UI_ASSETS_EMBEDDED)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE SLASHVIBE_UI_ASSET_OTA=1)
-endif()

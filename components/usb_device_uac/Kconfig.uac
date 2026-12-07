@@ -17,8 +17,18 @@ menu "USB Device UAC"
         default 1
 
     config UAC_SAMPLE_RATE
-        int "UAC sample rate"
+        int "UAC microphone sample rate (Hz)"
         default 48000
+
+    config UAC_SPEAKER_SAMPLE_RATE
+        int "UAC speaker default sample rate (Hz)"
+        depends on UAC_SPEAKER_CHANNEL_NUM > 0
+        default UAC_SAMPLE_RATE
+
+    config UAC_SPEAKER_ENABLE_44100
+        bool "Offer 44.1 kHz as an additional speaker rate"
+        depends on SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL && UAC_SPEAKER_SAMPLE_RATE = 48000
+        default y
 
     choice UAC_BIT_RESOLUTION
         prompt "UAC bit resolution"

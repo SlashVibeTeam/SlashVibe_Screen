@@ -872,7 +872,7 @@ void slashvibe_hostlink_task_state_project(const sv_task_pool_t *pool,
         slashvibe_card_state_t *card = &cards->cards[i];
         card->has_card = true;
         card->task_id = task->task_id;
-        card->provider = (slashvibe_provider_t)task->provider;
+        card->provider = task->provider;
         card->board_state = host_state(task->state);
         card->elapsed_seconds = task->elapsed_seconds;
         card->snapshot_sequence = snapshot_sequence;

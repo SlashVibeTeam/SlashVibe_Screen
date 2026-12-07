@@ -8,7 +8,6 @@ menu "SlashVibe maintenance logging"
 
 endmenu
 
-if !SLASHVIBE_RECOVERY_BOARD_REAL_V6
 menu "SlashVibe display diagnostics"
 
     config SLASHVIBE_MAIN_LCD_DEFAULT_START_PROFILE
@@ -60,4 +59,3 @@ menu "SlashVibe display diagnostics"
             AW366M through the local speaker. Keep disabled for release images.
 
 endmenu
-endif

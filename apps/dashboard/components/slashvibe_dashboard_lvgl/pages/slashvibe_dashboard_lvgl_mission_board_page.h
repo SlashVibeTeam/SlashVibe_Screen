@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 #include "lvgl.h"
-#include "slashvibe_dashboard_render_state.h"
+#include "slashvibe_dashboard_lvgl.h"
 #include "../internal/slashvibe_dashboard_lvgl_style_catalog.h"
 #include "../motion/slashvibe_dashboard_lvgl_motion_catalog.h"
 #include "../widgets/slashvibe_dashboard_lvgl_effects.h"
@@ -25,10 +25,10 @@ typedef struct {
     const lv_font_t *title_selected;
     const lv_font_t *empty;
     const lv_font_t *detail_body;
-    const sv_dashboard_lvgl_status_breathing_profile_t *breathing;
     const sv_dashboard_lvgl_selection_glow_profile_t *selection_glow;
     bool reduced_motion;
     bool intro_enabled;
+    sv_dashboard_lvgl_mission_row_logo_cb_t row_logo;
 } sv_dashboard_lvgl_mission_board_page_config_t;
 
 typedef struct {

@@ -8,7 +8,6 @@
 #include "nvs.h"
 
 #define SV_OTA_ATTEMPT_RECORD_VERSION 1U
-#define SV_OTA_ATTEMPT_NVS_NAMESPACE "sv_boot"
 #define SV_OTA_ATTEMPT_NVS_RECORD "ota_attempt"
 #define SV_OTA_ATTEMPT_NVS_ACK "ota_ack"
 
@@ -65,7 +64,7 @@ esp_err_t sv_ota_attempt_record_arm(const esp_partition_t *partition,
     }
 
     nvs_handle_t handle;
-    result = nvs_open(SV_OTA_ATTEMPT_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    result = nvs_open(SV_OTA_HEALTH_NVS_NAMESPACE, NVS_READWRITE, &handle);
     if(result != ESP_OK) {
         return result;
     }
@@ -118,7 +117,7 @@ esp_err_t sv_ota_attempt_record_load(sv_ota_attempt_record_t *record,
     }
 
     nvs_handle_t handle;
-    esp_err_t result = nvs_open(SV_OTA_ATTEMPT_NVS_NAMESPACE,
+    esp_err_t result = nvs_open(SV_OTA_HEALTH_NVS_NAMESPACE,
                                 NVS_READONLY,
                                 &handle);
     if(result != ESP_OK) {
@@ -177,7 +176,7 @@ esp_err_t sv_ota_attempt_record_acknowledge(uint32_t sequence)
     }
 
     nvs_handle_t handle;
-    esp_err_t result = nvs_open(SV_OTA_ATTEMPT_NVS_NAMESPACE,
+    esp_err_t result = nvs_open(SV_OTA_HEALTH_NVS_NAMESPACE,
                                 NVS_READWRITE,
                                 &handle);
     if(result != ESP_OK) {

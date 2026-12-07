@@ -17,7 +17,6 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "slashvibe_audio_feedback_queue.h"
-#include "slashvibe_sound_assets.h"
 #include "slashvibe_builtin_sounds.h"
 
 static const char *TAG = "audio_diag";
@@ -200,90 +199,6 @@ static esp_err_t audio_diag_set_sample_rate(uint32_t sample_rate)
     return audio_diag_speaker_start(sample_rate);
 }
 
-static bool audio_diag_play_asset(sv_sound_asset_slot_t slot)
-{
-    size_t asset_length = 0U;
-    if(!sv_sound_asset_info(slot, &asset_length) || asset_length == 0U ||
-       (asset_length & 1U) != 0U || board_audio_diag_start() != ESP_OK ||
-       audio_diag_set_sample_rate(SV_SOUND_ASSET_SAMPLE_RATE_HZ) != ESP_OK) {
-        return false;
-    }
-
-    int16_t mono[AUDIO_DIAG_CHUNK_FRAMES];
-    int16_t stereo[AUDIO_DIAG_CHUNK_FRAMES * AUDIO_DIAG_CHANNELS];
-    size_t offset = 0U;
-    bool completed = true;
-    while(offset < asset_length && !audio_diag_should_abort()) {
-        size_t bytes = asset_length - offset;
-        if(bytes > sizeof(mono)) bytes = sizeof(mono);
-        esp_err_t result = sv_sound_asset_read(slot, offset, mono, bytes);
-        if(result != ESP_OK) {
-            sound_failure("SVDBG:AUDIO asset_read_failed slot=%u offset=%u total_bytes=%u error=%s",
-                                   (unsigned)slot, (unsigned)offset, (unsigned)asset_length, esp_err_to_name(result));
-            completed = false;
-            break;
-        }
-        size_t samples = bytes / sizeof(mono[0]);
-        for(size_t index = 0U; index < samples; ++index) {
-            stereo[index * 2U] = mono[index];
-            stereo[index * 2U + 1U] = mono[index];
-        }
-        result = audio_diag_write_samples(
-            stereo, samples * AUDIO_DIAG_CHANNELS * sizeof(stereo[0]));
-        if(result != ESP_OK) {
-            sound_failure("SVDBG:AUDIO asset_write_failed slot=%u offset=%u total_bytes=%u error=%s",
-                                   (unsigned)slot, (unsigned)offset, (unsigned)asset_length, esp_err_to_name(result));
-            completed = false;
-            break;
-        }
-        offset += bytes;
-    }
-    if(offset != asset_length) {
-        completed = false;
-        sound_diag("SVDBG:AUDIO asset_incomplete slot=%u played_bytes=%u total_bytes=%u",
-                   (unsigned)slot, (unsigned)offset, (unsigned)asset_length);
-    }
-    memset(stereo, 0, sizeof(stereo));
-    (void)audio_diag_write_samples(stereo, sizeof(stereo));
-    return completed;
-}
-
-static bool audio_diag_item_asset_slot(const sv_audio_feedback_item_t *item,
-                                       sv_sound_asset_slot_t *slot)
-{
-    if(item == NULL || slot == NULL) return false;
-    if(item->kind == SV_AUDIO_FEEDBACK_ITEM_SEMANTIC) {
-        switch((sv_feedback_cue_t)item->identity) {
-        case SV_FEEDBACK_ATTENTION:
-            *slot = SV_SOUND_ASSET_ATTENTION;
-            return true;
-        case SV_FEEDBACK_READY:
-        case SV_FEEDBACK_CONFIRM:
-            *slot = SV_SOUND_ASSET_READY;
-            return true;
-        case SV_FEEDBACK_ERROR:
-            *slot = SV_SOUND_ASSET_ERROR;
-            return true;
-        default:
-            return false;
-        }
-    }
-    switch((board_audio_diag_code_t)item->identity) {
-    case BOARD_AUDIO_DIAG_BOOT:
-        *slot = SV_SOUND_ASSET_STARTUP;
-        return true;
-    case BOARD_AUDIO_DIAG_USB_READY:
-    case BOARD_AUDIO_DIAG_PATTERN_SUBMITTED:
-        *slot = SV_SOUND_ASSET_READY;
-        return true;
-    case BOARD_AUDIO_DIAG_ERROR:
-        *slot = SV_SOUND_ASSET_ERROR;
-        return true;
-    default:
-        return false;
-    }
-}
-
 static bool builtin_should_abort(const recording_cue_t *recording)
 {
     if(!recording) return audio_diag_should_abort();
@@ -293,11 +208,11 @@ static bool builtin_should_abort(const recording_cue_t *recording)
     return disabled || !s_platform.recording_allowed(recording->session, recording->binding);
 }
 
-static void audio_diag_play_builtin(const int16_t *mono, size_t sample_count, const recording_cue_t *recording)
+static void audio_diag_play_builtin(const uint8_t *mono, size_t sample_count, const recording_cue_t *recording)
 {
     if(builtin_should_abort(recording)) return;
     esp_err_t result = recording ? board_audio_diag_prepare() : board_audio_diag_start();
-    if(result == ESP_OK) result = audio_diag_set_sample_rate(SV_SOUND_ASSET_SAMPLE_RATE_HZ);
+    if(result == ESP_OK) result = audio_diag_set_sample_rate(SV_BUILTIN_SOUND_SAMPLE_RATE_HZ);
     if(result != ESP_OK) {
         sound_failure("SVDBG:AUDIO builtin_start_failed error=%s", esp_err_to_name(result));
         /* The startup process may have already activated the amplifier; the caller holds the backend lock, and it must be closed if it fails. */
@@ -308,16 +223,21 @@ static void audio_diag_play_builtin(const int16_t *mono, size_t sample_count, co
     int16_t stereo[AUDIO_DIAG_CHUNK_FRAMES * AUDIO_DIAG_CHANNELS];
     size_t offset = 0U;
     const TickType_t started = xTaskGetTickCount();
+    const uint32_t duration_ms = (uint32_t)(sample_count / (SV_BUILTIN_SOUND_SAMPLE_RATE_HZ / 1000U));
+    const TickType_t deadline_ticks = pdMS_TO_TICKS(!recording && duration_ms > 500U ?
+                                                    duration_ms + 250U : 600U);
     while(offset < sample_count && !builtin_should_abort(recording)) {
-        if((TickType_t)(xTaskGetTickCount() - started) >= pdMS_TO_TICKS(600U)) {
+        if((TickType_t)(xTaskGetTickCount() - started) >= deadline_ticks) {
             result = ESP_ERR_TIMEOUT;
             break;
         }
         size_t count = sample_count - offset;
         if(count > AUDIO_DIAG_CHUNK_FRAMES) count = AUDIO_DIAG_CHUNK_FRAMES;
         for(size_t index = 0U; index < count; ++index) {
-            stereo[index * 2U] = mono[offset + index];
-            stereo[index * 2U + 1U] = mono[offset + index];
+            const size_t byte = (offset + index) * sizeof(int16_t);
+            const int16_t sample = (int16_t)((uint16_t)mono[byte] | ((uint16_t)mono[byte + 1U] << 8));
+            stereo[index * 2U] = sample;
+            stereo[index * 2U + 1U] = sample;
         }
         result = audio_diag_write_samples(stereo, count * AUDIO_DIAG_CHANNELS * sizeof(stereo[0]));
         if(result != ESP_OK) break;
@@ -354,21 +274,28 @@ static void board_audio_diag_play(const sv_audio_feedback_item_t *item)
     }
     sound_diag("SVDBG:AUDIO begin kind=%u identity=%u code=%u",
                            (unsigned)item->kind, (unsigned)item->identity, (unsigned)code);
-    sv_sound_asset_slot_t slot;
     size_t builtin_count = 0U;
-    const int16_t *builtin = item->kind == SV_AUDIO_FEEDBACK_ITEM_SEMANTIC ?
+    const bool semantic = item->kind == SV_AUDIO_FEEDBACK_ITEM_SEMANTIC;
+    const uint8_t *builtin = semantic ?
         sv_builtin_sound_samples((sv_feedback_cue_t)item->identity, &builtin_count) : NULL;
-    bool allow_custom = code != BOARD_AUDIO_DIAG_BOOT || sv_sound_startup_enabled;
+    if(!builtin) {
+        if(code == BOARD_AUDIO_DIAG_BOOT && sv_sound_startup_enabled) {
+            builtin = sv_builtin_sound_slot_samples(SV_BUILTIN_SOUND_STARTUP, &builtin_count);
+        } else if(code == BOARD_AUDIO_DIAG_USB_READY || code == BOARD_AUDIO_DIAG_PATTERN_SUBMITTED) {
+            const bool attention = semantic && item->identity == SV_FEEDBACK_ATTENTION;
+            builtin = sv_builtin_sound_slot_samples(attention ? SV_BUILTIN_SOUND_ATTENTION :
+                                                    SV_BUILTIN_SOUND_READY, &builtin_count);
+        } else if(code == BOARD_AUDIO_DIAG_ERROR) {
+            builtin = sv_builtin_sound_slot_samples(SV_BUILTIN_SOUND_ERROR, &builtin_count);
+        }
+    }
     if(builtin != NULL) {
         audio_diag_play_builtin(builtin, builtin_count, NULL);
         audio_diag_speaker_finish(false);
-    } else if(!allow_custom || !audio_diag_item_asset_slot(item, &slot) ||
-       !audio_diag_play_asset(slot)) {
+    } else {
         sound_diag("SVDBG:AUDIO builtin code=%u startup_preset=%u",
                                (unsigned)code, (unsigned)sv_sound_startup_preset);
         board_audio_diag_play_locked(code);
-    } else {
-        audio_diag_speaker_finish(false);
     }
     audio_diag_apply_deferred_force_off_locked();
     (void)xSemaphoreGive(s_audio_backend_mutex);
@@ -416,7 +343,7 @@ static void board_audio_diag_worker(void *unused)
         if(recording.round) {
             if(xSemaphoreTake(s_audio_backend_mutex, 0) == pdTRUE) {
                 size_t count;
-                const int16_t *pcm = sv_builtin_sound_samples(recording.cue, &count);
+                const uint8_t *pcm = sv_builtin_sound_samples(recording.cue, &count);
                 if(pcm) audio_diag_play_builtin(pcm, count, &recording);
                 audio_diag_speaker_finish(false);
                 audio_diag_apply_deferred_force_off_locked();
@@ -475,7 +402,7 @@ bool board_audio_diag_play_async(board_audio_diag_code_t code)
     TaskHandle_t task;
     portENTER_CRITICAL(&s_audio_feedback_mux);
     task = s_audio_task;
-    if(task != NULL && sv_sound_effects_enabled && !sv_sound_asset_transfer_active() &&
+    if(task != NULL && sv_sound_effects_enabled &&
        !policy.usb_audio_streaming && !policy.ota_active) {
         queued = sv_audio_feedback_queue_push(
             &s_audio_feedback_queue,
@@ -498,8 +425,7 @@ sv_sound_feedback_result_t sv_sound_feedback_request(sv_feedback_cue_t cue)
     portENTER_CRITICAL(&s_audio_feedback_mux);
     TaskHandle_t task = s_audio_task;
     if(task) {
-        if(!sv_sound_effects_enabled || sv_sound_asset_transfer_active() ||
-           sv_feedback_suppression_is_active(&policy)) {
+        if(!sv_sound_effects_enabled || sv_feedback_suppression_is_active(&policy)) {
             result = SV_SOUND_FEEDBACK_SUPPRESSED;
         } else {
             bool queued = sv_audio_feedback_queue_push(&s_audio_feedback_queue,

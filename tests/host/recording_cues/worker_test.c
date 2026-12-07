@@ -1,8 +1,8 @@
 #include <assert.h>
 #include <setjmp.h>
+#include <string.h>
 #include "feedback_internal.h"
 #include "bsp/speaker_playback.h"
-#include "slashvibe_sound_assets.h"
 #include "slashvibe_builtin_sounds.h"
 
 static void (*worker)(void *);
@@ -34,18 +34,16 @@ esp_err_t sv_speaker_status(sv_speaker_status_t *s) { return ESP_FAIL; }
 esp_err_t sv_speaker_write(sv_speaker_session_t id,const int16_t *pcm,size_t n,uint32_t ms,size_t *written) {
     assert(owned && id==9);
     size_t total;
-    const int16_t *clip = sv_builtin_sound_samples(SV_FEEDBACK_VOICE_START, &total);
+    const uint8_t *clip = sv_builtin_sound_samples(SV_FEEDBACK_VOICE_START, &total);
     for(size_t i=0; i<n; ++i) {
-        int16_t expected = clip_offset < total ? clip[clip_offset] : 0;
+        int16_t expected = 0;
+        if(clip_offset < total) memcpy(&expected, clip + clip_offset * sizeof(expected), sizeof(expected));
         assert(pcm[2*i] == expected && pcm[2*i+1] == expected);
         ++clip_offset;
     }
     if(start_usb_output_after_write) out_active=true;
     frames_written+=n; *written=n; return ESP_OK;
 }
-bool sv_sound_asset_transfer_active(void) { return false; }
-bool sv_sound_asset_info(sv_sound_asset_slot_t s,size_t *n) { return false; }
-esp_err_t sv_sound_asset_read(sv_sound_asset_slot_t s,size_t offset,void *out,size_t n) { return ESP_FAIL; }
 void board_audio_diag_play_locked(board_audio_diag_code_t code) { assert(false); }
 
 int main(void) {

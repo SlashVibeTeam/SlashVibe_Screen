@@ -217,10 +217,10 @@ bool sv_dashboard_lvgl_init(sv_dashboard_lvgl_t **out_renderer,
         .title_selected = renderer->config.fonts.title_selected,
         .empty = renderer->config.fonts.title,
         .detail_body = renderer->config.fonts.detail_body,
-        .breathing = renderer->config.status_breathing_profile,
         .selection_glow = renderer->config.selection_glow_profile,
         .reduced_motion = renderer->config.reduced_motion,
         .intro_enabled = true,
+        .row_logo = renderer->config.mission_row_logo,
     };
     if(!sv_dashboard_lvgl_mission_board_page_create(
            &renderer->mission_board, renderer->root, &mission_config)) {

@@ -12,10 +12,6 @@
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "slashvibe_boot_health.h"
-#ifdef SLASHVIBE_UI_ASSET_OTA
-#include "slashvibe_ui_asset_boot.h"
-#include "slashvibe_ui_asset_metadata.h"
-#endif
 #include "slashvibe_hostlink.h"
 #include "hostlink/ctl1_cdc.h"
 
@@ -96,33 +92,6 @@ static const char *pogo_status(const sv_ctl1_device_t *d, sv_ctl1_value_t args, 
         boolean(power.output_enabled), boolean(power.fault_active), boolean(power.fault_latched)), size);
 }
 
-#ifdef SLASHVIBE_UI_ASSET_OTA
-static const char *inspect_assets(const sv_ctl1_device_t *d, sv_ctl1_value_t args,
-                                  char *out, size_t size)
-{
-    (void)d;
-    uint32_t slot;
-    if(sv_ctl1_json_count(args) != 1 ||
-       !sv_ctl1_json_uint(sv_ctl1_json_member(args, "slot"), &slot) || slot > 1) {
-        return "invalid_argument";
-    }
-    sv_ui_asset_metadata_record_t record;
-    sv_ui_asset_metadata_state_t state;
-    if(sv_ui_asset_metadata_load(slot, &record, &state) != ESP_OK) return "unavailable";
-    if(state != SV_UI_ASSET_METADATA_VALID) {
-        return written(snprintf(out, size, "{\"slot\":%" PRIu32 ",\"state\":\"%s\",\"verified\":false}",
-                                slot, state == SV_UI_ASSET_METADATA_NONE ? "empty" : "corrupt"), size);
-    }
-    char bundle[65], assets[65];
-    sv_ui_asset_hex_sha256(record.bundle_id, bundle);
-    sv_ui_asset_hex_sha256(record.asset_sha256, assets);
-    bool verified = record.phase == SV_UI_ASSET_PHASE_ASSETS_VERIFIED ||
-                    record.phase == SV_UI_ASSET_PHASE_APP_PREPARED;
-    return written(snprintf(out, size,
-        "{\"slot\":%" PRIu32 ",\"state\":\"%s\",\"verified\":%s,\"bundle_sha256\":\"%s\",\"asset_sha256\":\"%s\"}",
-        slot, sv_ui_asset_metadata_phase_name(state, &record), boolean(verified), bundle, assets), size);
-}
-#endif
 
 static const char *display_mode_reply(char *out, size_t size, bool streaming)
 {
@@ -178,9 +147,6 @@ static const sv_ctl1_method_t methods[] = {
     {"ESP32P4", "diag.settings.read", sv_ctl1_settings_diag, 0},
     {"ESP32P4", "display.mode.read", display_mode_read, 0},
     {"ESP32P4", "display.mode.set", display_mode_set, 1500},
-#ifdef SLASHVIBE_UI_ASSET_OTA
-    {"ESP32P4", "maint.assets.inspect", inspect_assets, 0},
-#endif
     {"ESP32P4", "maint.ota.inspect", sv_ctl1_ota_inspect, 0},
     {"ESP32P4", "settings.screen.apply", sv_ctl1_settings_apply, 3000},
     {"ESP32P4", "settings.screen.read", sv_ctl1_settings_read, 0},

@@ -81,11 +81,5 @@ font_bytes=$(wc -c "$OUTPUT_DIR"/cjk16.bin "$OUTPUT_DIR"/cjk24.bin \
     echo 'lv_font_conv=1.5.3'
 } > "$OUTPUT_DIR/manifest.txt"
 
-if [ "$font_bytes" -ge $((0x380000 - 0x1000)) ]; then
-    echo "error: font payload $font_bytes bytes leaves no pack metadata headroom" >&2
-    exit 1
-fi
-
 echo "UI font sources: $OUTPUT_DIR"
 echo "font payload:    $font_bytes bytes"
-echo "slot free:       $((0x380000 - font_bytes)) bytes before pack metadata"

@@ -157,8 +157,8 @@ static esp_err_t panel_st7701_reset(esp_lcd_panel_t *panel)
     // perform hardware reset
     if (st7701->reset_gpio_num >= 0) {
         gpio_set_level(st7701->reset_gpio_num, !st7701->flags.reset_level);
-        /* V6 Timing diagnosis: Only hardware reset latency is doubled, while other profiles remain unchanged. */
-#if CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL || CONFIG_SLASHVIBE_RECOVERY_BOARD_REAL_V6
+        /* Double the hardware reset delay for V6 timing diagnostics. */
+#if CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
         const unsigned reset_delay_scale = 2U;
 #else
         const unsigned reset_delay_scale = 1U;

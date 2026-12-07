@@ -9,8 +9,8 @@ test_dir = Path(__file__).resolve().parent
 root = test_dir.parents[2]
 with tempfile.TemporaryDirectory(prefix="screen-cdc-reconnect-") as temp:
     out = Path(temp)
-    # ports.h is injected into the host proxy, while the remaining headers are provided by the actual components.
-    for name in ("esp_err.h", "esp_log.h", "freertos/FreeRTOS.h", "freertos/task.h",
+    # ports.h injects host stubs. All other headers come from the real components.
+    for name in ("esp_err.h", "esp_log.h", "sdkconfig.h", "freertos/FreeRTOS.h", "freertos/task.h",
                  "class/cdc/cdc_device.h"):
         header = out / "stubs" / name
         header.parent.mkdir(parents=True, exist_ok=True)

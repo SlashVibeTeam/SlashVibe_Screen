@@ -11,18 +11,18 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
 
 - [Screen, TX, and RX OTA](../docs/development/ota.md) describes hardware
   installation and verification of version, partitions, and health.
-- [Factory provisioning and Recovery](../docs/development/factory_flash_recovery.md)
-  describes provisioning and recovery verification.
+- [V6 ROM flashing](../docs/development/rom_flash_v6.md) covers provisioning, migration and reinstallation.
 - Run `sh tests/host/dashboard_commands/run.sh` with a C11 compiler and
   pthreads. It exercises concurrent submissions, timeout cancellation, and
   display sessions. It also verifies that `UI TASK LIST` obtains rows and
   state from one capture, and that reconnects reject stale list and animation
   query results.
-- Run `python3 tests/host/cdc_reconnect/run.py` and
-  `python3 tests/host/recovery_rx/run.py` for CDC reconnect coverage. The
-  application test exercises FIFO reads and partial Pigweed HDLC frames
-  across connection generations. The Recovery test covers the first frame,
-  overflow, and the forwarding budget per poll.
+- Run `python3 tests/host/cdc_reconnect/run.py` to verify FIFO reads, partial
+  Pigweed HDLC frames and stale requests across connection generations.
+- The host suite compiles and runs the [USB speaker ring test](../components/usb_device_uac/tests/speaker_ring_test.c)
+  for overflow, wraparound and partial reads. With the ESP-IDF Python
+  environment active, run `python components/usb_device_uac/tests/v6_audio_descriptors.py .build/idf-v5.5.4-real-v6/lvgl_demo_v9.elf`
+  to validate the linked full-speed and high-speed USB audio descriptors.
 - Run `sh tests/host/recording_cues/run.sh` to verify dictation-round
   deduplication on address 1 and PCM worker behavior during microphone
   activity, output contention, OTA, and generation changes.
