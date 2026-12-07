@@ -16,4 +16,5 @@ size_t sv_maintenance_status(uint8_t *out, size_t capacity, const usb_ota_bin_fr
 
 void sv_maintenance_header(uint8_t *out, uint8_t kind, const usb_ota_bin_frame_t *request);
 size_t sv_maintenance_capabilities(uint8_t *out, size_t capacity, const usb_ota_bin_frame_t *request,
-                                   uint16_t flags, const uint8_t *layout_digest, const char *profile);
+                                   uint16_t flags, const uint8_t *layout_digest, const char *profile,
+                                   uint32_t app_capacity);

@@ -18,6 +18,7 @@
 #include "usb_device_uac.h"
 #include "uac_descriptors.h"
 #include "uac_speaker_period.h"
+#include "uac_speaker_ring.h"
 
 static const char *TAG = "usbd_uac";
 
@@ -58,15 +59,23 @@ static atomic_uint speaker_usb_bytes;
 #include "bsp/speaker_playback.h"
 enum { SPK_PERIOD_FRAMES = SV_SPEAKER_DMA_FRAMES, SPK_PERIOD_BYTES = SPK_PERIOD_FRAMES * CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX };
 _Static_assert(SPK_PERIOD_BYTES <= UAC_SPK_SERVICE_WINDOW_BYTES, "playback period must fit the PCM staging block");
+#if defined(UAC_SPK_RING_BYTES)
+_Static_assert(!CFG_TUD_EDPT_DEDICATED_HWFIFO, "speaker ring needs the linear USB DMA buffer");
+_Static_assert(UAC_SPK_RING_BYTES >= SPK_PERIOD_BYTES &&
+               UAC_SPK_RING_BYTES % CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX == 0,
+               "speaker ring needs space for at least one whole PCM period");
+static SV_UAC_PCM_STORAGE uint8_t s_spk_ring_pcm[UAC_SPK_RING_BYTES];
+static uac_speaker_ring_t s_spk_ring;
+#else
 _Static_assert(SPK_PERIOD_BYTES <= CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ, "playback period must fit the USB FIFO");
+#endif
 static atomic_uint spk_last_packet_tick;
 static atomic_bool spk_wake_queued;
 #endif
 static atomic_uint speaker_fifo_need_peak;
 
-/* Single producer. A concurrent reader can only lower the space needed between
- * this observation and the write. A peak within capacity rules out overwrites. */
-void sv_uac_spk_fifo_note_write(uint16_t needed)
+/* Called by the sole USB producer. A peak above capacity indicates lost PCM. */
+void sv_uac_spk_fifo_note_write(uint32_t needed)
 {
     if (needed > atomic_load_explicit(&speaker_fifo_need_peak, memory_order_relaxed))
         atomic_store_explicit(&speaker_fifo_need_peak, needed, memory_order_relaxed);
@@ -98,10 +107,6 @@ void uac_device_spk_feedback_stats(uint32_t *packets, uint32_t *value)
     *value = atomic_load_explicit(&speaker_feedback_value, memory_order_relaxed);
 }
 
-const uint32_t sample_rates[] = {DEFAULT_SAMPLE_RATE};
-
-#define N_SAMPLE_RATES  TU_ARRAY_SIZE(sample_rates)
-
 enum {
     VOLUME_CTRL_0_DB = 0,
     VOLUME_CTRL_10_DB = 2560,
@@ -132,10 +137,10 @@ typedef struct {
     int spk_itf_num;
     int mic_itf_num;
     uint8_t mic_resolution;
-    uint32_t current_sample_rate;                                // Current resolution, update on format change
     TaskHandle_t mic_task_handle;
     TaskHandle_t spk_task_handle;
     size_t mic_bytes_per_ms;
+    uint32_t spk_sample_rate_hz;
     bool spk_active;
     bool spk_suspended;
     unsigned spk_generation;
@@ -156,6 +161,26 @@ static uac_device_t *s_uac_device;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 #define UAC_ENTER_CRITICAL()    portENTER_CRITICAL(&s_mux)
 #define UAC_EXIT_CRITICAL()     portEXIT_CRITICAL(&s_mux)
+
+#if defined(UAC_SPK_RING_BYTES)
+/* The USB ISR and playback task copy at most one packet or period per lock.
+ * Alt setting and suspend transitions clear the ring under this same lock. */
+uint16_t sv_uac_spk_ring_receive_isr(const uint8_t *pcm, uint16_t bytes)
+{
+    portENTER_CRITICAL_ISR(&s_mux);
+    if (s_uac_device->spk_active && !s_uac_device->spk_suspended &&
+        bytes > 0 && bytes <= CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX &&
+        bytes % CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX == 0) {
+        sv_uac_spk_fifo_note_write((uint32_t)(s_spk_ring.count + bytes));
+        uac_speaker_ring_write(&s_spk_ring, s_spk_ring_pcm, sizeof(s_spk_ring_pcm), pcm, bytes);
+        atomic_store_explicit(&spk_last_packet_tick, xTaskGetTickCountFromISR(), memory_order_relaxed);
+    }
+    const size_t level = s_spk_ring.count;
+    portEXIT_CRITICAL_ISR(&s_mux);
+    /* Preserve the feedback range of the 4 KiB FIFO even after a long stall. */
+    return (uint16_t)(level < UAC_SPK_FEEDBACK_LEVEL_MAX ? level : UAC_SPK_FEEDBACK_LEVEL_MAX);
+}
+#endif
 
 /* Composite device lifecycle is owned by the BSP. The mic task owns the
  * source callback, including release of a partially consumed PCM frame. */
@@ -197,6 +222,9 @@ void uac_device_spk_reset(void)
     s_uac_device->spk_active = false;
     s_uac_device->spk_suspended = false;
     ++s_uac_device->spk_generation;
+#if defined(UAC_SPK_RING_BYTES)
+    s_spk_ring = (uac_speaker_ring_t){0};
+#endif
     UAC_EXIT_CRITICAL();
     if (s_uac_device->spk_task_handle) xTaskNotifyGive(s_uac_device->spk_task_handle);
 }
@@ -207,17 +235,26 @@ void uac_device_spk_suspend(bool suspended)
     UAC_ENTER_CRITICAL();
     s_uac_device->spk_suspended = suspended;
     ++s_uac_device->spk_generation;
+#if defined(UAC_SPK_RING_BYTES)
+    s_spk_ring = (uac_speaker_ring_t){0};
+#endif
     UAC_EXIT_CRITICAL();
     if (s_uac_device->spk_task_handle) xTaskNotifyGive(s_uac_device->spk_task_handle);
 }
 
-bool uac_device_spk_batch_current(void)
+uint32_t uac_device_spk_batch_sample_rate(void)
 {
     UAC_ENTER_CRITICAL();
     const bool valid = s_uac_device && s_uac_device->spk_active && !s_uac_device->spk_suspended &&
                        s_uac_device->spk_generation == s_uac_device->output_generation;
+    const uint32_t rate_hz = valid ? s_uac_device->spk_sample_rate_hz : 0;
     UAC_EXIT_CRITICAL();
-    return valid;
+    return rate_hz;
+}
+
+bool uac_device_spk_batch_current(void)
+{
+    return uac_device_spk_batch_sample_rate() != 0;
 }
 
 bool uac_device_spk_active(void)
@@ -282,67 +319,95 @@ void tud_resume_cb(void)
 }
 #endif
 
-// Helper for clock get requests
-static bool tud_audio_clock_get_request(uint8_t rhport, audio_control_request_t const *request)
+#if SPEAK_CHANNEL_NUM
+static uint32_t speaker_clock_sample_rate(void)
 {
-    TU_ASSERT(request->bEntityID == UAC2_ENTITY_CLOCK);
+    UAC_ENTER_CRITICAL();
+    const uint32_t rate_hz = s_uac_device->spk_sample_rate_hz;
+    UAC_EXIT_CRITICAL();
+    return rate_hz;
+}
+#endif
 
+static uint32_t clock_sample_rate(uint8_t entity_id)
+{
+#if MIC_CHANNEL_NUM
+    if (entity_id == UAC2_ENTITY_MIC_CLOCK) {
+        return UAC_MIC_SAMPLE_RATE;
+    }
+#endif
+#if SPEAK_CHANNEL_NUM
+    if (entity_id == UAC2_ENTITY_SPK_CLOCK) {
+        return speaker_clock_sample_rate();
+    }
+#endif
+    return 0;
+}
+
+static bool tud_audio_clock_get_request(uint8_t rhport, audio_control_request_t const *request,
+                                        uint32_t rate_hz)
+{
+    const tusb_control_request_t *setup = (const tusb_control_request_t *)request;
     if (request->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ) {
         if (request->bRequest == AUDIO_CS_REQ_CUR) {
-            TU_LOG1("Clock get current freq %lu\r\n", s_uac_device->current_sample_rate);
-            audio_control_cur_4_t curf = { (int32_t) tu_htole32(s_uac_device->current_sample_rate) };
-            return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request, &curf, sizeof(curf));
-        } else if (request->bRequest == AUDIO_CS_REQ_RANGE) {
-            audio_control_range_4_n_t(N_SAMPLE_RATES) rangef = {
-                .wNumSubRanges = tu_htole16(N_SAMPLE_RATES)
-            };
-            TU_LOG1("Clock get %d freq ranges\r\n", N_SAMPLE_RATES);
-            for (uint8_t i = 0; i < N_SAMPLE_RATES; i++) {
-                rangef.subrange[i].bMin = (int32_t) sample_rates[i];
-                rangef.subrange[i].bMax = (int32_t) sample_rates[i];
-                rangef.subrange[i].bRes = 0;
-                TU_LOG1("Range %d (%d, %d, %d)\r\n", i, (int)rangef.subrange[i].bMin, (int)rangef.subrange[i].bMax, (int)rangef.subrange[i].bRes);
-            }
-
-            return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request, &rangef, sizeof(rangef));
+            audio_control_cur_4_t current = { .bCur = (int32_t)tu_htole32(rate_hz) };
+            return tud_audio_buffer_and_schedule_control_xfer(rhport, setup, &current, sizeof(current));
         }
-    } else if (request->bControlSelector == AUDIO_CS_CTRL_CLK_VALID && request->bRequest == AUDIO_CS_REQ_CUR) {
-        audio_control_cur_1_t cur_valid = {
-            .bCur = 1
-        };
-        TU_LOG1("Clock get is valid %u\r\n", cur_valid.bCur);
-        return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request, &cur_valid, sizeof(cur_valid));
+        if (request->bRequest == AUDIO_CS_REQ_RANGE) {
+            audio_control_range_4_n_t(2) range = {
+                .wNumSubRanges = tu_htole16(1),
+                .subrange = {{
+                    .bMin = (int32_t)tu_htole32(rate_hz),
+                    .bMax = (int32_t)tu_htole32(rate_hz),
+                }},
+            };
+            size_t size = sizeof(range.wNumSubRanges) + sizeof(range.subrange[0]);
+#if CONFIG_UAC_SPEAKER_ENABLE_44100
+            if (request->bEntityID == UAC2_ENTITY_SPK_CLOCK) {
+                range.wNumSubRanges = tu_htole16(2);
+                range.subrange[0].bMin = (int32_t)tu_htole32(UAC_SPK_ALT_RATE);
+                range.subrange[0].bMax = range.subrange[0].bMin;
+                range.subrange[1].bMin = (int32_t)tu_htole32(UAC_SPK_DEFAULT_RATE);
+                range.subrange[1].bMax = range.subrange[1].bMin;
+                size = sizeof(range);
+            }
+#endif
+            return tud_audio_buffer_and_schedule_control_xfer(rhport, setup, &range, (uint16_t)size);
+        }
+    } else if (request->bControlSelector == AUDIO_CS_CTRL_CLK_VALID &&
+               request->bRequest == AUDIO_CS_REQ_CUR) {
+        audio_control_cur_1_t valid = { .bCur = 1 };
+        return tud_audio_buffer_and_schedule_control_xfer(rhport, setup, &valid, sizeof(valid));
     }
 
-    TU_LOG1("Clock get request not supported, entity = %u, selector = %u, request = %u\r\n", request->bEntityID, request->bControlSelector, request->bRequest);
+    TU_LOG1("Clock get request not supported, entity = %u, selector = %u, request = %u\r\n",
+            request->bEntityID, request->bControlSelector, request->bRequest);
     return false;
 }
 
-// Helper for clock set requests
-static bool tud_audio_clock_set_request(uint8_t rhport, audio_control_request_t const *request, uint8_t const *buf)
+static bool tud_audio_clock_set_request(audio_control_request_t const *request, const uint8_t *buf,
+                                        uint32_t rate_hz)
 {
-    (void)rhport;
-
-    TU_ASSERT(request->bEntityID == UAC2_ENTITY_CLOCK);
     TU_VERIFY(request->bRequest == AUDIO_CS_REQ_CUR);
-
-    if (request->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ) {
-        TU_VERIFY(request->wLength == sizeof(audio_control_cur_4_t));
-
-        uint32_t target_sample_rate = (uint32_t)((audio_control_cur_4_t const *)buf)->bCur;
-        TU_LOG1("Clock set current freq: %ld\r\n", target_sample_rate);
-
-        if (target_sample_rate != s_uac_device->current_sample_rate) {
-            // For now, we only support one sample rate
+    TU_VERIFY(request->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ);
+    TU_VERIFY(tu_le16toh(request->wLength) == sizeof(audio_control_cur_4_t));
+    const uint32_t requested_hz = tu_le32toh(tu_unaligned_read32(buf));
+#if CONFIG_UAC_SPEAKER_ENABLE_44100
+    if (request->bEntityID == UAC2_ENTITY_SPK_CLOCK) {
+        if (requested_hz != UAC_SPK_DEFAULT_RATE && requested_hz != UAC_SPK_ALT_RATE) {
             return false;
         }
-
-        return true;
-    } else {
-        TU_LOG1("Clock set request not supported, entity = %u, selector = %u, request = %u\r\n",
-                request->bEntityID, request->bControlSelector, request->bRequest);
-        return false;
+        /* The host closes the old alternate setting before changing its clock. */
+        UAC_ENTER_CRITICAL();
+        const bool allowed = !s_uac_device->spk_active || rate_hz == requested_hz;
+        if (allowed) {
+            s_uac_device->spk_sample_rate_hz = requested_hz;
+        }
+        UAC_EXIT_CRITICAL();
+        return allowed;
     }
+#endif
+    return requested_hz == rate_hz;
 }
 
 #if SPEAK_CHANNEL_NUM
@@ -352,7 +417,7 @@ void tud_audio_feedback_params_cb(uint8_t func_id, uint8_t alt_itf, audio_feedba
     // Set feedback method to fifo counting
     feedback_param->method = AUDIO_FEEDBACK_METHOD_FIFO_COUNT;
     feedback_param->fifo_count.fifo_threshold = UAC_SPK_SERVICE_WINDOW_BYTES / 2;
-    feedback_param->sample_freq = s_uac_device->current_sample_rate;
+    feedback_param->sample_freq = speaker_clock_sample_rate();
 
     /* Feedback can be polled before the host sends its first PCM packet. */
     const unsigned frames_per_second = tud_speed_get() == TUSB_SPEED_HIGH ? 8000 : 1000;
@@ -442,8 +507,9 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
 {
     audio_control_request_t const *request = (audio_control_request_t const *)p_request;
 
-    if (request->bEntityID == UAC2_ENTITY_CLOCK) {
-        return tud_audio_clock_get_request(rhport, request);
+    const uint32_t rate_hz = clock_sample_rate(request->bEntityID);
+    if (rate_hz) {
+        return tud_audio_clock_get_request(rhport, request, rate_hz);
     }
     if (request->bEntityID == UAC2_ENTITY_SPK_FEATURE_UNIT) {
         return tud_audio_feature_unit_get_request(rhport, request);
@@ -457,13 +523,15 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
 // Invoked when audio class specific set request received for an entity
 bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p_request, uint8_t *buf)
 {
+    (void)rhport;
     audio_control_request_t const *request = (audio_control_request_t const *)p_request;
 
     if (request->bEntityID == UAC2_ENTITY_SPK_FEATURE_UNIT) {
         return tud_audio_feature_unit_set_request(rhport, request, buf);
     }
-    if (request->bEntityID == UAC2_ENTITY_CLOCK) {
-        return tud_audio_clock_set_request(rhport, request, buf);
+    const uint32_t rate_hz = clock_sample_rate(request->bEntityID);
+    if (rate_hz) {
+        return tud_audio_clock_set_request(request, buf, rate_hz);
     }
     TU_LOG1("Set request not handled, entity = %d, selector = %d, request = %d\r\n",
             request->bEntityID, request->bControlSelector, request->bRequest);
@@ -508,6 +576,9 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *p_reques
         UAC_ENTER_CRITICAL();
         s_uac_device->spk_active = true;
         ++s_uac_device->spk_generation;
+#if defined(UAC_SPK_RING_BYTES)
+        s_spk_ring = (uac_speaker_ring_t){0};
+#endif
         UAC_EXIT_CRITICAL();
         xTaskNotifyGive(s_uac_device->spk_task_handle);
     }
@@ -520,7 +591,8 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *p_reques
         ++s_uac_device->mic_generation;
         s_uac_device->mic_resolution = mic_resolutions_per_format[alt - 1];
         s_uac_device->mic_active = true;
-        s_uac_device->mic_bytes_per_ms = s_uac_device->current_sample_rate / 1000 * MIC_CHANNEL_NUM * CFG_TUD_AUDIO_FUNC_1_FORMAT_1_N_BYTES_PER_SAMPLE_TX;
+        s_uac_device->mic_bytes_per_ms = UAC_MIC_SAMPLE_RATE / 1000 *
+            CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_TX;
         UAC_EXIT_CRITICAL();
         // Prefill to the flow-control setpoint (depth/2): the controller only
         // corrects ~0.4% per packet, so from an empty FIFO it climbs for
@@ -557,8 +629,15 @@ bool tud_audio_rx_done_isr(uint8_t rhport, uint16_t n_bytes_received, uint8_t fu
     (void)cur_alt_setting;
 #if CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
     if (!n_bytes_received) return true;
+#if defined(UAC_SPK_RING_BYTES)
+    portENTER_CRITICAL_ISR(&s_mux);
+    const bool ready = s_spk_ring.count >= SPK_PERIOD_BYTES;
+    portEXIT_CRITICAL_ISR(&s_mux);
+#else
     atomic_store_explicit(&spk_last_packet_tick, xTaskGetTickCountFromISR(), memory_order_relaxed);
-    if (tud_audio_n_available(func_id) < SPK_PERIOD_BYTES ||
+    const bool ready = tud_audio_n_available(func_id) >= SPK_PERIOD_BYTES;
+#endif
+    if (!ready ||
         atomic_exchange_explicit(&spk_wake_queued, true, memory_order_relaxed)) return true;
 #endif
     BaseType_t wake = pdFALSE;
@@ -605,12 +684,11 @@ bool tud_audio_tx_done_isr(uint8_t rhport, uint16_t n_bytes_sent, uint8_t func_i
 static void usb_spk_task(void *pvParam)
 {
     (void)pvParam;
-    const TickType_t period_ticks = pdMS_TO_TICKS(1000u * SPK_PERIOD_FRAMES / DEFAULT_SAMPLE_RATE);
     const TickType_t close_ticks = pdMS_TO_TICKS(CONFIG_UAC_SPK_NEW_PLAY_INTERVAL);
-    configASSERT(period_ticks > 0);
     uint8_t *pcm = (uint8_t *)s_uac_spk_pcm;
     bool playing = false;
     unsigned generation = 0;
+    TickType_t last_output_tick = 0;
     for (;;) {
         /* Arm before reading the FIFO. A completion racing with the wait leaves
          * a notification pending. Drain consecutive full periods without sleeping. */
@@ -618,11 +696,24 @@ static void usb_spk_task(void *pvParam)
         UAC_ENTER_CRITICAL();
         const bool active = s_uac_device->spk_active && !s_uac_device->spk_suspended;
         const unsigned current = s_uac_device->spk_generation;
-        UAC_EXIT_CRITICAL();
-        const uint16_t available = active ? tud_audio_available() : 0;
+        const uint32_t rate_hz = s_uac_device->spk_sample_rate_hz;
+#if defined(UAC_SPK_RING_BYTES)
+        const size_t available = active ? s_spk_ring.count : 0;
         const TickType_t last_packet = atomic_load_explicit(&spk_last_packet_tick, memory_order_relaxed);
-        const TickType_t idle_ticks = xTaskGetTickCount() - last_packet;
-        if (playing && (!active || generation != current || (!available && idle_ticks >= close_ticks))) {
+        UAC_EXIT_CRITICAL();
+#else
+        UAC_EXIT_CRITICAL();
+        const size_t available = active ? tud_audio_available() : 0;
+        const TickType_t last_packet = atomic_load_explicit(&spk_last_packet_tick, memory_order_relaxed);
+#endif
+        const TickType_t now = xTaskGetTickCount();
+        const TickType_t idle_ticks = now - last_packet;
+        const uint32_t period_ms = (1000u * SPK_PERIOD_FRAMES + rate_hz - 1) / rate_hz;
+        const TickType_t period_ticks = pdMS_TO_TICKS(period_ms);
+        configASSERT(period_ticks > 0);
+        /* After a backlog drains, allow the last period in DMA to play. */
+        const bool drained = !available && idle_ticks >= close_ticks && now - last_output_tick >= close_ticks;
+        if (playing && (!active || generation != current || drained)) {
             if (s_uac_device->user_cfg.spk_close_cb)
                 s_uac_device->user_cfg.spk_close_cb(s_uac_device->user_cfg.cb_ctx);
             playing = false;
@@ -633,11 +724,23 @@ static void usb_spk_task(void *pvParam)
                 CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX, idle_ticks, period_ticks);
             if (count) {
                 s_uac_device->output_generation = current;
+#if defined(UAC_SPK_RING_BYTES)
+                UAC_ENTER_CRITICAL();
+                if (s_uac_device->spk_generation == current) {
+                    uac_speaker_ring_read(&s_spk_ring, s_spk_ring_pcm, sizeof(s_spk_ring_pcm), pcm, count);
+                } else {
+                    count = 0;
+                }
+                UAC_EXIT_CRITICAL();
+#endif
                 if (uac_device_spk_batch_current()) {
+#if !defined(UAC_SPK_RING_BYTES)
                     count = tud_audio_read(pcm, count);
+#endif
                     if (count) {
                         playing = true;
                         s_uac_device->user_cfg.output_cb(pcm, count, s_uac_device->user_cfg.cb_ctx);
+                        last_output_tick = xTaskGetTickCount();
                     }
                 }
                 continue;
@@ -650,7 +753,7 @@ static void usb_spk_task(void *pvParam)
 static void usb_spk_task(void *pvParam)
 {
     (void)pvParam;
-    const uint16_t packet_bytes = DEFAULT_SAMPLE_RATE / 1000 *
+    const uint16_t packet_bytes = UAC_SPK_DEFAULT_RATE / 1000 *
         CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX;
     const uint16_t start_bytes = SPK_INTERVAL_MS * packet_bytes / 2;
     uint8_t *pcm = (uint8_t *)s_uac_spk_pcm;
@@ -746,7 +849,10 @@ esp_err_t uac_device_init(uac_device_config_t *config)
         ESP_LOGW(TAG, "uac device already initialized");
         return ESP_OK;
     }
-    s_uac_state = (uac_device_t){ .user_cfg = *config, .current_sample_rate = DEFAULT_SAMPLE_RATE };
+    s_uac_state = (uac_device_t){
+        .user_cfg = *config,
+        .spk_sample_rate_hz = UAC_SPK_DEFAULT_RATE,
+    };
     s_uac_device = &s_uac_state;
 #if MIC_CHANNEL_NUM
     s_uac_device->mic_buf_write = s_uac_mic_pcm[0];

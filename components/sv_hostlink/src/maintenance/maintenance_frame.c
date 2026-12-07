@@ -69,17 +69,16 @@ size_t sv_maintenance_status(uint8_t *out, size_t capacity, const usb_ota_bin_fr
 }
 
 size_t sv_maintenance_capabilities(uint8_t *out, size_t capacity, const usb_ota_bin_frame_t *request,
-                                   uint16_t flags, const uint8_t *layout_digest, const char *profile)
+                                   uint16_t flags, const uint8_t *layout_digest, const char *profile,
+                                   uint32_t app_capacity)
 {
     if(capacity < 8) return 0;
     sv_maintenance_header(out, 0x85, request);
     slashvibe_hostlink_write_le16(out + 4, USB_OTA_BIN_PROTOCOL_PAYLOAD_MAX);
     slashvibe_hostlink_write_le16(out + 6, flags);
-    if(!(flags & 8U)) return 8;
-    if(capacity < 49 || !layout_digest || !profile || !*profile) return 0;
-    out[8] = 1;
-    slashvibe_hostlink_write_le32(out + 9, 0x380000);
-    slashvibe_hostlink_write_le32(out + 13, 0x300000);
-    memcpy(out + 17, layout_digest, 32);
-    return append_text(out, capacity, 49, profile);
+    if(!(flags & USB_OTA_BIN_CAPABILITY_LAYOUT)) return 8;
+    if(capacity < 44 || !app_capacity || !layout_digest || !profile || !*profile) return 0;
+    slashvibe_hostlink_write_le32(out + 8, app_capacity);
+    memcpy(out + 12, layout_digest, 32);
+    return append_text(out, capacity, 44, profile);
 }

@@ -6,7 +6,7 @@ static bool boot_health_ready(const sv_boot_health_policy_input_t *input)
 {
     return input->main_display_started && input->ui_runtime_started &&
            input->tinyusb_installed && !input->ota_active &&
-           !input->resource_verification_blocked;
+           input->embedded_ui_ready;
 }
 
 sv_boot_health_action_t sv_boot_health_policy_evaluate(

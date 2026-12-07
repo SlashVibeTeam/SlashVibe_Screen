@@ -1,9 +1,10 @@
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 /* Drain a full period as soon as it exists. Only an idle, still-open stream
  * may hand off a final fragment. A host Alt 0/reset cancels queued USB data. */
-static inline uint16_t uac_speaker_period_read(uint16_t available, uint16_t period_bytes,
+static inline uint16_t uac_speaker_period_read(size_t available, uint16_t period_bytes,
                                               uint16_t frame_bytes, unsigned idle_ticks,
                                               unsigned tail_ticks)
 {

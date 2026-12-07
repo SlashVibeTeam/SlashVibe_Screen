@@ -7,6 +7,8 @@
 
 #include "SDL.h"
 #include "lvgl.h"
+#include "agent_icons.h"
+#include "../assets/slashvibe_sim_agent_logos.h"
 #include "../markdown/fixtures.h"
 #include "markdown_fonts.h"
 #include "sv_dashboard_markdown_fonts.h"
@@ -1742,6 +1744,88 @@ static bool validate_mission_marker_geometry(simulator_t *simulator)
     return true;
 }
 
+static bool validate_mission_agent_icons(simulator_t *simulator)
+{
+    static const struct {
+        sv_host_provider_t provider;
+        const lv_image_dsc_t *expected;
+    } cases[] = {
+        {SV_HOST_PROVIDER_CLAUDE, &sv_agent_icon_claude_code},
+        {SV_HOST_PROVIDER_CODEX, &sv_agent_icon_codex},
+        {SV_HOST_PROVIDER_CODEX_APP, &sv_agent_icon_codex},
+        {SV_HOST_PROVIDER_GEMINI, &sv_agent_icon_gemini_cli},
+        {SV_HOST_PROVIDER_CURSOR, &sv_agent_icon_cursor},
+        {SLASHVIBE_PROVIDER_ANTIGRAVITY, &sv_agent_icon_antigravity},
+        {SLASHVIBE_PROVIDER_CLAUDE, &sv_agent_icon_claude},
+        {SLASHVIBE_PROVIDER_CLINE, &sv_agent_icon_cline},
+        {SLASHVIBE_PROVIDER_CODEBUDDY, &sv_agent_icon_codebuddy},
+        {SLASHVIBE_PROVIDER_DEVIN, &sv_agent_icon_devin},
+        {SLASHVIBE_PROVIDER_DSH, &sv_agent_icon_dsh},
+        {SLASHVIBE_PROVIDER_GITHUB_COPILOT, &sv_agent_icon_github_copilot},
+        {SLASHVIBE_PROVIDER_GROK_BOT, &sv_agent_icon_grok_bot},
+        {SLASHVIBE_PROVIDER_HERMES_AGENT, &sv_agent_icon_hermes_agent},
+        {SLASHVIBE_PROVIDER_JUNIE, &sv_agent_icon_junie},
+        {SLASHVIBE_PROVIDER_KILO_CODE, &sv_agent_icon_kilo_code},
+        {SLASHVIBE_PROVIDER_KIMI_CODE, &sv_agent_icon_kimi_code},
+        {SLASHVIBE_PROVIDER_KIRO, &sv_agent_icon_kiro},
+        {SLASHVIBE_PROVIDER_OPENCLAW, &sv_agent_icon_openclaw},
+        {SLASHVIBE_PROVIDER_OPENCODE, &sv_agent_icon_opencode},
+        {SLASHVIBE_PROVIDER_OPENHANDS, &sv_agent_icon_openhands},
+        {SLASHVIBE_PROVIDER_PI_AGENT, &sv_agent_icon_pi_agent},
+        {SLASHVIBE_PROVIDER_QODER, &sv_agent_icon_qoder},
+        {SLASHVIBE_PROVIDER_QWEN_CODE, &sv_agent_icon_qwen_code},
+        {SLASHVIBE_PROVIDER_ROO_CODE, &sv_agent_icon_roo_code},
+        {SLASHVIBE_PROVIDER_TRAE, &sv_agent_icon_trae},
+        {SLASHVIBE_PROVIDER_WINDSURF, &sv_agent_icon_windsurf},
+        {SV_HOST_PROVIDER_UNKNOWN, NULL},
+        {SV_HOST_PROVIDER_CLAUDE, &sv_agent_icon_claude_code},
+        {(sv_host_provider_t)28U, NULL},
+        {SV_HOST_PROVIDER_CODEX, &sv_agent_icon_codex},
+        {(sv_host_provider_t)UINT8_MAX, NULL},
+    };
+
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    pump_at(simulator, simulator->now_ms + 1200U);
+    sv_dashboard_render_state_t *state = &simulator->scenario.render_state;
+    sv_host_task_t *task = &state->workspace.tasks[0];
+    sv_dashboard_lvgl_task_row_t *row = NULL;
+    for (uint8_t index = 0; index < SLASHVIBE_APP_MAX_TASKS; ++index) {
+        sv_dashboard_lvgl_task_row_t *candidate = &simulator->renderer->mission_board.rows[index];
+        if (candidate->task_id == task->task_id) {
+            row = candidate;
+            break;
+        }
+    }
+    if (row == NULL || row->agent_logo == NULL) {
+        fprintf(stderr, "Mission Board agent icon row is missing\n");
+        return false;
+    }
+
+    /* Update the icon when a retained task row changes provider, and clear the slot when no mapping exists. */
+    for (size_t index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        task->provider = cases[index].provider;
+        sv_dashboard_lvgl_render(simulator->renderer, state, simulator->now_ms);
+        const bool shows_logo = cases[index].expected != NULL;
+        if (lv_image_get_src(row->agent_logo) != cases[index].expected ||
+            lv_obj_has_flag(row->agent_logo, LV_OBJ_FLAG_HIDDEN) == shows_logo) {
+            fprintf(stderr, "Mission Board agent icon mismatch for provider %u\n",
+                    (unsigned)task->provider);
+            return false;
+        }
+        sv_dashboard_lvgl_inspection_t inspection;
+        if (!shows_logo &&
+            (!inspect_renderer(simulator, &inspection) ||
+             inspection.row_marker[row->slot_index].width != 0 ||
+             inspection.row_marker[row->slot_index].height != 0)) {
+            fprintf(stderr, "Mission Board slot not empty for provider %u\n",
+                    (unsigned)task->provider);
+            return false;
+        }
+    }
+    puts("Mission Board agent icons: provider refresh and empty slot PASS");
+    return true;
+}
+
 static bool validate_detail_geometry(simulator_t *simulator)
 {
     if(!settle_detail(simulator, SV_SIM_SCENARIO_DONE)) return false;
@@ -1777,6 +1861,7 @@ static bool run_capture_suite(simulator_t *simulator,
     if(!sv_sim_capture_prepare_directory(directory)) return false;
     if(!validate_interactive_motion_progression(simulator)) return false;
     if(!validate_mission_marker_geometry(simulator)) return false;
+    if (!validate_mission_agent_icons(simulator)) return false;
     if(!validate_detail_geometry(simulator)) return false;
     if(!run_boot_capture_suite(simulator, directory)) return false;
     if(!run_ota_capture_suite(simulator, directory)) return false;
@@ -2326,6 +2411,7 @@ int main(int argc, char **argv)
         },
         .input_cb = handle_semantic_input,
         .input_user_data = &simulator,
+        .mission_row_logo = sv_sim_mission_row_logo,
     };
     if(!validate_renderer_lifecycle(lv_screen_active(), &config)) return 1;
     if(!slashvibe_voice_aurora_runtime_init(lv_screen_active())) return 1;

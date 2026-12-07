@@ -4,7 +4,10 @@
 #include <stdint.h>
 
 typedef int esp_err_t;
-enum { ESP_OK, ESP_ERR_NO_MEM, ESP_ERR_INVALID_STATE, ESP_ERR_INVALID_ARG };
+enum { ESP_OK, ESP_ERR_NO_MEM, ESP_ERR_INVALID_STATE, ESP_ERR_INVALID_ARG,
+       ESP_ERR_INVALID_SIZE, ESP_ERR_INVALID_CRC, ESP_ERR_NOT_SUPPORTED, ESP_ERR_TIMEOUT, ESP_FAIL };
+const char *esp_err_to_name(esp_err_t error);
+#define CONFIG_SLASHVIBE_BOARD_PROFILE_NAME "real_v6_boe_3_97_no_small"
 typedef int BaseType_t;
 typedef unsigned UBaseType_t;
 typedef uint32_t TickType_t;

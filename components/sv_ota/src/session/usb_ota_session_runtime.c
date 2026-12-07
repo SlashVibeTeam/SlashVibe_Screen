@@ -15,10 +15,6 @@
 #include "mbedtls/sha256.h"
 #include "slashvibe_ota_attempt_record.h"
 #include "session_platform.h"
-#ifdef SLASHVIBE_UI_ASSET_OTA
-#include "usb_ui_assets_ota.h"
-#endif
-
 #define USB_OTA_SESSION_IDLE_TIMEOUT_MS 15000
 #define USB_OTA_SESSION_FLASH_BATCH_SIZE 4096
 #define USB_OTA_SESSION_EVENT_TIMEOUT_MS 15000
@@ -27,7 +23,6 @@ typedef struct {
     bool active;
     bool finished;
     bool sha_ready;
-    bool resource_phase;
     size_t expected_size;
     size_t written;
     uint8_t expected_sha[32];
@@ -338,44 +333,8 @@ static void ota_reset_application_state(void)
 
 void usb_ota_session_runtime_reset(void)
 {
-#ifdef SLASHVIBE_UI_ASSET_OTA
-    esp_err_t abort_result = usb_ui_assets_ota_abort();
-    if(abort_result != ESP_OK) {
-#if CONFIG_DEBUG_LOG_ENABLE
-        ESP_LOGW("ota", "SVDBG:OTA retained transaction error=%s", esp_err_to_name(abort_result));
-#endif
-    }
-#endif
     ota_reset_application_state();
 }
-
-#ifdef SLASHVIBE_UI_ASSET_OTA
-bool usb_ota_session_runtime_prepare_assets(size_t size, const esp_partition_t *app)
-{
-    if(s_ota.active || app == NULL || size == 0U) return false;
-    ota_reset_application_state();
-    s_ota.active = true;
-    s_ota.resource_phase = true;
-    s_ota.partition = app;
-    s_ota.expected_size = size;
-    s_ota.last_activity_tick = xTaskGetTickCount();
-    if(!ota_publish_status(USB_OTA_EVENT_BEGIN, true)) {
-        ota_reset_application_state();
-        return false;
-    }
-    (void)ota_publish_status(USB_OTA_EVENT_FLASH_BEGIN, false);
-    return true;
-}
-
-bool usb_ota_session_runtime_assets_progress(size_t written, bool verifying)
-{
-    if(!s_ota.active || !s_ota.resource_phase || written > s_ota.expected_size) return false;
-    s_ota.written = written;
-    s_ota.last_activity_tick = xTaskGetTickCount();
-    return ota_publish_status(verifying ? USB_OTA_EVENT_VERIFYING : USB_OTA_EVENT_PROGRESS,
-                              verifying);
-}
-#endif
 
 void usb_ota_session_runtime_abort_with_event(void)
 {
@@ -417,17 +376,7 @@ bool usb_ota_session_runtime_begin(size_t expected_size,
         sv_ota_session_platform()->write_line("SVOTA:ERR sha is required");
         return false;
     }
-#ifdef SLASHVIBE_UI_ASSET_OTA
-    if(!usb_ui_assets_ota_matches_app_begin(expected_size, expected_sha, expected_sha_len) ||
-       (usb_ui_assets_ota_has_bundle() && s_ota.active && !s_ota.resource_phase)) {
-        sv_ota_session_platform()->write_line("SVOTA:ERR bundle not ready or App identity mismatch");
-        return false;
-    }
-    /* Resources that have already been verified for the same transaction can enter the App phase, but their paired evidence cannot be reset/aborted. */
-    ota_reset_application_state();
-#else
     usb_ota_session_runtime_reset();
-#endif
 
     s_ota.expected_size = expected_size;
     s_ota.partition = esp_ota_get_next_update_partition(NULL);
@@ -506,7 +455,7 @@ bool usb_ota_session_runtime_write_chunk(size_t offset,
 
 bool usb_ota_session_runtime_finish(void)
 {
-    if (!s_ota.active || s_ota.resource_phase) {
+    if (!s_ota.active) {
         sv_ota_session_platform()->write_line("SVOTA:ERR no active session");
         return false;
     }
@@ -548,44 +497,10 @@ bool usb_ota_session_runtime_finish(void)
     }
     s_ota.ota_handle = 0;
 
-#ifdef SLASHVIBE_UI_ASSET_OTA
-    if(usb_ui_assets_ota_has_bundle()) {
-        /* Like resources, the app binds metadata to actual flash content, rather than relying solely on the stream summary. */
-        mbedtls_sha256_context readback;
-        mbedtls_sha256_init(&readback);
-        int hash_result = mbedtls_sha256_starts(&readback, 0);
-        for(size_t offset = 0; hash_result == 0 && offset < s_ota.expected_size;) {
-            size_t count = s_ota.expected_size - offset;
-            if(count > sizeof(s_ota.flash_batch)) count = sizeof(s_ota.flash_batch);
-            ret = esp_partition_read(s_ota.partition, offset, s_ota.flash_batch, count);
-            if(ret != ESP_OK) { hash_result = -1; break; }
-            hash_result = mbedtls_sha256_update(&readback, s_ota.flash_batch, count);
-            offset += count;
-        }
-        if(hash_result == 0) hash_result = mbedtls_sha256_finish(&readback, sha);
-        mbedtls_sha256_free(&readback);
-        esp_app_desc_t description;
-        if(hash_result != 0 || memcmp(sha, s_ota.expected_sha, 32) != 0 ||
-           esp_ota_get_partition_description(s_ota.partition, &description) != ESP_OK ||
-           strcmp(description.project_name, "lvgl_demo_v9") != 0) {
-            sv_ota_session_platform()->write_line("SVOTA:ERR bundle App readback/identity failed");
-            usb_ota_session_runtime_abort_with_event();
-            return false;
-        }
-        ret = usb_ui_assets_ota_prepare_activation(s_ota.partition, s_ota.expected_size,
-                                                   sha, description.app_elf_sha256);
-        if(ret != ESP_OK) {
-            sv_ota_session_platform()->write_formatted("SVOTA:ERR bundle metadata %s", esp_err_to_name(ret));
-            usb_ota_session_runtime_abort_with_event();
-            return false;
-        }
-    }
-#endif
-
     uint32_t attempt_sequence = 0;
     ret = sv_ota_attempt_record_arm(s_ota.partition, &attempt_sequence);
     if(ret != ESP_OK) {
-        sv_ota_session_platform()->write_formatted("SVOTA:ERR recovery_record %s", esp_err_to_name(ret));
+        sv_ota_session_platform()->write_formatted("SVOTA:ERR attempt_record %s", esp_err_to_name(ret));
         usb_ota_session_runtime_abort_with_event();
         return false;
     }
@@ -595,7 +510,7 @@ bool usb_ota_session_runtime_finish(void)
         const esp_err_t cancel_result =
             sv_ota_attempt_record_acknowledge(attempt_sequence);
         if(cancel_result != ESP_OK) {
-            sv_ota_session_platform()->write_formatted("SVOTA:ERR recovery_record_cancel %s",
+            sv_ota_session_platform()->write_formatted("SVOTA:ERR attempt_record_cancel %s",
                                    esp_err_to_name(cancel_result));
         }
         sv_ota_session_platform()->write_formatted("SVOTA:ERR set_boot %s", esp_err_to_name(ret));
@@ -605,9 +520,6 @@ bool usb_ota_session_runtime_finish(void)
 
     s_ota.active = false;
     s_ota.finished = true;
-#ifdef SLASHVIBE_UI_ASSET_OTA
-    usb_ui_assets_ota_activation_committed();
-#endif
     (void)ota_publish_status(USB_OTA_EVENT_DONE, false);
     sv_ota_session_platform()->write_formatted("SVOTA:DONE partition=%s bytes=%u",
                                s_ota.partition->label,

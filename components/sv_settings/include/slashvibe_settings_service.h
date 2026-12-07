@@ -10,6 +10,7 @@
 typedef struct {
     esp_err_t (*apply)(const sv_settings_t *snapshot, uint32_t field_mask);
     void (*readback)(sv_settings_t *snapshot);
+    bool supports_speaker_volume;
 } sv_settings_platform_t;
 
 esp_err_t sv_settings_init(const sv_settings_platform_t *platform);

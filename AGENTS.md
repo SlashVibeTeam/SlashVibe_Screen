@@ -1,7 +1,7 @@
 # Screen repository agent instructions
 
 This repository owns the ESP32-P4 Screen firmware, LVGL UI, HostLink/CDC,
-Recovery, Simulator, and device maintenance implementation, and documents the
+Simulator, and device maintenance implementation, and documents the
 Screen implementation, compatibility limits, and verification procedures.
 
 ## Before working
@@ -39,6 +39,7 @@ Screen implementation, compatibility limits, and verification procedures.
 
 - Start with the root `README.md`. Use `docs/DESIGN.md` for Screen boundaries
   and `docs/README.md` to find operating and maintenance procedures.
+- Use [C and C++ standards](docs/development/coding_standards.md) for new code.
 - Keep component-level contracts alongside their implementation. Cite pinned
   upstream commits for fields, directions, and topology shared by Mac, P4, and AW.
   The companion Mac app repository is [SlashVibeTeam/SlashVibe_APP](https://github.com/SlashVibeTeam/SlashVibe_APP).
@@ -75,8 +76,9 @@ Screen implementation, compatibility limits, and verification procedures.
   ACK, `SVOTA:DONE`, and USB re-enumeration.
 - When the result is uncertain, retain the activation journal and stop new
   installations. Reconcile state before considering any further action on END.
-- Limit Recovery to minimal maintenance under the existing product OTA
-  contract. Dashboard runs in the normal application.
+- Use standard ESP-IDF ROM flashing for a blank V6 board, partition migration,
+  and recovery when both application slots fail. Preserve NVS during standard
+  flashing. The normal application provides Dashboard and maintenance.
 
 ## Builds and evidence
 
@@ -96,7 +98,7 @@ Screen implementation, compatibility limits, and verification procedures.
   using the same clean candidate. Historical `E3-v4-product` evidence applies
   to V4.
 - Require V6 hardware evidence from a clean candidate for DSI, optics, AW
-  UART/I2S, physical input, TX USB, Recovery round trips, and stability.
+  UART/I2S, physical input, TX USB, ROM reinstallation, OTA rollback, and stability.
 
 ## Stop conditions
 

@@ -23,14 +23,13 @@ typedef struct {
     bool main_display_started;
     bool ui_runtime_started;
     bool tinyusb_installed;
+    bool embedded_ui_ready;
 } sv_boot_health_readiness_t;
 
 typedef struct {
     void *context;
     /* Monitor task queries; fill the snapshot at once, bounded and concurrent-safe. Do not operate on LVGL. */
     void (*read_readiness)(sv_boot_health_readiness_t *out, void *context);
-    /* When the resource OTA is enabled, it is required. The semantics are the same as the read-only ready callback for resource startup checks. */
-    bool (*resources_ready)(const char *partition, void *context);
 } sv_boot_health_platform_t;
 
 /* After the OTA session platform is initialized, it is called serially in the startup layer; the first binding is saved, and the context remains valid.

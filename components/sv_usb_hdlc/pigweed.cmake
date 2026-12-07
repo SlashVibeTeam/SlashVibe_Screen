@@ -1,4 +1,4 @@
-# Compile the same upstream codec in the application and in factory Recovery.
+# Compile the upstream codec used by the Screen application.
 # FetchContent caches the pinned archive in the build tree and accepts
 # FETCHCONTENT_SOURCE_DIR_SV_PIGWEED for offline builds.
 include(FetchContent)

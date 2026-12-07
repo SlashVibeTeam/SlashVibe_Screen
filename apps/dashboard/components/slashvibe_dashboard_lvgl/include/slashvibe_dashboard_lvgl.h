@@ -16,6 +16,10 @@
 extern "C" {
 #endif
 
+/* Call on the UI task. Return a static override icon or NULL to use the task provider icon. */
+typedef const lv_image_dsc_t *(*sv_dashboard_lvgl_mission_row_logo_cb_t)(
+    const sv_host_task_t *task);
+
 typedef struct {
     sv_dashboard_lvgl_font_catalog_t fonts;
     sv_md_fonts_t markdown_fonts;
@@ -26,6 +30,7 @@ typedef struct {
     const sv_dashboard_lvgl_selection_glow_profile_t *selection_glow_profile;
     sv_dashboard_local_input_cb_t input_cb;
     void *input_user_data;
+    sv_dashboard_lvgl_mission_row_logo_cb_t mission_row_logo;
 } sv_dashboard_lvgl_config_t;
 
 typedef struct sv_dashboard_lvgl sv_dashboard_lvgl_t;

@@ -62,7 +62,7 @@ esp_err_t sv_hostlink_cdc_prepare(sv_hostlink_app_config_t config)
         .maintenance = usb_ota_binary_adapter_receive,
         .maintenance_timeout = usb_ota_binary_adapter_timeout,
         .binary_reset = usb_ota_binary_adapter_reset,
-        .binary_recovery_only = usb_ota_binary_adapter_set_recovery_only,
+        .binary_early_maintenance_only = usb_ota_binary_adapter_set_early_maintenance_only,
         .binary_enable_hostlink = usb_ota_binary_adapter_try_enable_hostlink,
         .hall_poll = slashvibe_hall_command_poll,
         .tx_upgrade_poll = slashvibe_tx_usb_ota_bridge_poll,
@@ -72,5 +72,5 @@ esp_err_t sv_hostlink_cdc_prepare(sv_hostlink_app_config_t config)
     if(result != ESP_OK) return result;
     result = sv_hostlink_set_display_metrics_reader(read_display_metrics);
     if(result != ESP_OK) return result;
-    return usb_cdc_dispatcher_init_recovery(config, &dispatcher);
+    return usb_cdc_dispatcher_init_early_maintenance(config, &dispatcher);
 }

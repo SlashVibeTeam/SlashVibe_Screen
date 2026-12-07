@@ -7,6 +7,8 @@
 #include "esp_heap_caps.h"
 #endif
 
+enum { ADD_TASK_REQUIRED_FIELDS = 0x7e }; /* Task fields 2–7. */
+
 typedef struct {
     const uint8_t *p;
     size_t left;
@@ -79,7 +81,9 @@ static bool field(sv_host_task_t *task, unsigned id, const uint8_t *p, size_t n)
 {
     switch(id) {
     case 1:
-        if(n != 1 || *p > SV_HOST_PROVIDER_CODEX_APP) return false;
+        if (n != 1) {
+            return false;
+        }
         task->provider = (sv_host_provider_t)*p;
         return true;
     case 2:
@@ -129,7 +133,8 @@ static bool read_task(cursor_t c, sv_task_pool_operation_t *op, const sv_task_po
         if(!data || !field(&op->task, previous, data, n)) return false;
         seen |= 1U << (previous - 1);
     }
-    return original || (seen & 0x7f) == 0x7f;
+    /* Field 1 defaults to zero for new tasks. Updates retain the committed provider when the field is absent. */
+    return original || (seen & ADD_TASK_REQUIRED_FIELDS) == ADD_TASK_REQUIRED_FIELDS;
 }
 
 static bool next_op(cursor_t *c, unsigned *type, cursor_t *body)

@@ -87,12 +87,10 @@ esp_err_t bsp_display_create_vendor(const bsp_display_config_t *config, bsp_lcd_
     const bool disable_lp = config ? config->disable_lp : false;
     const bool cmdtest_compatible_init = config && config->init_variant == 2;
 
-    if(config == NULL || !config->skip_backlight_init) {
-        ESP_RETURN_ON_ERROR(bsp_display_brightness_init(), TAG, "Brightness init failed");
-        bsp_diag_log("BSP: brightness init ok");
-        ESP_RETURN_ON_ERROR(bsp_display_backlight_off(), TAG, "Brightness disable failed");
-        bsp_diag_log("BSP: backlight off ok");
-    }
+    ESP_RETURN_ON_ERROR(bsp_display_brightness_init(), TAG, "Brightness init failed");
+    bsp_diag_log("BSP: brightness init ok");
+    ESP_RETURN_ON_ERROR(bsp_display_backlight_off(), TAG, "Brightness disable failed");
+    bsp_diag_log("BSP: backlight off ok");
     ESP_RETURN_ON_ERROR(bsp_display_port_power(), TAG, "DSI PHY power failed");
     bsp_diag_log("BSP: DSI PHY power ok");
 

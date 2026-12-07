@@ -11,6 +11,7 @@
 #include "sv_input.h"
 #include "slashvibe_host_display_runtime.h"
 #include "slashvibe_ui_tick_policy.h"
+#include "slashvibe_ui_fonts.h"
 
 enum {
     /* Direction and CENTER/STOP are emitted as separate physical reports.
@@ -134,6 +135,7 @@ static esp_err_t start_on_ui(const void *argument)
 
     s_platform.set_stage("MAIN: display locked");
     s_platform.prepare_rendering(display);
+    (void)sv_ui_font_assets_ready();
     s_platform.set_stage("MAIN: clean active screen");
     lv_obj_clean(lv_screen_active());
     if(!s_application.create_page(lv_screen_active())) {

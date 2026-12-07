@@ -5,17 +5,14 @@
 #include <stdint.h>
 
 #include "esp_err.h"
-#include "slashvibe_ui_asset_boot.h"
-#include "slashvibe_ui_asset_metadata.h"
+#include "slashvibe_ui_resource_health.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct {
-    sv_ui_asset_boot_status_t ui_assets;
-    sv_ui_asset_metadata_state_t ui_metadata_state[2];
-    sv_ui_asset_metadata_record_t ui_metadata[2];
+    sv_ui_resource_health_t ui_assets;
     const char *fw_mode;
     const char *diag_protocol;
     const char *board_profile;

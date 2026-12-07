@@ -25,6 +25,7 @@ done
     -I"$root/components/sv_hostlink/include" -I"$root/components/sv_hostlink_tasks/include" \
     "$test_dir/query_test.c" "$root/components/debug/src/commands/common/slashvibe_command_parse.c" \
     "$root/components/debug/src/commands/router/slashvibe_debug_command_output.c" \
+    "$root/components/sv_hostlink/src/slashvibe_hostlink_types.c" \
     "$root/apps/dashboard/components/slashvibe_dashboard_core/slashvibe_app_state_names.c" \
     "$commands/slashvibe_debug_command_ui.c" "$commands/slashvibe_input_command_runtime.c" \
     "$commands/slashvibe_ui_command.c" "$commands/slashvibe_ui_command_input.c" \

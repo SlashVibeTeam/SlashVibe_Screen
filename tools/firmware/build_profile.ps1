@@ -7,8 +7,8 @@ Build the current Screen worktree with the V6 default and ESP-IDF 5.5.4.
 ./tools/firmware/build_profile.ps1 -Profile v6 -ConfigureOnly -DirtyOwner "V6 configuration"
 .NOTES
 This is a worktree build, not a release qualification or flashing entry point.
-The normal app uses the existing OTA/bundling flow: its 3 MiB OTA slots differ
-from the 512 KiB Recovery factory slot. Do not use default flash_args as a factory bundle.
+Both V6 application slots are 8128 KiB. Use standard ESP-IDF ROM flashing
+for a single board or consult the maintainer workflow for batch provisioning.
 #>
 [CmdletBinding()]
 param(
@@ -111,8 +111,8 @@ try {
         if (!$ConfigureOnly) {
             & $IdfPython $IdfTool @IdfArgs build
             if ($LASTEXITCODE -ne 0) { throw "ESP-IDF build failed ($LASTEXITCODE)." }
-            Write-Host "Build only: use the existing App OTA/bundling flow for this normal application."
-            Write-Host "The factory slot is 512 KiB for Recovery; OTA slots are 3 MiB. Default flash_args is not a factory bundle."
+            Write-Host "Build only. Use the App image for OTA updates on the current layout."
+            Write-Host "Both OTA slots are 8128 KiB. Use standard ESP-IDF ROM flashing for a single board or consult the maintainer workflow for batch provisioning."
         }
     } finally { Pop-Location }
 } finally {

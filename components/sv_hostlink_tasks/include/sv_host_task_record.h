@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "slashvibe_hostlink_types.h"
 #include "sv_waiting_draft.h"
 #include "slashvibe_working_history.h"
 #include "slashvibe_reply_limits.h"
@@ -15,14 +16,14 @@
 #define SV_HOST_DETAIL_CONTEXT_ITEM_MAX 224
 #define SV_HOST_WORKING_MESSAGE_MAX SLASHVIBE_WORKING_MESSAGE_TEXT_MAX
 
-typedef enum {
-    SV_HOST_PROVIDER_UNKNOWN = 0,
-    SV_HOST_PROVIDER_CLAUDE,
-    SV_HOST_PROVIDER_CODEX,
-    SV_HOST_PROVIDER_GEMINI,
-    SV_HOST_PROVIDER_CURSOR,
-    SV_HOST_PROVIDER_CODEX_APP,
-} sv_host_provider_t;
+typedef slashvibe_provider_t sv_host_provider_t;
+
+#define SV_HOST_PROVIDER_UNKNOWN SLASHVIBE_PROVIDER_UNKNOWN
+#define SV_HOST_PROVIDER_CLAUDE SLASHVIBE_PROVIDER_CLAUDE_CODE
+#define SV_HOST_PROVIDER_CODEX SLASHVIBE_PROVIDER_CODEX_CLI
+#define SV_HOST_PROVIDER_GEMINI SLASHVIBE_PROVIDER_GEMINI_CLI
+#define SV_HOST_PROVIDER_CURSOR SLASHVIBE_PROVIDER_CURSOR_AGENT
+#define SV_HOST_PROVIDER_CODEX_APP SLASHVIBE_PROVIDER_CODEX_APP
 
 typedef enum {
     SV_HOST_TASK_IDLE = 0,

@@ -64,7 +64,7 @@ esp_err_t bsp_display_port_finish(esp_err_t result, bsp_lcd_handles_t *handles, 
 }
 esp_lcd_panel_handle_t bsp_display_port_panel(void)
 {
-    /* Only the normal UI and the observer of Recovery will not obtain the temporary borrowing handle for diagnostics. */
+    /* Normal UI observers do not receive temporarily borrowed diagnostic handles. */
     return atomic_load_explicit(&s_phase, memory_order_acquire) == PORT_NORMAL ? s_owned.panel : NULL;
 }
 esp_err_t bsp_display_release_diagnostic(void)

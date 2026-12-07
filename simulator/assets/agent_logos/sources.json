@@ -1,0 +1,220 @@
+{
+  "repository": "https://github.com/lobehub/lobe-icons",
+  "commit": "5034719d101444e1e5931831bdc1a858c9111f8a",
+  "source_directory": "packages/static-png/dark",
+  "filename_convention": "<agent-id>.png, lowercase and hyphenated",
+  "license_file": "LICENSE.lobehub.txt",
+  "icons": {
+    "antigravity": {
+      "name": "Antigravity",
+      "file": "antigravity.png",
+      "upstream_file": "antigravity-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "ac20d11802a405491048957d68c84f7303ceaf682a95cf890263452ccdd97897"
+    },
+    "claude": {
+      "name": "Claude",
+      "file": "claude.png",
+      "upstream_file": "claude-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "97b53fb85b3bf401ffeb8ee7c5ebad734ce9f6edc3038f242021c53bcc18e23d"
+    },
+    "claude-code": {
+      "name": "Claude Code",
+      "file": "claude-code.png",
+      "upstream_file": "claudecode-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "9ef1d98492f68c5c7766162af827dd4e0c9cb0d76b78fce22798985a792fca63"
+    },
+    "cline": {
+      "name": "Cline",
+      "file": "cline.png",
+      "upstream_file": "cline.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "42abfb62eb7d439a896bc1f98302f004f72fb4ebd617ca58f6a1242af02dac8b"
+    },
+    "codebuddy": {
+      "name": "CodeBuddy",
+      "file": "codebuddy.png",
+      "upstream_file": "codebuddy-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "ea1fc6c6d24e0519e17504b16444fb64484d33f23e2c501f9af15e41adc3aaad"
+    },
+    "codex": {
+      "name": "Codex",
+      "file": "codex.png",
+      "upstream_file": "codex-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "fcea9ddbaafdca236a8380cef2ecd3342ecd9914a7b080873873cf45f415686d"
+    },
+    "cursor": {
+      "name": "Cursor",
+      "file": "cursor.png",
+      "upstream_file": "cursor.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "1ac411d127a35bb2d287f39e3a4084ed1407884e52377a5cd9bda1a3ea7ef47b"
+    },
+    "devin": {
+      "name": "Devin",
+      "file": "devin.png",
+      "upstream_file": "devin-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "b9eef69b9ff7ba543a0e2ac13783aeee896b9b0fdc023372a68ae930a6a80061"
+    },
+    "dsh": {
+      "name": "DSH / DeepSeek Harness",
+      "file": "dsh.png",
+      "upstream_file": "deepseek-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "f98596fd7802ca0c5290c498fec578fa823988646332ee36c43b7920dc4936eb",
+      "brand_fallback": "DeepSeek brand mark"
+    },
+    "gemini-cli": {
+      "name": "Gemini CLI",
+      "file": "gemini-cli.png",
+      "upstream_file": "geminicli-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "ef72d48ebab74c96296d34c8ad5d87685f90765d21f31d0884049bb45a8b62e5"
+    },
+    "github-copilot": {
+      "name": "GitHub Copilot",
+      "file": "github-copilot.png",
+      "upstream_file": "githubcopilot.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "a9b80430e3b70f7ae4e294a5c2548aa4a7e38e8d933dfd7d2051d14dac620d6d"
+    },
+    "grok-bot": {
+      "name": "Grok Bot",
+      "file": "grok-bot.png",
+      "upstream_file": "grokbot.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "8b75feb88b867aa3aac90935f5deff326cb3883baadc522943ae6c421fc425de"
+    },
+    "hermes-agent": {
+      "name": "Hermes Agent",
+      "file": "hermes-agent.png",
+      "upstream_file": "hermesagent.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "c4e083a6ddda25f3ffbc74a4754cef020677f73ed324ec46a4c801e1f472767d"
+    },
+    "junie": {
+      "name": "Junie",
+      "file": "junie.png",
+      "upstream_file": "junie-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "f1a0b2ff16340b667824805d15fefeb1b6f3328c163a596b91f5d23881401efc"
+    },
+    "kilo-code": {
+      "name": "Kilo Code",
+      "file": "kilo-code.png",
+      "upstream_file": "kilocode.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "623dd4e429268cd51a5148c13cc565889a8cc0bd2e868bff82fdb70517f003a2"
+    },
+    "kimi-code": {
+      "name": "Kimi Code",
+      "file": "kimi-code.png",
+      "upstream_file": "kimi-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "fb460178c19cd28fc953fb446eb200b4050f4046eae3d84d1a15189eb50f717c",
+      "brand_fallback": "Kimi brand mark"
+    },
+    "kiro": {
+      "name": "Kiro",
+      "file": "kiro.png",
+      "upstream_file": "kiro-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "98922033d598cf8eb280c0deb7088ecd04608517909d7e15e1f5c1ba5a22896b"
+    },
+    "openclaw": {
+      "name": "OpenClaw",
+      "file": "openclaw.png",
+      "upstream_file": "openclaw-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "c6b3eaf0a8f21c343e9af8fa20b8d75523308b01917a5c5775420f8b118b6251"
+    },
+    "opencode": {
+      "name": "OpenCode",
+      "file": "opencode.png",
+      "upstream_file": "opencode.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "017ff9bc277303d042baa12017be114f876b045260603528f5a7beedfdd6c714"
+    },
+    "openhands": {
+      "name": "OpenHands",
+      "file": "openhands.png",
+      "upstream_file": "openhands-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "825836c19295acdff59fddf67c32315de55a77c850c2aae260219d3ca0a7976c"
+    },
+    "pi-agent": {
+      "name": "Pi Agent",
+      "file": "pi-agent.png",
+      "upstream_file": "pi.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "0a64d7f14c865f8bac41f93952bccd23680bc20a77680a7c2729a81cd80526c4"
+    },
+    "qoder": {
+      "name": "Qoder",
+      "file": "qoder.png",
+      "upstream_file": "qoder-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "8930cabad212df7f7b0ebeb68af14f8dbbca6213c80a86f457f40bf158fc513b"
+    },
+    "qwen-code": {
+      "name": "Qwen Code",
+      "file": "qwen-code.png",
+      "upstream_file": "qwen-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "50f7672cff425da125586b4d737b41d13c758411a976937b00020168b63f5add",
+      "brand_fallback": "Qwen brand mark"
+    },
+    "roo-code": {
+      "name": "Roo Code",
+      "file": "roo-code.png",
+      "upstream_file": "roocode.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "c7e18678eb1e1f65421d7ee503750215f36f09fb3098fb4f7707438df339638d"
+    },
+    "trae": {
+      "name": "Trae",
+      "file": "trae.png",
+      "upstream_file": "trae-color.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "d768c1a9bb9cc20453243feceb1b47072c392fa0696104133f79e59279c98bd6"
+    },
+    "windsurf": {
+      "name": "Windsurf",
+      "file": "windsurf.png",
+      "upstream_file": "windsurf.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "e89186bf03a3128c2022a60676df459fc92175bf8c8b893351edb00de0b359fe"
+    }
+  }
+}

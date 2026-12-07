@@ -1,36 +1,22 @@
 # Screen, TX, and RX OTA
 
-## Screen firmware and font updates
+## Screen single-image OTA
 
-The Mac app initiates product updates. `CDCBoardTransport` owns the physical CDC connection shared by HostLink, settings synchronization, input, and Screen OTA. Screen uses HDLC address 2 for firmware identification and health queries and address 5 for write transactions.
+The Mac app initiates product updates. `CDCBoardTransport` owns the physical CDC connection shared by HostLink, settings synchronization, input, and Screen OTA. Screen uses HDLC address 2 for firmware identity and health and address 5 for write transactions. Confirm that your Mac app accepts local SDK images and verifies image identity, slots and health after reconnecting. Screen releases streaming display ownership before OTA.
 
-Before using a locally built SDK image, confirm that your Mac app build can install that image, supports a combined application and UI resource update if needed, and reports image identity, partitions, and OTA health after reconnecting. For initial installation on a blank board, confirm that it can discover and update the device in Recovery. [Blank-board flashing guide](../../tools/firmware/flash_blank_board.md)
+The 16 MiB V6 layout includes two 8128 KiB application slots. Fonts, UI and built-in sounds travel with the application during updates and rollback. A pending image must load its embedded UI fonts before confirmation. The diagnostic `SVDBG:UI_ASSETS` identifies the resources as `partition=app_embedded`.
 
-The standalone commands in this guide require the local maintainer toolset under `creator_tools/`. For diagnostics or recovery, `creator_tools/device/send_usb_ota.py` can acquire the port after every other CDC client has released it. The normal application releases streaming display ownership before OTA.
-
-Standalone Recovery uses the same VID/PID with a minimal CDC configuration. The hello response on address 2 reports `recovery`. Query the application identity and partition to confirm `slashvibe_recovery` and `factory`. Perform Screen OTA on address 5 according to the advertised capabilities, then explicitly reboot on address 4 to start the new firmware.
-
-[Recovery implementation](../../recovery/main/)
-
-## Application and UI resource partitions
-
-The 16 MiB layout uses 0.5 MiB for `factory`, 3 MiB for each application slot (`ota_0` and `ota_1`), 3.5 MiB for each corresponding resource slot (`ui_assets_0` and `ui_assets_1`), 2.375 MiB for `storage`, and 64 KiB for `ui_meta`.
-
-The application selects the resource slot matching its running slot and validates the image checksum, file metadata, and `SVUI1/schema=1` manifest. Damaged or incompatible resources trigger a fallback to the built-in Latin fonts and allow startup to continue. Diagnostics report `SVHEALTH:UI_ASSETS state=<ready|degraded> reason=<reason> partition=<ui_assets_0|ui_assets_1>`. Resource health is independent of boot health. `degraded` indicates that CJK rendering has failed acceptance. Restoring compatible resources and rebooting returns the state to `ready`.
-
-One coordinator handles combined application and font updates. It writes and verifies the resource image in the inactive slot paired with the target application. It then writes the application, checks its version, and activates it. [Resource OTA transactions and recovery](../../components/sv_ota/src/assets/usb_ui_assets_ota.c)
-
-Query device capabilities and chunk length after connecting. The sender takes the smallest limit among the host configuration, the device capability, and the Screen DATA payload maximum of 512 bytes.
+Before writing, read fresh layout evidence using address 5 `0x01 arg0=1` and its `0x85` reply. Match profile, slot capacity and `layout_sha256` against the image manifest, and verify the image SHA-256. A board with a mismatched layout must migrate through standard ROM flashing. Query the device's maximum chunk size and cap DATA at the minimum of the sender limit, the advertised limit, and 512 bytes. [Wire contract](cross_device_protocol.md#firmware-admission-and-rollback) · [V6 ROM flashing](rom_flash_v6.md)
 
 ## Lifecycle
 
 1. The app obtains exclusive OTA ownership and reads device identity, partition, and health.
-2. The app validates the image descriptor. Production image versions use numeric `major.minor.patch`.
+2. The app validates the image descriptor, image hash and current layout evidence. Production image versions use numeric `major.minor.patch`.
 3. Screen receives BEGIN, erases the inactive partition, and opens it for writing.
 4. Write DATA in offset order. Each frame ends with an ACK or an explicit error.
 5. The app persists the activation journal before END. P4 checks image size and SHA-256, calls `esp_ota_end()`, records the attempt, and sets the boot partition. The sender matches ACK and DONE to this END.
 6. On reboot, Screen disables the backlight and waits for the panel to go dark before calling `esp_restart()`. This hides the cyan DSI fallback during the restart interval.
-7. After USB re-enumeration, the app performs hello again and reconciles using `diag.firmware.read` and `maint.ota.inspect`. For resource updates, also check the target slot binding and active resources.
+7. After USB re-enumeration, the app performs hello again and reconciles using `diag.firmware.read` and `maint.ota.inspect`.
 
 After `0x83 DONE` on address 5, END ACK, or USB re-enumeration, confirm all of the following before reporting success.
 
@@ -44,7 +30,7 @@ P4, TX, and RX share the update screen. The `0x85` capability response on HDLC a
 
 The Mac verifies that P4-to-TX USB/POGO is `READY` before processing targets in bundle order. It supplies waiting states, target indices, and results. Actual byte counts come from the local P4 OTA and TX/RX bridge replies. The communication worker publishes bounded snapshots to `display_lifecycle`, and the LVGL timer updates the page. The result remains visible for 5 seconds. After 125 seconds without an in-progress update, the UI restores the previous display and the firmware transactions continue according to their state.
 
-On a `pending_verify` boot, the first visible frame displays `Checking update` and `Do not power off or disconnect USB`. The progress bar and percentage are hidden. The UI initializes behind the overlay, and input and the startup cue wait for local confirmation. After the boot gates are ready, the next 250 ms health sample invokes SDK confirmation. The 20-second boot deadline and rollback remain active. The LVGL timer removes the overlay after UI initialization and `state=valid pending_verify=0`. A Mac completion or clear message cannot remove it early. TX/RX updates can continue after confirmation.
+On a `pending_verify` boot, the first visible frame displays `Checking update` and `Do not power off or disconnect USB`. The progress bar and percentage are hidden. The UI initializes behind the overlay, and input and the startup cue wait for local confirmation. After the boot gates and embedded fonts are ready, the next 250 ms health sample invokes SDK confirmation. The 20-second boot deadline and rollback remain active. The LVGL timer removes the overlay after UI initialization and `state=valid pending_verify=0`. A Mac completion or clear message cannot remove it early. TX/RX updates can continue after confirmation.
 
 ## Unknown outcome
 
@@ -59,7 +45,7 @@ Continue updates after reconciliation establishes a definite terminal state.
 
 ## Build and verification
 
-Use ESP-IDF `v5.5.4` and `creator_tools/firmware/build_release_v6.sh` for the V6 release build. Verify on the target hardware with the exact Mac app build intended for release. Record the app build, SDK source identity, hardware profile, image SHA-256, old and new versions, partitions, reconnect, and final health. Include the first installation from Recovery and a normal update in the release evidence. Mark the hardware checks `BLOCKED_V6` if the board or connection is unavailable. [SDK firmware build](../../README.md#3-build-the-firmware) · [Hardware verification](../../tests/README.md)
+Use ESP-IDF `v5.5.4` and `creator_tools/firmware/build_release_v6.sh` for the V6 release build. Verify on the target hardware with the exact Mac app build intended for release. Record the app build, SDK source identity, hardware profile, image SHA-256, old and new versions, partitions, reconnect, and final health. Include ROM provisioning, normal OTA and A/B rollback in the release evidence. Mark the hardware checks `BLOCKED_V6` if the board or connection is unavailable. [SDK firmware build](../../README.md#3-build-the-firmware) · [Hardware verification](../../tests/README.md)
 
 ## TX USB OTA
 
@@ -90,4 +76,4 @@ python3 creator_tools/device/send_rx_uart_ota.py --port /dev/cu.usbmodemSLASHVIB
 - For an unconfirmed `end_intent`, reconcile using the original journal and `--verify-revision <target-revision>`. Stop recovery and retain the journal if the device reports VERIFYING, BURNING, REBOOT_PENDING, or BOOT_INFO_ERROR.
 - After installation, verify the target revision remains stable. The TX-to-RX bridge budgets are 7 seconds for normal requests, 8 for BEGIN, and 9 for END. Both senders reserve 2 additional seconds. [Firmware timeout definitions](../../components/slashvibe_tx_usb_maintenance/include/slashvibe_mic_ota_timeouts.h)
 
-See [blank-board flashing](../../tools/firmware/flash_blank_board.md) for initial provisioning. For partition migration or Recovery reinstallation on an existing device, see [Factory maintenance and Recovery](factory_flash_recovery.md).
+See [V6 ROM flashing](rom_flash_v6.md) for blank-board installation, partition migration and reinstallation after both slots fail.

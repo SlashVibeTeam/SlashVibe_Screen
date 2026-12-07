@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "slashvibe_provider_assets.h"
 #include "slashvibe_token_metric_presentation.h"
 #include "sv_lvgl_create.h"
 #include "../internal/slashvibe_dashboard_lvgl_style_catalog.h"
@@ -893,7 +894,6 @@ bool sv_dashboard_lvgl_mission_board_page_create(
         .status = config->status,
         .title = config->title,
         .title_selected = config->title_selected,
-        .breathing = config->breathing,
         .reduced_motion = config->reduced_motion,
     };
     for(uint8_t index = 0U; index < SLASHVIBE_APP_MAX_TASKS; ++index) {
@@ -971,8 +971,7 @@ static void step_page_motion_controllers(
         page->animated_node_count = 0U;
         for(uint8_t index = 0U; index < SLASHVIBE_APP_MAX_TASKS; ++index) {
             sv_dashboard_lvgl_task_row_settle_position(&page->rows[index]);
-            sv_dashboard_lvgl_task_row_suspend_motion_at(
-                &page->rows[index], now_ms);
+            sv_dashboard_lvgl_task_row_suspend_motion(&page->rows[index]);
         }
         for(uint8_t index = 0U; index < 2U; ++index) {
             sv_dashboard_lvgl_provider_card_settle_feedback(
@@ -1175,7 +1174,6 @@ static void step_page_motion_controllers(
     }
     page->animated_node_count = (uint8_t)(
         navigation_nodes + intro_nodes + content_nodes + reorder_nodes);
-    page->periodic_controller_count = 0U;
     uint8_t remaining = periodic_budget >
                             SV_DASHBOARD_MOTION_MAX_PERIODIC_CONTROLLERS ?
         SV_DASHBOARD_MOTION_MAX_PERIODIC_CONTROLLERS : periodic_budget;
@@ -1189,16 +1187,6 @@ static void step_page_motion_controllers(
                                          page->animated_node_count ?
         (uint8_t)(animated_budget - page->animated_node_count) : 0U;
     if(remaining > periodic_node_capacity) remaining = periodic_node_capacity;
-    bool marker_enabled[SLASHVIBE_APP_MAX_TASKS] = {false};
-    for(uint8_t index = 0U; index < SLASHVIBE_APP_MAX_TASKS; ++index) {
-        marker_enabled[index] = remaining > 0U &&
-            !page->intro_active &&
-            sv_dashboard_lvgl_task_row_marker_motion_active(&page->rows[index]);
-        if(marker_enabled[index]) {
-            remaining--;
-            page->periodic_controller_count++;
-        }
-    }
     bool rapid_input = (uint32_t)(now_ms - page->last_focus_change_ms) <
         SV_DASHBOARD_MOTION_INPUT_COALESCE_MS;
     bool selected_glow_enabled = remaining > 0U &&
@@ -1206,13 +1194,11 @@ static void step_page_motion_controllers(
         !rapid_input &&
         sv_dashboard_lvgl_selection_glow_is_active(&page->selection_glow);
     for(uint8_t index = 0U; index < SLASHVIBE_APP_MAX_TASKS; ++index) {
-        sv_dashboard_lvgl_task_row_step_motion(
-            &page->rows[index], now_ms, marker_enabled[index]);
+        sv_dashboard_lvgl_task_row_step_motion(&page->rows[index], now_ms);
     }
     sv_dashboard_lvgl_selection_glow_step(
         &page->selection_glow, now_ms, selected_glow_enabled);
-    page->periodic_controller_count = (uint8_t)(
-        page->periodic_controller_count + (selected_glow_enabled ? 1U : 0U));
+    page->periodic_controller_count = selected_glow_enabled ? 1U : 0U;
     page->animated_node_count = (uint8_t)(page->animated_node_count +
                                           page->periodic_controller_count);
     page->logical_controller_count = (uint8_t)(
@@ -1472,6 +1458,14 @@ void sv_dashboard_lvgl_mission_board_page_render(
             sv_app_workspace_task_at(&state->workspace, task_index);
         if(row_index < 0 || task == NULL) continue;
         sv_dashboard_lvgl_task_row_t *row = &page->rows[row_index];
+        const lv_image_dsc_t *logo = NULL;
+        if(page->config.row_logo != NULL) {
+            logo = page->config.row_logo(task);
+        }
+        if (logo == NULL) {
+            logo = sv_ui_mission_agent_icon(task->provider);
+        }
+        sv_dashboard_lvgl_task_row_set_agent_logo(row, logo);
         bool focused = task_index == focus;
         bool selected = focused && !state->token_expanded;
         sv_dashboard_lvgl_task_row_view_t view = {
@@ -1709,8 +1703,7 @@ void sv_dashboard_lvgl_mission_board_page_settle_motion(
     }
     for(uint8_t index = 0U; index < SLASHVIBE_APP_MAX_TASKS; ++index) {
         sv_dashboard_lvgl_task_row_settle_position(&page->rows[index]);
-        sv_dashboard_lvgl_task_row_suspend_motion_at(
-            &page->rows[index], now_ms);
+        sv_dashboard_lvgl_task_row_suspend_motion(&page->rows[index]);
     }
     page->periodic_controller_count = 0U;
     page->logical_controller_count = 0U;
@@ -1926,8 +1919,8 @@ bool sv_dashboard_lvgl_mission_board_page_inspect(
            slot >= SLASHVIBE_APP_MAX_TASKS) {
             continue;
         }
-        lv_obj_t *marker = page->rows[index].marker.root;
-        if(marker != NULL) {
+        lv_obj_t *marker = page->rows[index].agent_logo;
+        if (marker != NULL && !lv_obj_has_flag(marker, LV_OBJ_FLAG_HIDDEN)) {
             lv_area_t area;
             lv_obj_get_coords(marker, &area);
             out_inspection->row_marker_x[slot] = area.x1;

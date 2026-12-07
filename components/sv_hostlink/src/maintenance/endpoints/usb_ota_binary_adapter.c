@@ -17,16 +17,15 @@
 #include "sv_hostlink_capture.h"
 #include "hostlink/maintenance_request.h"
 #include "usb_ota_session_runtime.h"
-#ifdef SLASHVIBE_UI_ASSET_OTA
-#include "usb_ui_assets_ota.h"
-#include "slashvibe_ui_asset_boot.h"
-#endif
+#include "sv_partition_layout.h"
 
-static bool s_recovery_only;
+static bool s_early_maintenance_only;
 
 /* The CDC reader serializes request handling. Bind all synchronous results
  * to the generation that admitted the request, including a long flash write. */
 static uint32_t s_request_generation;
+static uint32_t s_layout_generation;
+static bool s_layout_sent;
 static uint32_t s_active_generation;
 static uint16_t s_active_sequence;
 static uint8_t s_active_operation;
@@ -38,11 +37,12 @@ static void note_write(const usb_ota_bin_frame_t *frame)
     s_active_operation = frame->type;
 }
 
-static void emit_result(const uint8_t *bytes, size_t size)
+static esp_err_t emit_result(const uint8_t *bytes, size_t size)
 {
     esp_err_t err = size ? sv_usb_frame_write(SV_USB_MAINTENANCE, bytes, size,
                                               s_request_generation, 250) : ESP_ERR_INVALID_SIZE;
     if(err != ESP_OK) ESP_LOGW("ota_usb", "maintenance reply unavailable: %s", esp_err_to_name(err));
+    return err;
 }
 
 static void bin_ack(uint16_t seq, uint8_t type, uint32_t arg0, uint16_t len)
@@ -77,7 +77,7 @@ static void bin_process_frame(const usb_ota_bin_frame_t *frame, void *user_ctx)
 
 #ifdef SLASHVIBE_OTA_UI
     if(type == USB_OTA_BIN_TYPE_WORKFLOW_UI) {
-        if(s_recovery_only || payload_len != 4 || payload == NULL || arg0 > 5 ||
+        if(s_early_maintenance_only || payload_len != 4 || payload == NULL || arg0 > 5 ||
            payload[0] > 3 || payload[2] > 3 || payload[1] > payload[2] || payload[3] != 0 ||
            (payload[0] == 0 ? payload[1] != 0 : payload[1] == 0) ||
            ((arg0 == 2 || arg0 == 3) && payload[0] == 0)) {
@@ -93,95 +93,31 @@ static void bin_process_frame(const usb_ota_bin_frame_t *frame, void *user_ctx)
     }
 #endif
 
-    if(s_recovery_only && type >= USB_OTA_BIN_TYPE_IMAGE_BEGIN &&
+    if(s_early_maintenance_only && type >= USB_OTA_BIN_TYPE_IMAGE_BEGIN &&
        type <= USB_OTA_BIN_TYPE_IMAGE_STATUS) {
-        bin_err(seq, type, ESP_ERR_NOT_SUPPORTED, "recovery mode allows OTA only");
+        bin_err(seq, type, ESP_ERR_NOT_SUPPORTED, "only OTA is available before HostLink is ready");
         return;
     }
-#ifdef SLASHVIBE_UI_ASSET_OTA
-    if(type >= USB_OTA_BIN_TYPE_UI_ASSETS_BEGIN && type <= USB_OTA_BIN_TYPE_UI_ASSETS_STATUS) {
-        if(s_recovery_only) {
-            bin_err(seq, type, ESP_ERR_NOT_SUPPORTED, "resource OTA is unavailable in recovery");
-            return;
-        }
-        esp_err_t result = ESP_OK;
-        uint32_t acknowledged = arg0;
-        switch(type) {
-            case USB_OTA_BIN_TYPE_UI_ASSETS_BEGIN:
-                if(payload_len != USB_UI_ASSETS_BEGIN_SIZE) result = ESP_ERR_INVALID_SIZE;
-                else if(sv_hostlink_maintenance_platform()->settings_command_active()) result = ESP_ERR_INVALID_STATE;
-                else if(!sv_hostlink_maintenance_platform()->image_release_for_ota()) result = ESP_ERR_INVALID_STATE;
-                else {
-                    sv_hostlink_maintenance_platform()->set_periodic_suppressed(true);
-                    result = usb_ui_assets_ota_begin(arg0, payload, payload_len);
-                }
-                break;
-            case USB_OTA_BIN_TYPE_UI_ASSETS_DATA:
-                result = usb_ui_assets_ota_write(arg0, payload, payload_len);
-                break;
-            case USB_OTA_BIN_TYPE_UI_ASSETS_END:
-                if(arg0 != 0U || payload_len != 0U) result = ESP_ERR_INVALID_SIZE;
-                else {
-                    result = usb_ui_assets_ota_finish();
-                    usb_ota_session_runtime_status_t status;
-                    get_status(&status);
-                    acknowledged = (uint32_t)status.written;
-                }
-                break;
-            case USB_OTA_BIN_TYPE_UI_ASSETS_ABORT:
-                if(arg0 != 0U || payload_len != 0U) result = ESP_ERR_INVALID_SIZE;
-                else {
-                    result = usb_ui_assets_ota_abort();
-                    if(result == ESP_OK) usb_ota_session_runtime_abort_with_event();
-                }
-                break;
-            case USB_OTA_BIN_TYPE_UI_ASSETS_STATUS:
-                if(arg0 != 0U || payload_len != 0U) result = ESP_ERR_INVALID_SIZE;
-                else {
-                    sv_ui_ota_progress_t status;
-                    usb_ui_assets_ota_status(&status);
-                    uint8_t body[52];
-                    sv_maintenance_header(body, 0x86, frame);
-                    body[4] = status.state;
-                    body[5] = status.running;
-                    body[6] = status.configured;
-                    body[7] = status.target;
-                    slashvibe_hostlink_write_le32(body+8, status.accepted);
-                    slashvibe_hostlink_write_le32(body+12, status.durable);
-                    slashvibe_hostlink_write_le32(body+16, status.expected);
-                    if(status.has_bundle) memcpy(body+20, status.bundle, sizeof(status.bundle));
-                    emit_result(body, status.has_bundle ? sizeof(body) : 20);
-                    return;
-                }
-                break;
-            default: break;
-        }
-        if(result == ESP_OK) {
-            if(type == USB_OTA_BIN_TYPE_UI_ASSETS_BEGIN || type == USB_OTA_BIN_TYPE_UI_ASSETS_DATA)
-                note_write(frame);
-            bin_ack(seq, type, acknowledged, payload_len);
-        }
-        else bin_err(seq, type, result, "resource transaction rejected");
-        if(!usb_ota_session_runtime_is_active()) sv_hostlink_maintenance_platform()->set_periodic_suppressed(false);
+
+    if(type >= USB_OTA_BIN_TYPE_OTA_BEGIN && type <= USB_OTA_BIN_TYPE_OTA_ABORT &&
+       (!s_layout_sent || s_layout_generation != s_request_generation)) {
+        bin_err(seq, type, ESP_ERR_INVALID_STATE, "Screen OTA layout query required");
         return;
     }
-#endif
 
     switch (type) {
     case 0x30:
     case 0x33:
-        if(s_recovery_only || arg0 || payload_len) bin_err(seq, type, ESP_ERR_INVALID_STATE, "capture unavailable");
+        if(s_early_maintenance_only || arg0 || payload_len) bin_err(seq, type, ESP_ERR_INVALID_STATE, "capture unavailable");
         else sv_hostlink_capture_request(type, seq, s_request_generation);
         break;
     case USB_OTA_BIN_TYPE_HELLO: {
-        if(arg0 || payload_len) {
+        if(arg0 > USB_OTA_BIN_LAYOUT_QUERY || payload_len) {
             bin_err(seq, type, ESP_ERR_INVALID_ARG, "unexpected capability arguments");
             break;
         }
         uint16_t flags = 1;
-        const uint8_t *layout = NULL;
-        const char *profile = NULL;
-        if(!s_recovery_only) {
+        if(!s_early_maintenance_only) {
             flags |= 2U | 32U | 64U;
 #if CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE && CONFIG_SLASHVIBE_MIC_AC710_COMPAT
             flags |= 4U;
@@ -190,17 +126,26 @@ static void bin_process_frame(const usb_ota_bin_frame_t *frame, void *user_ctx)
             flags |= 16U;
 #endif
         }
-#ifdef SLASHVIBE_UI_ASSET_OTA
-        sv_ui_asset_capability_t assets;
-        sv_ui_asset_boot_get_capability(&assets);
-        if(!s_recovery_only && assets.supported) {
-            flags |= 8U;
-            layout = assets.layout_sha256;
-            profile = assets.profile;
-        }
-#endif
         uint8_t body[96];
-        emit_result(body, sv_maintenance_capabilities(body, sizeof(body), frame, flags, layout, profile));
+        if(arg0 == 0U) {
+            emit_result(body, sv_maintenance_capabilities(body, sizeof(body), frame, flags,
+                                                          NULL, NULL, 0U));
+            break;
+        }
+
+        uint8_t layout[32];
+        if(!sv_partition_layout_read_sha256(layout)) {
+            bin_err(seq, type, ESP_ERR_INVALID_STATE, "Screen OTA layout unavailable");
+            break;
+        }
+        flags |= USB_OTA_BIN_CAPABILITY_LAYOUT;
+        const size_t size = sv_maintenance_capabilities(body, sizeof(body), frame, flags, layout,
+                                                        CONFIG_SLASHVIBE_BOARD_PROFILE_NAME,
+                                                        sv_partition_layout_app_capacity());
+        if(emit_result(body, size) == ESP_OK) {
+            s_layout_generation = s_request_generation;
+            s_layout_sent = true;
+        }
         break;
     }
 
@@ -259,12 +204,6 @@ static void bin_process_frame(const usb_ota_bin_frame_t *frame, void *user_ctx)
         break;
 
     case USB_OTA_BIN_TYPE_OTA_ABORT:
-#ifdef SLASHVIBE_UI_ASSET_OTA
-        if(usb_ui_assets_ota_has_bundle() && usb_ui_assets_ota_abort() != ESP_OK) {
-            bin_err(seq, type, ESP_ERR_INVALID_STATE, "bundle abort requires reconciliation");
-            break;
-        }
-#endif
         if (usb_ota_session_runtime_is_active()) {
             usb_ota_session_runtime_abort_with_event();
         } else {
@@ -356,8 +295,9 @@ static void bin_process_frame(const usb_ota_bin_frame_t *frame, void *user_ctx)
 void usb_ota_binary_adapter_receive(const uint8_t *body, size_t size)
 {
     usb_ota_bin_frame_t request;
-    s_request_generation = usb_cdc_runtime_connection_generation();
-    if(!sv_maintenance_decode(body, size, &request)) return;
+    s_request_generation = usb_cdc_runtime_request_generation();
+    if(s_request_generation != usb_cdc_runtime_connection_generation() ||
+       !sv_maintenance_decode(body, size, &request)) return;
     if(request.type >= USB_OTA_BIN_TYPE_OTA_END && request.type <= USB_OTA_BIN_TYPE_OTA_STATUS &&
        (request.arg0 || request.payload_len)) {
         bin_err(request.seq, request.type, ESP_ERR_INVALID_ARG, "unexpected END/ABORT/STATUS arguments");
@@ -375,21 +315,27 @@ void usb_ota_binary_adapter_timeout(void)
     s_active_sequence = 0;
 }
 
-void usb_ota_binary_adapter_reset(void)
+static void reset_transfer_frames(void)
 {
     s_active_sequence = 0;
     sv_hostlink_maintenance_platform()->image_abort();
 }
 
-void usb_ota_binary_adapter_set_recovery_only(bool recovery_only)
+void usb_ota_binary_adapter_reset(void)
 {
-    s_recovery_only = recovery_only;
+    reset_transfer_frames();
+    s_layout_sent = false;
+}
+
+void usb_ota_binary_adapter_set_early_maintenance_only(bool early_maintenance_only)
+{
+    s_early_maintenance_only = early_maintenance_only;
 }
 
 bool usb_ota_binary_adapter_try_enable_hostlink(void)
 {
     if(usb_ota_session_runtime_is_active() || slashvibe_mic_ota_active()) return false;
-    usb_ota_binary_adapter_reset();
-    s_recovery_only = false;
+    reset_transfer_frames();
+    s_early_maintenance_only = false;
     return true;
 }

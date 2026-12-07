@@ -1,8 +1,8 @@
 menu "SlashVibe V6 shared power pin"
 
     config SLASHVIBE_POGO_EN_GPIO
-        int "POGO power-switch enable GPIO" if !SLASHVIBE_RECOVERY_BOARD_REAL_V6
-        depends on SLASHVIBE_POGO_POWER_ENABLE || SLASHVIBE_RECOVERY_BOARD_REAL_V6
+        int "POGO power-switch enable GPIO"
+        depends on SLASHVIBE_POGO_POWER_ENABLE
         default 25
         range 0 54
 
@@ -24,7 +24,6 @@ menu "SlashVibe USB device identity"
 
     config SLASHVIBE_USB_PRODUCT_STRING
         string "USB product string"
-        default "SlashVibe-Recovery" if SLASHVIBE_RECOVERY_BOARD_REAL_V6
         default "SlashVibe V1"
 
     config SLASHVIBE_USB_SERIAL_STRING
@@ -35,10 +34,7 @@ menu "SlashVibe USB device identity"
 
     config SLASHVIBE_USB_CDC_STRING
         string "USB CDC interface string"
-        default "SlashVibe-Recovery-Link" if SLASHVIBE_RECOVERY_BOARD_REAL_V6
         default "SlashVibe-Link"
-
-if !SLASHVIBE_RECOVERY_BOARD_REAL_V6
 
     config SLASHVIBE_USB_AUDIO_CONTROL_STRING
         string "USB audio control interface string"
@@ -52,7 +48,6 @@ if !SLASHVIBE_RECOVERY_BOARD_REAL_V6
         string "USB microphone string"
         default "SV Mic"
 
-endif
 
 endmenu
 
@@ -91,8 +86,6 @@ menu "SlashVibe V6 native display"
         Set LEDC index that should be used.
 
 endmenu
-
-if !SLASHVIBE_RECOVERY_BOARD_REAL_V6
 
 menu "SlashVibe V6 board"
 
@@ -354,5 +347,3 @@ menu "SlashVibe V6 TX USB port"
     endif
 
 endmenu
-
-endif

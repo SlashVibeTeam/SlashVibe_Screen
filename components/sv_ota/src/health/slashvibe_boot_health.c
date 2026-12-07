@@ -17,7 +17,6 @@
 
 #include "slashvibe_boot_health_policy.h"
 #include "slashvibe_ota_attempt_record.h"
-#include "slashvibe_ui_asset_boot.h"
 #include "session_platform.h"
 #include "usb_ota_session_runtime.h"
 
@@ -26,7 +25,6 @@
 #define SV_BOOT_HEALTH_TASK_STACK 4096U
 #define SV_BOOT_HEALTH_TASK_PRIORITY 5U
 #define SV_BOOT_HEALTH_PARTITION_LABEL_MAX 17U
-#define SV_BOOT_HEALTH_NVS_NAMESPACE "sv_boot"
 #define SV_BOOT_HEALTH_NVS_INVALID_SHA "invalid_sha"
 
 static const char *TAG = "boot_health";
@@ -88,7 +86,7 @@ static bool invalid_fingerprint_was_acknowledged(const uint8_t *fingerprint, siz
     if(fingerprint == NULL || length != sizeof(stored)) {
         return false;
     }
-    if(nvs_open(SV_BOOT_HEALTH_NVS_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) {
+    if(nvs_open(SV_OTA_HEALTH_NVS_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) {
         return false;
     }
 
@@ -105,7 +103,7 @@ static bool invalid_fingerprint_was_acknowledged(const uint8_t *fingerprint, siz
 static esp_err_t acknowledge_invalid_fingerprint(void)
 {
     nvs_handle_t handle;
-    esp_err_t result = nvs_open(SV_BOOT_HEALTH_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    esp_err_t result = nvs_open(SV_OTA_HEALTH_NVS_NAMESPACE, NVS_READWRITE, &handle);
     if(result != ESP_OK) {
         return result;
     }
@@ -244,19 +242,12 @@ static void detect_recovery_notice(const esp_partition_t *running)
 esp_err_t sv_boot_health_init(const sv_boot_health_platform_t *platform)
 {
     if(platform == NULL || platform->read_readiness == NULL) return ESP_ERR_INVALID_ARG;
-#if SLASHVIBE_UI_ASSET_OTA
-    if(platform->resources_ready == NULL) return ESP_ERR_INVALID_ARG;
-#endif
     if(!sv_ota_session_platform_ready()) return ESP_ERR_INVALID_STATE;
     if(atomic_load(&s_health.initialized)) {
         return platform->context == s_platform.context &&
-               platform->read_readiness == s_platform.read_readiness &&
-               platform->resources_ready == s_platform.resources_ready ? ESP_OK : ESP_ERR_INVALID_STATE;
+               platform->read_readiness == s_platform.read_readiness ? ESP_OK : ESP_ERR_INVALID_STATE;
     }
     s_platform = *platform;
-#if SLASHVIBE_UI_ASSET_OTA
-    sv_ui_asset_boot_init(s_platform.resources_ready, s_platform.context);
-#endif
     memset(&s_health, 0, sizeof(s_health));
     copy_text(s_health.running_partition, sizeof(s_health.running_partition), "-");
     atomic_store(&s_health.running_state, "unavailable");
@@ -275,8 +266,6 @@ esp_err_t sv_boot_health_init(const sv_boot_health_platform_t *platform)
         if(state_result == ESP_OK) {
             atomic_store(&s_health.running_state, ota_state_name(state));
             s_health.pending_verify = state == ESP_OTA_IMG_PENDING_VERIFY;
-        } else if(running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) {
-            atomic_store(&s_health.running_state, "factory");
         } else {
             ESP_LOGW(TAG,
                      "Could not read OTA state for %s: %s",
@@ -348,9 +337,7 @@ static void boot_health_task(void *argument)
             .ui_runtime_started = readiness.ui_runtime_started,
             .tinyusb_installed = readiness.tinyusb_installed,
             .ota_active = usb_ota_session_runtime_is_active(),
-#if SLASHVIBE_UI_ASSET_OTA
-            .resource_verification_blocked = !sv_ui_asset_boot_confirmation_allowed(),
-#endif
+            .embedded_ui_ready = readiness.embedded_ui_ready,
         };
         const char *waiting_state = "pending_verify";
         if(!input.main_display_started) {
@@ -361,7 +348,7 @@ static void boot_health_task(void *argument)
             waiting_state = "wait_usb";
         } else if(input.ota_active) {
             waiting_state = "wait_ota";
-        } else if(input.resource_verification_blocked) {
+        } else if(!input.embedded_ui_ready) {
             waiting_state = "wait_ui_assets";
         }
         atomic_store(&s_health.running_state, waiting_state);

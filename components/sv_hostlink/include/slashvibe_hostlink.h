@@ -31,7 +31,6 @@ void slashvibe_hostlink_init(sv_hostlink_app_config_t config);
 void slashvibe_hostlink_cdc_disconnected(void);
 void slashvibe_hostlink_cdc_timed_out(void);
 void slashvibe_hostlink_cdc_set_suspended(bool suspended);
-void slashvibe_hostlink_device_poll(void);
 void slashvibe_hostlink_device_frame(const uint8_t *body, size_t size);
 /* Atomically anchor and capture a global task. Reader must not re-enter HostLink. */
 bool slashvibe_hostlink_select_projection_focus(uint64_t task_id, const sv_task_read_state_t *reading,

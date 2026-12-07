@@ -6,7 +6,7 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 screen_root=$(CDPATH= cd -- "${script_dir}/../.." && pwd)
 
 scenario=multi-task
-build_dir=${TMPDIR:-/tmp}/slashvibe-screen-simulator-build
+build_dir=${screen_root}/.build/lvgl-simulator
 capture_dir=
 capture_once_dir=
 capture_motion_reference_dir=
@@ -27,8 +27,10 @@ Usage: $0 [--scenario empty|list|one-task|multi-task|done|working|loading|workin
           [--capture-token-roll-dir PATH] [--capture-voice-beam-dir PATH] [--lvgl-root PATH]
           [--motion-demo] [--segment1-demo] [--segment1-manual] [--reduced-motion]
 
-LVGL source lookup uses --lvgl-root, then SLASHVIBE_LVGL_SOURCE_ROOT,
-then managed_components/lvgl__lvgl in the current Screen worktree.
+The build directory defaults to .build/lvgl-simulator in this SDK checkout.
+LVGL source lookup uses --lvgl-root, then SLASHVIBE_LVGL_SOURCE_ROOT, then
+matching managed_components/lvgl__lvgl in this checkout, then a download
+of the official LVGL 9.4.0 sources.
 EOF
 }
 
@@ -132,19 +134,8 @@ case "$scenario" in
         ;;
 esac
 
-if [ -z "$lvgl_root" ] && [ ! -f "${screen_root}/managed_components/lvgl__lvgl/CMakeLists.txt" ]; then
-    printf '%s\n' \
-        "Managed LVGL was not found. Pass --lvgl-root /absolute/path/to/lvgl__lvgl " \
-        "or set SLASHVIBE_LVGL_SOURCE_ROOT." >&2
-    exit 2
-fi
-
-if [ -n "$lvgl_root" ]; then
-    cmake -S "${screen_root}/simulator" -B "$build_dir" -G Ninja \
-        "-DSLASHVIBE_LVGL_SOURCE_ROOT=${lvgl_root}"
-else
-    cmake -S "${screen_root}/simulator" -B "$build_dir" -G Ninja
-fi
+cmake -S "${screen_root}/simulator" -B "$build_dir" -G Ninja \
+    "-DSLASHVIBE_LVGL_SOURCE_ROOT=${lvgl_root}"
 cmake --build "$build_dir"
 
 set --

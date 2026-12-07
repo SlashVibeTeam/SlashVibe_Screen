@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Address 1: docs/development/cross_device_protocol.md. */
 #define SV_HOST_NAVIGATION_DETAIL_PAGE 1U
 
 /* Presentation facts only: task_id identifies the visible detail, not a voice

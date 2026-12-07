@@ -69,7 +69,6 @@ typedef struct {
     bool disable_lp;
     bool use_full_power_sequence;
     uint8_t frame_buffer_count; /* 0 keeps the normal firmware SDK default. */
-    bool skip_backlight_init;  /* Recovery already blanks GPIO before allocation. */
 } bsp_display_config_t;
 
 /**
@@ -87,12 +86,13 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* The native panel and backlit interface do not include the LVGL element. Ports are retained throughout the lifecycle of the device.
- * The handle is only published after creation is successful; both normal and Recovery creation are managed through this port.
- * Perform reverse cleaning of the failure panel/IO/bus, retain the PHY power supply for retrying; delete the remaining resources from the failed retention and refuse new creations. */
+/* Native panel and backlight interfaces. The port lives for the lifetime of the device.
+ * The driver manages the port for normal use and diagnostics, and publishes handles after successful creation.
+ * On failure, clean up the panel, IO, and bus in reverse order. Keep PHY power for retries.
+ * If cleanup fails, retain the remaining resources and reject new creation requests. */
 esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_handle_t *panel, esp_lcd_panel_io_handle_t *io);
 esp_err_t bsp_display_new_with_handles(const bsp_display_config_t *config, bsp_lcd_handles_t *handles);
-/* Only observe instances of normal display /Recovery, without obtaining diagnostic borrowing handles. */
+/* Observe the normal display instance without borrowing diagnostic handles. */
 esp_lcd_panel_handle_t bsp_display_get_panel_handle(void);
 const bsp_display_config_t *bsp_display_v6_profile(void);
 /* Start layer serial binding; the same entry can be retried, and the panel binding does not change after creation. */

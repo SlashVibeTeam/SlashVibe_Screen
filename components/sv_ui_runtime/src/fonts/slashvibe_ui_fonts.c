@@ -4,12 +4,6 @@
 #include <string.h>
 
 #include "esp_log.h"
-#include "sdkconfig.h"
-#if !CONFIG_SLASHVIBE_UI_ASSETS_EMBEDDED
-#include "esp_mmap_assets.h"
-#include "esp_ota_ops.h"
-#endif
-
 enum {
     /* Headroom for all theme variants and Markdown's Latin/symbol chains. */
     SV_UI_FONT_CACHE_CAPACITY = 64,
@@ -27,10 +21,7 @@ static lv_font_t *s_cjk_16;
 static lv_font_t *s_cjk_24;
 static lv_font_t *s_cjk_26;
 static lv_font_t *s_cjk_32;
-#if !CONFIG_SLASHVIBE_UI_ASSETS_EMBEDDED
-static mmap_assets_handle_t s_ui_assets;
-#endif
-static const char *s_ui_assets_partition = "unavailable";
+static const char *const s_ui_assets_partition = "app_embedded";
 static bool s_common_fonts_initialized;
 static bool s_common_fonts_ready;
 
@@ -44,7 +35,6 @@ static void publish_resource_health(sv_ui_resource_health_reason_t reason)
              sv_ui_resource_health_reason_name(reason), s_ui_assets_partition);
 }
 
-#if CONFIG_SLASHVIBE_UI_ASSETS_EMBEDDED
 extern const uint8_t s_cjk16_start[] asm("_binary_slashvibe_ui_cjk16_bin_start");
 extern const uint8_t s_cjk16_end[] asm("_binary_slashvibe_ui_cjk16_bin_end");
 extern const uint8_t s_cjk24_start[] asm("_binary_slashvibe_ui_cjk24_bin_start");
@@ -76,40 +66,6 @@ static const uint8_t *find_asset(const char *name, uint32_t *size)
     }
     return NULL;
 }
-
-static void release_asset_backend(void)
-{
-}
-#else
-static const char *partition_for_running_app(void)
-{
-    const esp_partition_t *running = esp_ota_get_running_partition();
-    if(running != NULL && running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1) {
-        return "ui_assets_1";
-    }
-    return "ui_assets_0";
-}
-
-static const uint8_t *find_asset(const char *name, uint32_t *size)
-{
-    const int count = mmap_assets_get_stored_files(s_ui_assets);
-    for(int index = 0; index < count; ++index) {
-        const char *candidate = mmap_assets_get_name(s_ui_assets, index);
-        if(candidate == NULL || strcmp(candidate, name) != 0) continue;
-        int stored_size = mmap_assets_get_size(s_ui_assets, index);
-        if(stored_size <= 2) return NULL;
-        *size = (uint32_t)stored_size - 2U;
-        return mmap_assets_get_mem(s_ui_assets, index);
-    }
-    return NULL;
-}
-
-static void release_asset_backend(void)
-{
-    if(s_ui_assets != NULL) mmap_assets_del(s_ui_assets);
-    s_ui_assets = NULL;
-}
-#endif
 
 static bool manifest_is_compatible(void)
 {
@@ -143,32 +99,10 @@ static void init_common_fonts(void)
 {
     if(s_common_fonts_initialized) return;
     s_common_fonts_initialized = true;
-#if CONFIG_SLASHVIBE_UI_ASSETS_EMBEDDED
-    s_ui_assets_partition = "app_embedded";
-#else
-    s_ui_assets_partition = partition_for_running_app();
-
-    const mmap_assets_config_t config = {
-        .partition_label = s_ui_assets_partition,
-        .flags = {
-            .mmap_enable = true,
-            .full_check = true,
-            .metadata_check = true,
-        },
-    };
-    esp_err_t result = mmap_assets_new(&config, &s_ui_assets);
-    if(result != ESP_OK) {
-        ESP_LOGE(TAG, "UI asset pack %s unavailable or incompatible: %s",
-                 s_ui_assets_partition, esp_err_to_name(result));
-        publish_resource_health(SV_UI_RESOURCE_HEALTH_PARTITION_UNAVAILABLE);
-        return;
-    }
-#endif
     if(!manifest_is_compatible()) {
         ESP_LOGE(TAG, "UI asset pack %s manifest is incompatible",
                  s_ui_assets_partition);
         publish_resource_health(SV_UI_RESOURCE_HEALTH_MANIFEST_INCOMPATIBLE);
-        release_asset_backend();
         return;
     }
 
@@ -182,7 +116,6 @@ static void init_common_fonts(void)
                  s_ui_assets_partition);
         publish_resource_health(SV_UI_RESOURCE_HEALTH_REQUIRED_FONT_MISSING);
         release_loaded_fonts();
-        release_asset_backend();
         return;
     }
     s_common_fonts_ready = true;

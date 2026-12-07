@@ -7,32 +7,6 @@ static const char *safe_text(const char *text)
     return text != NULL ? text : "-";
 }
 
-static const char *digest_text(const uint8_t digest[32], char text[65])
-{
-    static const char hex[] = "0123456789abcdef";
-    bool present = false;
-    for(unsigned i = 0; i < 32U; ++i) {
-        present = present || digest[i] != 0U;
-        text[i * 2U] = hex[digest[i] >> 4]; text[i * 2U + 1U] = hex[digest[i] & 15U];
-    }
-    text[64] = '\0';
-    return present ? text : "-";
-}
-
-static const char *resource_phase(sv_ui_asset_metadata_state_t state,
-                                 sv_ui_asset_metadata_phase_t phase)
-{
-    if(state == SV_UI_ASSET_METADATA_NONE) return "none";
-    if(state != SV_UI_ASSET_METADATA_VALID) return "corrupt";
-    switch(phase) {
-        case SV_UI_ASSET_PHASE_STAGING: return "staging";
-        case SV_UI_ASSET_PHASE_ASSETS_VERIFIED: return "assets_verified";
-        case SV_UI_ASSET_PHASE_APP_PREPARED: return "app_prepared";
-        case SV_UI_ASSET_PHASE_ABORTED: return "aborted";
-        default: return "corrupt";
-    }
-}
-
 static void device_command_emit(const slashvibe_device_command_io_t *io,
                                 void *user_ctx,
                                 const char *line)
@@ -97,29 +71,13 @@ void slashvibe_device_command_emit_status(sv_device_query_t query,
         break;
     }
     case SV_DEVICE_QUERY_OTA: {
-        char asset_sha[65], bundle[65], app_sha[65];
-        snprintf(line, sizeof(line),
-                 "SVDBG:UI_ASSETS partition=%s size=%lu sha256=%s schema=%lu pack_version=%s ready=%d verified=%d bundle=%s",
-                 status->ui_assets.partition[0] ? status->ui_assets.partition : "-",
-                 (unsigned long)status->ui_assets.size,
-                 digest_text(status->ui_assets.sha256, asset_sha),
-                 (unsigned long)status->ui_assets.schema,
-                 status->ui_assets.pack_version[0] ? status->ui_assets.pack_version : "-",
-                 status->ui_assets.ready ? 1 : 0, status->ui_assets.verified ? 1 : 0,
-                 digest_text(status->ui_assets.bundle_id, bundle));
+        snprintf(line,
+                 sizeof(line),
+                 "SVDBG:UI_ASSETS partition=%s ready=%d reason=%s",
+                 safe_text(status->ui_assets.partition),
+                 status->ui_assets.ready ? 1 : 0,
+                 sv_ui_resource_health_reason_name(status->ui_assets.reason));
         device_command_emit(io, user_ctx, line);
-        for(unsigned slot = 0U; slot < 2U; ++slot) {
-            const sv_ui_asset_metadata_record_t *record = &status->ui_metadata[slot];
-            const bool valid = status->ui_metadata_state[slot] == SV_UI_ASSET_METADATA_VALID;
-            snprintf(line, sizeof(line),
-                     "SVDBG:UI_OTA slot=ota_%u phase=%s bundle=%s app_sha256=%s asset_sha256=%s asset_size=%lu",
-                     slot, resource_phase(status->ui_metadata_state[slot], record->phase),
-                     valid ? digest_text(record->bundle_id, bundle) : "-",
-                     valid ? digest_text(record->app_sha256, app_sha) : "-",
-                     valid ? digest_text(record->asset_sha256, asset_sha) : "-",
-                     valid ? (unsigned long)record->asset_size : 0UL);
-            device_command_emit(io, user_ctx, line);
-        }
         snprintf(line,
                  sizeof(line),
                  "SVDBG:OTA_HEALTH state=%s pending_verify=%d monitor=%d recovered=%d notice_pending=%d last_invalid=%s ota_active=%d",

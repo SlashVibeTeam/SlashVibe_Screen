@@ -83,11 +83,6 @@ static lv_color_t status_color(sv_host_task_state_t state)
     return lv_color_hex(sv_dashboard_lvgl_task_status_color_rgb(state));
 }
 
-static lv_color_t marker_color(sv_host_task_state_t state)
-{
-    return lv_color_hex(sv_dashboard_lvgl_task_marker_color_rgb(state));
-}
-
 static void draw_row_surface(lv_event_t *event)
 {
     sv_dashboard_lvgl_task_row_t *row = lv_event_get_user_data(event);
@@ -119,75 +114,16 @@ static void draw_row_surface(lv_event_t *event)
     lv_draw_rect(layer, &draw, &seam);
 }
 
-static void apply_marker_scale(sv_dashboard_lvgl_task_row_t *row)
-{
-    sv_dashboard_lvgl_status_glow_set_scale(
-        &row->marker,
-        SV_DASHBOARD_LVGL_MARKER_HALO_SCALE,
-        SV_DASHBOARD_LVGL_MARKER_CORE_SCALE);
-}
-
-static void start_marker_motion(sv_dashboard_lvgl_task_row_t *row,
-                                sv_host_task_state_t state,
-                                uint32_t now_ms)
-{
-    uint32_t period_ms = 0U;
-    uint8_t repeat_count = 0U;
-    lv_opa_t minimum = SV_DASHBOARD_LVGL_STATUS_ACTIVE_MIN_OPA;
-    lv_opa_t maximum = SV_DASHBOARD_LVGL_STATUS_ACTIVE_MAX_OPA;
-    switch(state) {
-    case SV_HOST_TASK_RUN:
-        period_ms = 2400U;
-        repeat_count = UINT8_MAX;
-        break;
-    case SV_HOST_TASK_INPUT:
-    case SV_HOST_TASK_APPROVE:
-        period_ms = 3000U;
-        repeat_count = UINT8_MAX;
-        break;
-    case SV_HOST_TASK_CHECK:
-        period_ms = 2000U;
-        repeat_count = 1U;
-        break;
-    case SV_HOST_TASK_ERROR:
-        period_ms = 1600U;
-        repeat_count = 2U;
-        break;
-    case SV_HOST_TASK_IDLE:
-    case SV_HOST_TASK_UNKNOWN:
-    default:
-        break;
-    }
-    sv_dashboard_lvgl_status_glow_start(
-        &row->marker,
-        period_ms,
-        repeat_count,
-        minimum,
-        maximum,
-        now_ms);
-    row->motion_suspended = false;
-}
-
 static void apply_visual_state(sv_dashboard_lvgl_task_row_t *row,
                                bool selected,
-                               sv_host_task_state_t state,
-                               bool restart_marker,
-                               uint32_t now_ms)
+                               sv_host_task_state_t state)
 {
-    lv_color_t glow_color = marker_color(state);
     lv_obj_set_style_text_color(row->title,
                                 lv_color_hex(SV_DASHBOARD_LVGL_COLOR_TEXT), 0);
     lv_obj_set_style_text_color(row->title_selected,
                                 lv_color_hex(SV_DASHBOARD_LVGL_COLOR_TEXT), 0);
-    sv_dashboard_lvgl_status_glow_set_center(
-        &row->marker,
-        SV_DASHBOARD_LVGL_ROW_MARKER_CENTER_X,
-        SV_DASHBOARD_LVGL_ROW_MARKER_CENTER_Y);
-    sv_dashboard_lvgl_status_glow_set_color(&row->marker, glow_color);
-    if(restart_marker) start_marker_motion(row, state, now_ms);
     row->selected = selected;
     row->state = state;
-    apply_marker_scale(row);
 }
 
 static void apply_focus_presentation(sv_dashboard_lvgl_task_row_t *row,
@@ -290,10 +226,15 @@ bool sv_dashboard_lvgl_task_row_create(
     lv_obj_set_style_radius(row->container, SV_DASHBOARD_LVGL_ROW_RADIUS, 0);
     lv_obj_set_style_bg_opa(row->container, LV_OPA_TRANSP, 0);
 
-    if(!sv_dashboard_lvgl_status_glow_create_centered(
-           &row->marker, row->surface,
-           SV_DASHBOARD_LVGL_ROW_MARKER_CENTER_X,
-           SV_DASHBOARD_LVGL_ROW_MARKER_CENTER_Y)) goto fail;
+    row->agent_logo = sv_lvgl_create(row->surface, SV_LVGL_CREATE_IMAGE);
+    if (row->agent_logo == NULL) {
+        goto fail;
+    }
+    lv_obj_align(
+        row->agent_logo, LV_ALIGN_CENTER,
+        SV_DASHBOARD_LVGL_ROW_MARKER_CENTER_X - SV_DASHBOARD_LVGL_ROW_W / 2,
+        SV_DASHBOARD_LVGL_ROW_MARKER_CENTER_Y - SV_DASHBOARD_LVGL_ROW_H / 2);
+    lv_obj_add_flag(row->agent_logo, LV_OBJ_FLAG_HIDDEN);
     if(!sv_dashboard_lvgl_text_roll_create(
            &row->status_roll,
            row->surface,
@@ -328,11 +269,6 @@ bool sv_dashboard_lvgl_task_row_create(
                    SV_DASHBOARD_LVGL_TITLE_Y);
     lv_obj_set_size(row->title_selected, SV_DASHBOARD_LVGL_TITLE_W, 40);
 
-    sv_dashboard_lvgl_status_glow_configure_breathing(
-        &row->marker,
-        config->breathing,
-        index,
-        config->reduced_motion);
     row->focus_mix_q16 = UINT16_MAX;
     row->focus_surface_mix_q16 = UINT16_MAX;
     row->title_regular_opa = UINT8_MAX;
@@ -351,6 +287,17 @@ fail:
     return false;
 }
 
+void sv_dashboard_lvgl_task_row_set_agent_logo(
+    sv_dashboard_lvgl_task_row_t *row,
+    const lv_image_dsc_t *logo)
+{
+    if (row->agent_logo == NULL || lv_image_get_src(row->agent_logo) == logo) {
+        return;
+    }
+    lv_image_set_src(row->agent_logo, logo);
+    lv_obj_set_flag(row->agent_logo, LV_OBJ_FLAG_HIDDEN, logo == NULL);
+}
+
 void sv_dashboard_lvgl_task_row_render(
     sv_dashboard_lvgl_task_row_t *row,
     const sv_dashboard_lvgl_task_row_view_t *view,
@@ -367,8 +314,7 @@ void sv_dashboard_lvgl_task_row_render(
         lv_obj_clear_flag(row->container, LV_OBJ_FLAG_HIDDEN);
     }
     if(visual_state_changed) {
-        apply_visual_state(row, view->selected, view->state,
-                           semantic_state_changed, now_ms);
+        apply_visual_state(row, view->selected, view->state);
     }
     apply_focus_presentation(row, view->focus_mix_q16);
     const char *status = view->status != NULL ? view->status :
@@ -398,39 +344,17 @@ void sv_dashboard_lvgl_task_row_render(
 
 void sv_dashboard_lvgl_task_row_step_motion(
     sv_dashboard_lvgl_task_row_t *row,
-    uint32_t now_ms,
-    bool marker_periodic_enabled)
+    uint32_t now_ms)
 {
     if(row == NULL || row->task_id == 0U) return;
-    if(row->motion_suspended) start_marker_motion(row, row->state, now_ms);
-    sv_dashboard_lvgl_status_glow_step(
-        &row->marker, now_ms, marker_periodic_enabled);
     sv_dashboard_lvgl_text_roll_step(&row->status_roll, now_ms);
-}
-
-bool sv_dashboard_lvgl_task_row_marker_motion_active(
-    const sv_dashboard_lvgl_task_row_t *row)
-{
-    return row != NULL && row->task_id != 0U &&
-           sv_dashboard_lvgl_status_glow_is_active(&row->marker);
 }
 
 void sv_dashboard_lvgl_task_row_suspend_motion(
     sv_dashboard_lvgl_task_row_t *row)
 {
     if(row == NULL) return;
-    sv_dashboard_lvgl_status_glow_stop(&row->marker);
     sv_dashboard_lvgl_text_roll_stop(&row->status_roll, 0U);
-    row->motion_suspended = row->task_id != 0U;
-}
-
-void sv_dashboard_lvgl_task_row_suspend_motion_at(
-    sv_dashboard_lvgl_task_row_t *row,
-    uint32_t now_ms)
-{
-    if(row == NULL) return;
-    sv_dashboard_lvgl_task_row_suspend_motion(row);
-    sv_dashboard_lvgl_text_roll_stop(&row->status_roll, now_ms);
 }
 
 void sv_dashboard_lvgl_task_row_hide(sv_dashboard_lvgl_task_row_t *row)
@@ -440,11 +364,9 @@ void sv_dashboard_lvgl_task_row_hide(sv_dashboard_lvgl_task_row_t *row)
     row->focus_mix_q16 = UINT16_MAX;
     row->focus_surface_mix_q16 = UINT16_MAX;
     apply_focus_presentation(row, 0U);
-    sv_dashboard_lvgl_status_glow_stop(&row->marker);
     sv_dashboard_lvgl_task_row_settle_position(row);
     sv_dashboard_lvgl_task_row_present_horizontal_offset(row, 0);
     sv_dashboard_lvgl_task_row_settle_intro(row);
-    row->motion_suspended = false;
     if(row->container != NULL &&
        !lv_obj_has_flag(row->container, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_add_flag(row->container, LV_OBJ_FLAG_HIDDEN);

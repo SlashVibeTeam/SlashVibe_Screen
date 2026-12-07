@@ -12,7 +12,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 IDF_VERSION = "ESP-IDF v5.5.4"
-GENERATED_DIRS = (".build/", "managed_components/", "recovery/managed_components/")
+GENERATED_DIRS = (".build/", "managed_components/")
 
 
 def git(*args):
@@ -33,21 +33,15 @@ def init_git_excludes():
     print(f"Generated file exclusions are configured in {exclude}.")
 
 
-def verify_config(config, recovery):
+def verify_config(config):
     if config.is_symlink():
         raise ValueError(f"Build configuration is a symbolic link ({config}).")
-    profile = (
-        "CONFIG_SLASHVIBE_RECOVERY_BOARD_REAL_V6=y"
-        if recovery
-        else "CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL=y"
-    )
-    table = "../partitions.csv" if recovery else "partitions.csv"
     required = {
-        profile,
+        "CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL=y",
         'CONFIG_IDF_TARGET="esp32p4"',
         'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"',
         "CONFIG_PARTITION_TABLE_CUSTOM=y",
-        f'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="{table}"',
+        'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"',
     }
     if not required.issubset(config.read_text(encoding="utf-8").splitlines()):
         raise ValueError(f"Build configuration does not match the Screen board and partition layout ({config}).")
@@ -71,9 +65,8 @@ def build(args):
     if detected != IDF_VERSION:
         raise ValueError(f"Expected {IDF_VERSION}. Detected {detected}.")
 
-    project = ROOT / "recovery" if args.recovery else ROOT
     build_root = ROOT / ".build"
-    build_dir = build_root / ("idf-v5.5.4-recovery-v6" if args.recovery else "idf-v5.5.4-real-v6")
+    build_dir = build_root / "idf-v5.5.4-real-v6"
     config = build_dir / "sdkconfig"
     if any(path.is_symlink() for path in (build_root, build_dir, config)):
         raise ValueError(f"Build paths must be real directories or files ({build_dir}).")
@@ -88,12 +81,11 @@ def build(args):
         "partition_sha256": hashlib.sha256((ROOT / "partitions.csv").read_bytes()).hexdigest(),
         "idf_version": detected,
         "build_dir": str(build_dir),
-        "project": "recovery" if args.recovery else args.app,
+        "project": args.app,
         "pid": os.getpid(),
     }
     command = idf + ["-B", str(build_dir), "-D", f"SDKCONFIG={config}", "-D", "SDKCONFIG_DEFAULTS=sdkconfig.defaults"]
-    if not args.recovery:
-        command += ["-D", f"SV_APP={args.app}", "-D", f"SV_V6_SMOKE={'ON' if args.smoke else 'OFF'}"]
+    command += ["-D", f"SV_APP={args.app}", "-D", f"SV_V6_SMOKE={'ON' if args.smoke else 'OFF'}"]
 
     lock = build_root / f"{build_dir.name}.owner.lock"
     try:
@@ -106,11 +98,11 @@ def build(args):
             owner.write(plan + "\n")
         print(plan, flush=True)
         if config.exists():
-            verify_config(config, args.recovery)
-        subprocess.run(command + ["reconfigure"], cwd=project, check=True)
-        verify_config(config, args.recovery)
+            verify_config(config)
+        subprocess.run(command + ["reconfigure"], cwd=ROOT, check=True)
+        verify_config(config)
         if not args.configure_only:
-            subprocess.run(command + ["build"], cwd=project, check=True)
+            subprocess.run(command + ["build"], cwd=ROOT, check=True)
             print(f"Build output is in {build_dir}.")
     finally:
         lock.unlink()
@@ -118,16 +110,12 @@ def build(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    target = parser.add_mutually_exclusive_group()
-    target.add_argument("--app", default="dashboard", help="application directory under apps/ (default: dashboard)")
-    target.add_argument("--recovery", action="store_true", help="build the standalone Recovery project")
+    parser.add_argument("--app", default="dashboard", help="application directory under apps/ (default: dashboard)")
     parser.add_argument("--smoke", action="store_true", help="enable the board smoke checks for the application")
     parser.add_argument("--configure-only", action="store_true", help="configure the build without compiling")
     parser.add_argument("--dirty-owner", help="identify the owner of local source changes")
     parser.add_argument("--init-git-excludes", action="store_true", help="configure local Git excludes for generated files and exit")
     args = parser.parse_args()
-    if args.recovery and args.smoke:
-        parser.error("--smoke applies to application builds")
     try:
         checkout = Path(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\r\n"))).resolve()
         if checkout != ROOT:

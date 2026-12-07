@@ -23,5 +23,4 @@ set(SV_HOSTLINK_RUNTIME_SOURCES
     src/control/runtime/ctl1_queries.c
     src/control/runtime/ctl1_settings.c
     src/control/runtime/ctl1_worker.c
-    src/messages/sound_upload.c
 )

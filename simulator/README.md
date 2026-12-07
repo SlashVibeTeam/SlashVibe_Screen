@@ -1,33 +1,68 @@
 # Screen LVGL Simulator
 
 The desktop Simulator compiles the production Dashboard renderer, core
-presentation, managed LVGL, fonts, and assets. It uses the same renderer
+presentation, LVGL, fonts, and assets. It uses the same renderer
 source manifest as ESP32-P4 and builds independently of the root ESP-IDF
 project.
 
 ## Build and run
 
-Use the SDK's managed LVGL sources. Pass the location explicitly if the
-current checkout lacks `managed_components/lvgl__lvgl`.
+On macOS or Linux, install a host toolchain with a C11 compiler and C++
+support, CMake 3.22 or later, and Ninja. Run this command from the SDK root
+to build and open the Dashboard. ESP-IDF is optional.
 
 ```sh
-cmake -S simulator -B /tmp/slashvibe-screen-simulator-build -G Ninja \
-  -DSLASHVIBE_LVGL_SOURCE_ROOT=/absolute/path/to/managed_components/lvgl__lvgl
-cmake --build /tmp/slashvibe-screen-simulator-build
-/tmp/slashvibe-screen-simulator-build/slashvibe_screen_simulator
+sh tools/simulator/run_lvgl_simulator.sh
 ```
 
-The launcher configures and builds the desktop target from the SDK root.
+CMake checks for LVGL 9.4.0 in this order:
+
+1. The path from `--lvgl-root` or `SLASHVIBE_LVGL_SOURCE_ROOT`. The flag
+   takes precedence over the environment variable. The build reports an
+   error if the supplied path is invalid or contains another version.
+2. A matching `managed_components/lvgl__lvgl` in the current SDK checkout.
+3. The official source archive at commit
+   `c016f72d4c125098287be5e83c0f1abed4706ee5`, verified with SHA-256.
+
+CMake uses an installed SDL2 from pkg-config or its CMake package when
+available. Otherwise, it fetches SDL2 at commit
+`fa24d868ac2f8fd558e4e914c9863411245db8fd`. The first build needs network
+access for missing dependencies. Later builds reuse the downloaded sources
+in `.build/lvgl-simulator` and can run offline. Use `--build-dir` to select
+a different build directory.
+
+On Linux, run the simulator from a graphical session. If CMake builds SDL2
+from source, install the development packages for your X11 or Wayland session.
+
+For an offline first build, use an installed SDL2 and a local LVGL 9.4.0
+source tree.
 
 ```sh
-sh tools/simulator/run_lvgl_simulator.sh --scenario multi-task
+sh tools/simulator/run_lvgl_simulator.sh --lvgl-root /absolute/path/to/lvgl-9.4.0
 ```
 
-Set `--lvgl-root` or `SLASHVIBE_LVGL_SOURCE_ROOT` to select a different
-matching LVGL checkout. The launcher looks only at the supplied path or the
-current checkout. CMake uses system SDL2 from pkg-config or the CMake package
-when available and otherwise fetches commit
-`fa24d868ac2f8fd558e4e914c9863411245db8fd`.
+You can also configure and run the simulator directly.
+
+```sh
+cmake -S simulator -B .build/lvgl-simulator -G Ninja
+cmake --build .build/lvgl-simulator
+.build/lvgl-simulator/slashvibe_screen_simulator
+```
+
+When configuring directly, pass
+`-DSLASHVIBE_LVGL_SOURCE_ROOT=/absolute/path/to/lvgl-9.4.0` to set the
+override or `-DSLASHVIBE_LVGL_SOURCE_ROOT=` to clear a cached override.
+The launcher sets or clears the override on every invocation.
+
+### Markdown demo
+
+The Markdown demo uses the same dependency resolution and its own
+`.build/markdown-demo` build directory. Set `SLASHVIBE_LVGL_SOURCE_ROOT` to
+use local LVGL sources.
+
+```sh
+sh tools/simulator/run_markdown_demo.sh
+```
 
 ## Controls
 
@@ -142,8 +177,8 @@ restarting the animation. After the indicator drops and expands into a
 green waveform, pauses in speech preserve the same session.
 
 ```sh
-sh tools/simulator/run_lvgl_simulator.sh --scenario multi-task --lvgl-root /absolute/path/to/lvgl__lvgl
-sh tools/simulator/run_lvgl_simulator.sh --capture-voice-beam-dir /tmp/recording-beam --lvgl-root /absolute/path/to/lvgl__lvgl
+sh tools/simulator/run_lvgl_simulator.sh --scenario multi-task
+sh tools/simulator/run_lvgl_simulator.sh --capture-voice-beam-dir /tmp/recording-beam
 ```
 
 The preview uses the production recording runtime and shared

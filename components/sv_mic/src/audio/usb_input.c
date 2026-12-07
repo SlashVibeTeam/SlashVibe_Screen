@@ -25,6 +25,7 @@ static atomic_uint speaker_short_batches;
 static atomic_uint speaker_retries;
 static atomic_uint speaker_recovered;
 static sv_speaker_session_t speaker;
+static uint32_t s_speaker_rate_hz;
 static atomic_bool speaker_muted;
 static atomic_int speaker_gain = 32768;
 static atomic_uint speaker_received;
@@ -76,12 +77,25 @@ static esp_err_t output(uint8_t *buffer, size_t bytes, void *ctx)
     atomic_store(&speaker_peak, peak);
     atomic_fetch_add(&speaker_received, (unsigned)frames);
 
+    const uint32_t rate_hz = uac_device_spk_batch_sample_rate();
+    if (!rate_hz) {
+        return playback_result(ESP_ERR_INVALID_STATE);
+    }
+    if (speaker && rate_hz != s_speaker_rate_hz) {
+        esp_err_t result = sv_speaker_abort(speaker);
+        if (result != ESP_OK) {
+            return playback_result(result);
+        }
+        speaker = 0;
+    }
     if(!speaker) {
         const sv_speaker_format_t format = {
-            .rate_hz = CONFIG_UAC_SAMPLE_RATE, .channels = 1, .bits_per_sample = 16,
+            .rate_hz = rate_hz, .channels = 1, .bits_per_sample = 16,
         };
-        esp_err_t result = sv_speaker_begin(&format, 0, &speaker);
+        /* Give the previous speaker owner time to release its I2S session. */
+        esp_err_t result = sv_speaker_begin(&format, 48, &speaker);
         if(result != ESP_OK) return playback_result(result);
+        s_speaker_rate_hz = rate_hz;
     }
     const int gain = atomic_load(&speaker_muted) ? 0 : atomic_load(&speaker_gain);
     for(size_t i = 0; i < frames; ++i) pcm[i] = (int16_t)((pcm[i] * gain) / 32768);

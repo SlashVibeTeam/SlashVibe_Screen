@@ -12,6 +12,8 @@ extern "C" {
 
 #define USB_OTA_BIN_PROTOCOL_VERSION 1U
 #define USB_OTA_BIN_PROTOCOL_PAYLOAD_MAX 512U
+#define USB_OTA_BIN_LAYOUT_QUERY 1U
+#define USB_OTA_BIN_CAPABILITY_LAYOUT 0x0080U
 
 typedef enum {
     USB_OTA_BIN_TYPE_WORKFLOW_UI = 0x70,
@@ -38,12 +40,6 @@ typedef enum {
     USB_OTA_BIN_TYPE_IMAGE_CLEAR = 0x43,
     USB_OTA_BIN_TYPE_IMAGE_ABORT = 0x44,
     USB_OTA_BIN_TYPE_IMAGE_STATUS = 0x45,
-    /* UI assets in an application installation. */
-    USB_OTA_BIN_TYPE_UI_ASSETS_BEGIN = 0x60,
-    USB_OTA_BIN_TYPE_UI_ASSETS_DATA = 0x61,
-    USB_OTA_BIN_TYPE_UI_ASSETS_END = 0x62,
-    USB_OTA_BIN_TYPE_UI_ASSETS_ABORT = 0x63,
-    USB_OTA_BIN_TYPE_UI_ASSETS_STATUS = 0x64,
 } usb_ota_bin_type_t;
 
 typedef struct {

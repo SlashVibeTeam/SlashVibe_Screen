@@ -26,7 +26,7 @@ typedef struct {
     bool ui_runtime_started;
     bool tinyusb_installed;
     bool ota_active;
-    bool resource_verification_blocked;
+    bool embedded_ui_ready;
 } sv_boot_health_policy_input_t;
 
 typedef enum {

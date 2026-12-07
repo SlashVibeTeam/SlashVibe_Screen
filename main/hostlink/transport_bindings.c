@@ -53,7 +53,7 @@ static void usb_device_transport_event_cb(bsp_usb_device_event_t event, void *ar
     }
 }
 
-esp_err_t usb_device_transport_runtime_start_recovery(void)
+esp_err_t usb_device_transport_runtime_start_early_usb(void)
 {
     if(usb_device_state_is_tinyusb_installed()) {
         return ESP_OK;

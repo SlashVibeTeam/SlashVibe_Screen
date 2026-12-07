@@ -76,7 +76,7 @@ esp_err_t sv_app_runtime_start(void)
     }
     if(big_disp == NULL) {
         sv_boot_timeline_mark("display_unavailable");
-        usb_device_diag_set_stage("MAIN: display unavailable; OTA recovery active");
+        usb_device_diag_set_stage("MAIN: display unavailable; USB maintenance active");
         return ESP_OK;
     }
     ESP_RETURN_ON_ERROR(sv_ui_platform_start(big_disp), TAG, "start UI runtime failed");

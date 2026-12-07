@@ -27,14 +27,14 @@ Implement the page and business logic based on the main `8255efe`; first perform
 - The starting point, width, and minimum content height of the main text should be preserved; the long text will only expand the scroll height, without creating a separate scroll area.
 - The cached original body text of "main" will be retained. In case of parsing or resource failure, it will be rolled back to the original plain-text Label of "main".
 - Remove the compact layout of the old demo. `--compact` is only a compatibility parameter for the old launcher, and the layout will not change.
-- The main task business, USB owner, audio, partitions, Recovery, and OTA processes should be preserved. The extended text is supported through compatibility bits, as described in the 0.3.26 notes.
+- The original change preserved task behavior, USB ownership, audio and OTA. The 0.3.26 notes describe the capability bits used to extend text length.
 
 ## Fonts and styles
 
 Latin headings use Geist SemiBold 36 px, SemiBold 32 px, and Medium 30 px.
 Body text uses Geist Light 30 px, bold uses SemiBold 30 px, code uses Geist
 Mono 26 px, and list symbols use Space Grotesk Regular 30 px.
-The Dashboard loads CJK glyphs from the system UI resource package. The three
+The Dashboard loads CJK glyphs from the embedded system UI resources. The three
 heading levels use 32, 26, and 24 px. Body text, code, and emphasis use 24 px.
 In the emphasis, Latin characters are rendered with greater weight, while Chinese characters follow the conventional font style of the system.
 The English text within the Chinese block follows the original font style of the device. If the code contains Chinese characters, use a proportional font; uniform font size is not guaranteed.
@@ -45,9 +45,7 @@ The spacing between paragraphs is 18 px. For English text, use the AUTO font siz
 The character spacing is rounded to the nearest integer value of LVGL pixels. The code background is `#111111`, and the border is `#2B2B2B`.
 For an ordered list, the numbering column is uniformly sized, and the numbers do not break the line. Links in the title do not cover the font size of the title.
 
-The device and simulator share the Latin font subsets and the system UI glyph pack.
-Firmware loads the pack from the matching `ui_assets_0` or `ui_assets_1` partition.
-The simulator embeds the same pack. [Latin font sources and licenses](fonts/README.md)
+The device application and simulator embed the same Latin font subsets and system UI glyph pack. [Latin font sources and licenses](fonts/README.md)
 
 ## Memory and rendering boundaries
 
@@ -84,8 +82,7 @@ The device does not have an analog example for the provider.
   The title, status/cost time should match the prompt's pixels; the text's pixels should change accordingly; the entire screen should have consistent pixels after returning to the list.
 - Overlapping font loading, numbered layout, title links, text reuse, non-duplicable scrolling, and the component's memory is reset to zero after destruction.
 - ESP-IDF v5.5.4 / real_v4_boe_3_97_no_small has been compiled successfully. The app size is approximately 2.14 MiB, which is less than the 3 MiB OTA quota.
-- Existing partitions will be continued: 512 KiB for the factory is used for Recovery, while the normal app is located in the 3 MiB OTA slot.
-  The default factory written to the IDF print output is not a standard application installation solution, and should not be executed directly with the default `idf.py flash`.
+- At the time, V4 used a 512 KiB factory Recovery partition and a 3 MiB application OTA slot. The default factory address was unsuitable for installing that application.
 - The test image for the same-origin workspace `0.3.25` has been installed in V4 using the Mac App-owned OTA method.
   `running=configured=ota_1`、`state=valid`、`pending_verify=0`。
   Image SHA-256: `b4477e8dbd836aa8352b022b8d6417e2aee8fe0c4cf1c952f116293524ee7ad4`.
@@ -95,7 +92,7 @@ The device does not have an analog example for the provider.
   For the test images, use `0.3.25`. To identify the correct image, it is necessary to check the SHA-256 hash, rather than just comparing the version numbers.
 
 The Markdown dump file for the previous 5 MiB old partition layout is a historical demo and is not applicable to the current main baseline.
-For actual installation, use the main App-owned OTA／Resource Pairing and Recovery process, and verify the device partition identity.
+For current V6 installation, use the [application OTA](../../docs/development/ota.md) or [ROM flashing](../../docs/development/rom_flash_v6.md) workflow for the device layout.
 
 
 ## 0.3.26 Long body repair

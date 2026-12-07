@@ -10,6 +10,12 @@ extern "C" {
 
 #define SV_SPEAKER_DMA_FRAMES 192u
 
+enum { SV_SPEAKER_VOLUME_MAX_BPS = 10000 };
+
+/* Nonblocking gain setting shared by all sessions. Invalid values leave the gain unchanged. */
+esp_err_t sv_speaker_set_volume_bps(uint16_t volume_bps);
+uint16_t sv_speaker_get_volume_bps(void);
+
 typedef uint64_t sv_speaker_session_t;
 typedef struct {
     uint32_t rate_hz;

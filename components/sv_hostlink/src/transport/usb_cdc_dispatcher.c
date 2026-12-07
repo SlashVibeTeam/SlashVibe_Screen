@@ -23,7 +23,7 @@ static bool s_hostlink_enabled;
 static sv_hostlink_app_config_t s_config;
 static usb_cdc_dispatcher_ops_t s_ops;
 
-static bool usb_cdc_dispatch_recovery_line(const char *line)
+static bool usb_cdc_dispatch_early_maintenance_line(const char *line)
 {
     return strcmp(line, "SVDBG:ID") == 0 ||
            strcmp(line, "SVDBG:STATUS") == 0 || strcmp(line, "SVDBG:STATUS OTA") == 0 ||
@@ -51,15 +51,15 @@ static void dispatch_frame(uint8_t address, const uint8_t *data, size_t size, vo
     memcpy(s_debug_command, data, size);
     s_debug_command[size] = 0;
     if(strncmp(s_debug_command, "SVDBG:", 6) == 0 &&
-       (s_hostlink_enabled || usb_cdc_dispatch_recovery_line(s_debug_command)))
+       (s_hostlink_enabled || usb_cdc_dispatch_early_maintenance_line(s_debug_command)))
         (void)s_ops.debug_line(s_debug_command);
 }
 
-esp_err_t usb_cdc_dispatcher_init_recovery(sv_hostlink_app_config_t config,
+esp_err_t usb_cdc_dispatcher_init_early_maintenance(sv_hostlink_app_config_t config,
                                           const usb_cdc_dispatcher_ops_t *ops)
 {
     if(ops == NULL || ops->debug_line == NULL || ops->maintenance == NULL ||
-       ops->maintenance_timeout == NULL || ops->binary_reset == NULL || ops->binary_recovery_only == NULL ||
+       ops->maintenance_timeout == NULL || ops->binary_reset == NULL || ops->binary_early_maintenance_only == NULL ||
        ops->binary_enable_hostlink == NULL ||
        ops->hall_poll == NULL || ops->tx_upgrade_poll == NULL ||
        ops->set_periodic_suppressed == NULL) return ESP_ERR_INVALID_ARG;
@@ -69,7 +69,7 @@ esp_err_t usb_cdc_dispatcher_init_recovery(sv_hostlink_app_config_t config,
            s_ops.maintenance != ops->maintenance ||
            s_ops.maintenance_timeout != ops->maintenance_timeout ||
            s_ops.binary_reset != ops->binary_reset ||
-           s_ops.binary_recovery_only != ops->binary_recovery_only ||
+           s_ops.binary_early_maintenance_only != ops->binary_early_maintenance_only ||
            s_ops.binary_enable_hostlink != ops->binary_enable_hostlink ||
            s_ops.hall_poll != ops->hall_poll ||
            s_ops.tx_upgrade_poll != ops->tx_upgrade_poll ||
@@ -82,7 +82,7 @@ esp_err_t usb_cdc_dispatcher_init_recovery(sv_hostlink_app_config_t config,
     s_hostlink_enabled = false;
     sv_usb_hdlc_reset();
     s_ops.binary_reset();
-    s_ops.binary_recovery_only(true);
+    s_ops.binary_early_maintenance_only(true);
     return ESP_OK;
 }
 
@@ -132,7 +132,6 @@ void usb_cdc_dispatcher_poll(void *user_ctx)
 {
     (void)user_ctx;
     if(s_hostlink_enabled) {
-        slashvibe_hostlink_device_poll();
         s_ops.hall_poll();
     }
     s_ops.tx_upgrade_poll();

@@ -91,7 +91,7 @@ static esp_err_t initialize_blend_on_ui(const void *argument)
 lv_display_t *sv_main_display_runtime_start(void)
 {
     atomic_store_explicit(&s_display_ready, false, memory_order_release);
-    /* Register before the delayed recovery USB task can accept OTA. While the
+    /* Register before the delayed USB startup task can accept OTA. While the
      * display is initializing, BEGIN fails closed instead of racing flash. */
     usb_ota_session_runtime_set_event_callback(main_display_ota_event_cb, NULL);
     bsp_display_cfg_t cfg = {
@@ -121,7 +121,7 @@ lv_display_t *sv_main_display_runtime_start(void)
     usb_device_diag_local("MAIN bsp_display_start_with_config returned %p", display);
     if(!display) {
         usb_ota_session_runtime_set_event_callback(NULL, NULL);
-        usb_device_diag_set_stage("MAIN: display unavailable; OTA recovery active");
+        usb_device_diag_set_stage("MAIN: display unavailable; USB maintenance active");
         ESP_LOGE("main_display", "Main display initialization failed closed");
         return NULL;
     }

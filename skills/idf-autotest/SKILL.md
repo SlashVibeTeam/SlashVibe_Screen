@@ -20,9 +20,9 @@ Confirm the hardware using the repository instructions. Point `IDF_PATH` to the 
 idf.py --version
 ```
 
-**Build.** Use the SDK firmware build command, which loads `sdkconfig.defaults`. Release and factory builds require the local maintainer toolset. [SDK build](../../README.md#3-build-the-firmware) / [Factory build](../../docs/development/factory_flash_recovery.md#build)
+**Build.** Use the SDK firmware build command, which loads `sdkconfig.defaults`. [SDK build](../../README.md#3-build-the-firmware)
 
-**Choose the installation workflow.** Use Mac app-owned OTA to update a running Screen. Use the SDK guide for a blank board and the maintainer workflow for factory recovery of an existing device. [Screen OTA](../../docs/development/ota.md) / [Blank-board flashing](../../tools/firmware/flash_blank_board.md) / [Factory maintenance](../../docs/development/factory_flash_recovery.md)
+**Choose the installation workflow.** Use Mac app-owned OTA for a running Screen with a compatible layout. Use the standard ROM workflow for a blank board, partition migration, or reinstallation after both slots fail. [Screen OTA](../../docs/development/ota.md) · [V6 ROM flashing](../../docs/development/rom_flash_v6.md)
 
 **View logs.** In the activated ESP-IDF shell, enumerate serial ports and match the target by USB identity and serial number.
 

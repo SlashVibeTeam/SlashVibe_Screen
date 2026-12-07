@@ -1,4 +1,4 @@
-# The normal firmware project shows comparison with performance diagnostics; Recovery is not included.
+# Display and performance diagnostics.
 target_sources(${COMPONENT_LIB} PRIVATE
     src/display/graphics_command.c
     src/display/slashvibe_perf_tools.c src/display/fade_bench.c

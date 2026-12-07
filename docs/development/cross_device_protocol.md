@@ -1,0 +1,219 @@
+# Screen V6 cross-device protocol
+
+This reference covers the normal Screen application on `real_v6_boe_3_97_no_small` with ESP-IDF `v5.5.4`. It describes the wire behavior of Screen source revision `fcf62ac1fce49e5c3b137ec066b3d32d9215ce61`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
+
+## Transport topology
+
+| Link | Transport | Traffic |
+| --- | --- | --- |
+| Mac ↔ P4 | High-speed USB CDC, Pigweed HDLC | HostLink tasks and input, CTL1, diagnostics, OTA and maintenance |
+| Mac → P4 | USB Vendor Bulk OUT | Full-screen Baseline JPEG |
+| Mac ↔ P4 | USB UAC2 | RX microphone PCM to the Mac and speaker PCM to Screen |
+| P4 ↔ RX | UART | Controller control, status, pairing and RX OTA |
+| RX → P4 | I²S | Microphone PCM |
+| P4 ↔ TX | POGO full-speed USB host, TX CDC | Maintenance, TX OTA, pairing, logs and shipping mode |
+| TX → RX | Internal 2.4 GHz radio | Controller input and wireless audio |
+
+Match CDC, Vendor, and CoreAudio endpoints by physical USB topology. CDC has one reader and one serialized writer. Tools acquire the port only after the app releases it. Workers hand bounded messages or snapshots to the sole LVGL UI task.
+
+## USB CDC and HDLC
+
+The normal V6 application defaults to `303A:40A2` and `SlashVibe V1`. If no serial override is configured, USB uses the factory eFuse MAC as 12 uppercase hexadecimal digits.
+
+Multibyte values are little-endian. UTF-8 lengths count bytes. Offsets below start at the first decoded payload byte. HDLC uses control byte `03` and flag `7E`. Escape `7E` and `7D` as `7D` followed by the original byte XOR `20`. The FCS is reflected CRC-32 over the unescaped address, control and payload. Append it little-endian before escaping. The payload limit is 2304 bytes. A short address encodes as `(address << 1) | 1`.
+
+| Address | Wire byte | Payload |
+| --- | --- | --- |
+| 1 | `03` | Device messages, starting with a type byte |
+| 2 | `05` | CTL1 JSON |
+| 3 | `07` | Reserved. Real-time PCM runs over UAC2 |
+| 4 | `09` | One UTF-8 debug command or result per frame. Commands omit CR, LF and NUL |
+| 5 | `0B` | Maintenance operations correlated with a nonzero request sequence |
+
+CDC may split or join frames at any byte. DTR close and re-enumeration invalidate partial frames and outstanding replies. Suspend and resume within a valid binding keep the session. Idle links may remain silent. Address, direction and type jointly identify a message. [HDLC](../../components/sv_usb_hdlc/sv_usb_hdlc.cc) · [CDC dispatcher](../../components/sv_hostlink/src/transport/usb_cdc_dispatcher.c)
+
+## Address 1 device messages
+
+The business session opens independently of CTL1. Mac sends a nonzero session ID with `0x01`. Screen echoes the ID in `0x02` with its role and task capacity. Repeating the same ID resends the identity. A new connection creates a new session, reads a fresh input baseline and sends a full snapshot.
+
+| Type | Direction | Fields after the type |
+| --- | --- | --- |
+| `01` / `02` | Mac → P4 / P4 → Mac | ID u64. Reply adds role u8 (1 for Screen) and task capacity u8 |
+| `18` | Mac → P4 | Snapshot ID u64, fragment index and count u16, total size u32 and data. Index starts at 0. Nonfinal fragments are 256 B. Total at most 256 KiB |
+| `7E` / `7F` | P4 → Mac | ACK has snapshot ID u64, committed revision u32, digest u32 and duplicate u8. Reject has ID u64 and reason u8 (1 baseline, 2 invalid payload, 3 capacity, 4 digest) |
+| `19` | P4 → Mac | Flags u8, physical state u8, new press and target bits u8, scroll direction u8, sample time u32 and optional targets |
+| `1A` | P4 → Mac | Visible page u8, task ID and snapshot ID u64. Detail is page 1. Other pages send zero IDs |
+| `1D` | P4 → Mac | Action u8, nonzero operation ID u32, task ID u64, snapshot ID u64 and action-specific data |
+| `28` | Mac → P4 | Original action u8, operation ID u32, task ID u64, result u8 (0 failure, 1 opened, 2 stale Other dictation turn) |
+| `29` | Mac → P4 | Task, question and Other-option IDs u64, candidate ID u32, status u8. 2 confirms opening and 0 reports failure without text. After 1, include 1–1024 B of UTF-8 |
+| `2A` | Mac → P4 | Version u8 (1), stage u8 (1 start, 2 stop), nonzero dictation turn u32 |
+| `33` | Mac → P4 | Version u8 (1), state u8 (0 off, 1 on), two reserved zero bytes. Send absolute state after binding and then on change |
+
+For input reports, the low flag bits encode change (0), baseline (1) or invalidation (2). Bit 2 marks a known page and bit 3 an Other candidate. The physical byte carries KEY1–KEY4 in its low four bits and joystick center, left, right, up or down (0–4) in bits 4–6. The press byte has newly pressed keys in the low nibble and targeted keys in the high nibble. Scroll is 0 for none, 1 for up and 2 for down. The fixed payload is 9 B. Append the key target and then a separate scroll target as needed, each with task and snapshot IDs u64. For Other, append question and option IDs u64 and a nonzero candidate ID u32. Baselines and invalidations produce no new presses. Set reserved bits to zero.
+
+Action 1 submits a question ID u64 and selection bitmap u8. Add the active dictation turn u32 for Other. Action 2 opens the session and may add a question ID u64. Action 3 returns to the list and reuses the open operation ID and task. Action 4 returns to the previous question and appends the current question ID u64. The next snapshot confirms submission. Match results by connection, action, operation and task. Route Other text only to the corresponding task, question, option and turn.
+
+Send dictation start after opening the current Screen microphone. Send a matching stop on completion or cancellation. Start turns strictly increase within the session. Stale or duplicate edges are ignored. Reconnection clears the active turn. There is no application ACK.
+
+### Task snapshots
+
+The transaction has version u8 (6), mode u8 (0 full, 1 delta), snapshot ID u64, base and target revisions u32, state digest u32, a sequence of operations and CRC32 u32 over all preceding bytes. The full snapshot uses base revision zero. Each operation starts with type u8 and body length u32.
+
+| Operation | Body |
+| --- | --- |
+| 1 add, 2 update | Task ID u64, task revision u32, then TLVs in ascending field order with no duplicates. Each TLV is field u8, length u16 and data |
+| 3 delete | Task ID u64 |
+| 4 order, 5 select | Ordered u64 IDs for all final tasks, or a single selected u64 ID (0 clears selection) |
+| 6 Token metrics, 7 board metadata | Metrics have flags u16, row count u8 and selected index u8 (`FF` for none), then version and inclusive length u8 for each row. Zero rows clears the metrics. Board metadata has flags and hidden-task count u16, both zero to clear |
+
+Fields 1–3 are provider u8, state u8 and elapsed seconds u32. Fields 4–7 are title, progress, prompt and reply. Add requires fields 2–7. State values 0–6 are Idle, Run, Check, Input, Approve, Error and Unknown.
+
+The provider field has exactly one byte. IDs 0–5 are unspecified, Claude Code, Codex CLI, Gemini CLI, Cursor and Codex App. IDs 2 and 5 share the Codex icon. The remaining values follow this table.
+
+| IDs | Providers in order |
+| --- | --- |
+| 6–12 | Antigravity, Claude, Cline, CodeBuddy, Devin, DSH, GitHub Copilot |
+| 13–19 | Grok Bot, Hermes Agent, Junie, Kilo Code, Kimi Code, Kiro, OpenClaw |
+| 20–27 | OpenCode, OpenHands, Pi Agent, Qoder, Qwen Code, Roo Code, Trae, Windsurf |
+
+Unknown IDs remain in the digest and leave the icon area empty. Omission on add is canonically `01 01 00 00`. Omission on update retains the provider. Explicit 0 clears it. Grok Bot encodes as `01 01 00 0D`, and unmapped ID 28 as `01 01 00 1C`. These IDs apply to V6 task field 1. The Token metrics enum stays independent. Older firmware requires field 1 on add and validates its older ID range. Confirm receiver support before using extensions.
+
+Field 8 replaces the waiting group. Zero length clears it. The body contains question ID u64, question type and right action u8, prompt length u16, prompt, option count u8 and, for each option, ID u64, attributes u8, text length u16 and text. Types 1–4 are single choice, multiple choice, text and open on Mac. In the right-action byte, low bits 1–4 are next, submit group, submit question and open on Mac. Bit 7 permits going back. Option bit 0 marks Other, at most once. Choice questions have 1–6 options. Other types have zero. The prompt limit is 320 B and each option is limited to 128 B. A draft appends a selection bitmap u8 and dictation turn u32. A selected Other has a nonzero turn and UTF-8 text. Otherwise the turn is zero.
+
+The state digest is CRC32 over canonical add operations in ascending task ID order, followed by order, selection and present metrics or board metadata. Apply the reassembled transaction atomically. Reuse the commit ACK for duplicate transactions and send a full snapshot again after a baseline reject. [Task decoding](../../components/sv_hostlink_tasks/src/task_state_v6.c) · [Snapshot channel](../../components/sv_hostlink/src/messages/snapshot/channel.c)
+
+## Address 2 CTL1
+
+One UTF-8 JSON object per frame, at most 1024 bytes. Once DTR is asserted, the first request is:
+
+```json
+{"id":1,"target":"ESP32P4","method":"sys.protocol.hello","args":{}}
+```
+
+Increment nonzero IDs across targets and methods within the connection. Replies echo `id`, `target`, and `method`, with `ok` or `error`. Events carry `id=0` and `seq`. Frame-level rejects use `sys.frame.reject`. Reusing an ID with the same request returns its cached terminal result. Changed arguments return `id_reused`, and IDs older than the cache return `expired_id`. Retry a read with a fresh ID after an explicitly retryable result. Read actual state first when the outcome of a write is unknown.
+
+| Method | Arguments and result |
+| --- | --- |
+| `ESP32P4/sys.protocol.hello` | Empty object. Check `mode`, `board`, `fw` and connection limits. Normal firmware reports `application` |
+| `ESP32P4/sys.protocol.list` | Empty or `cursor`. Up to eight entries per page, with `next_cursor` |
+| `display.mode.read` / `display.mode.set` | Read with an empty object, write `mode` as `agent_monitor` or `streaming`. Success returns `ok.mode` |
+| `settings.screen.read` / `settings.screen.apply` | Read returns `revision`, `values`, and `persistence`. Apply takes `expected_revision` and nonempty `changes` |
+| `diag.firmware.read` | Version, ESP-IDF and ELF SHA-256 |
+| `maint.ota.inspect` | `app`, `version`, `running`, `configured`, `health`, `pending_verify`, `recovered`, `last_invalid` |
+| `TX/status.battery.read` / `status.hall.read` | Battery or Hall status from the RX link. Battery updates can arrive as `status.battery.changed` |
+
+The firmware bounds display mode changes at 1500 ms and settings writes at 3000 ms. [Registered queries](../../components/sv_hostlink/src/control/runtime/ctl1_queries.c)
+
+### Device speaker volume
+
+Target `ESP32P4`. After each successful hello, send `settings.screen.read` with empty arguments and match its response to the connection and request. A supported device returns both fields below in `ok.values`.
+
+| Field | Meaning |
+| --- | --- |
+| `speaker_volume_bps` | Integer linear PCM gain from 0 to 10000. 0 mutes, 5000 halves amplitude and 10000 is unity |
+| `speaker_volume_state` | `unset` means no stored record and defaults to 10000. `set` reports the applied value, with persistence reported separately. `unavailable` returns the actual gain and rejects new volume writes |
+
+Send volume by itself in `changes`, using the revision read on the current connection. Other settings share the revision. Keep one write in flight and coalesce slider changes to the most recent target.
+
+```json
+{"id":18,"target":"ESP32P4","method":"settings.screen.apply","args":{"expected_revision":12,"changes":{"speaker_volume_bps":5000}}}
+```
+
+Negative and fractional values cause `sys.frame.reject` / `bad_frame`. Strings, out-of-range integers, mixed updates and writes to the state field return `invalid_argument`. Treat `pending` as applied at runtime with persistence unconfirmed. Use a fresh read ID and confirm `state=set`, the requested value and `persistence=stored` together. Reusing an ID may return the original pending result. For `conflict`, `busy`, `outcome_unknown`, timeout, or disconnect, read actual state before retrying. Drop queued slider changes from old connections. An `unavailable` record disables writes and automatic initialization. A failed or mismatched readback leaves persistence unconfirmed.
+
+NVS stores the new gain and revision in `sv_settings/volume_v1`. Startup reads it separately from `sv_settings/config` and uses the newer valid revision. The old slot can still read `config`. Missing records report `unset`. Detectable record or storage errors report `unavailable` and retain the record. NVS may surface some corruption as `ESP_ERR_NVS_NOT_FOUND`.
+
+A compatible Mac uses host gain when both volume fields are absent. A single missing or invalid field is an unknown value. Simulator also keeps host-side gain. On the first `unset` result with `persistence=stored`, a compatible Mac can migrate its prior slider gain using `round(clamp(position, 0, 1)^2 * 10000)`. 25% maps to 625 and 0% to 0. Once the matching CDC and UAC2 device reports its stored gain, the Mac sends plugin PCM at original amplitude. Screen applies gain before I²S to Agent Monitor cues and Streaming playback. The macOS system volume and mute for `SV Speaker` apply to USB audio input to Screen. [Settings handler](../../components/sv_hostlink/src/control/runtime/ctl1_settings.c) · [NVS storage](../../components/sv_settings/src/slashvibe_settings_storage.c) · [Speaker playback](../../components/bsp/src/speaker/speaker_playback.c)
+
+## Address 5 maintenance
+
+A request starts with operation u8, nonzero sequence u16 and argument u32, then up to 512 B of data. A result starts with type u8, original operation u8 and sequence u16. Match results to the original request and connection.
+
+| Request | Body |
+| --- | --- |
+| `01` capabilities | Argument 0 for basic capabilities or 1 for Screen layout, empty data |
+| `10–14` Screen OTA | BEGIN, DATA, END, ABORT, STATUS. BEGIN takes image size and raw 32 B SHA-256. DATA takes offset and 1–512 B. Others use zero argument and empty data |
+| `20–24` TX OTA, `50–54` RX OTA | BEGIN, DATA, END, ABORT, QUERY. BEGIN takes image size, then CRC16 u16, revision u32 and raw 8 B product ID. DATA takes offset and 1–192 B. Others use zero argument and empty data |
+| `30` / `33` | Capture or capture status, zero argument and empty data |
+| `40–45` RGB565 diagnostic image | BEGIN, DATA, SHOW, CLEAR, ABORT, STATUS. BEGIN takes total size and CRC32 u32. DATA takes offset |
+| `70` OTA display | Argument 0 clear, 1 connecting, 2 updating, 3 verifying, 4 complete, 5 failed. Data is target (0 none, 1 P4, 2 TX, 3 RX), ordinal, count and reserved zero (all u8). Affects display only |
+
+| Result | Body after the four-byte header |
+| --- | --- |
+| `80` ACK | Argument u32 and accepted length u16. Screen BEGIN echoes size and 32, DATA echoes offset and length, END reports total written and 0 |
+| `81` ERROR | Error i32 followed by UTF-8 reason |
+| `82` STATUS / `83` DONE | STATUS gives active and finished u8, written and expected u32, then slot name. DONE belongs to END and gives total written u32 and target slot name |
+| `84` TX/RX status | State and detail u8, next offset u32, max chunk u16 and revision u32 |
+| `85` capabilities | Max chunk u16 and flags u16. Bits 0–2 are Screen, TX and RX OTA. Bits 4–6 are OTA display, diagnostic image and screenshot. Layout response sets bit 7 and adds slot capacity u32 at offset 8, a raw 32 B layout SHA-256 at 12 and a profile string at 44 |
+| `87` image status | Receiving and visible u8, written and total u32 |
+| `88–8B` screenshot | BEGIN gives screenshot ID u32, physical and logical dimensions and rotation u16, pixel width and format u8 (1 means RGB565 LE), image size and CRC32 u32. DATA has offset u32 and 1–512 B of pixels. DONE has CRC32 u32. STATUS has busy u8 |
+
+### Firmware admission and rollback
+
+Both V6 application slots have 8128 KiB (`0x007F0000`). Screen validates and hashes 3072 B of partition data at `0x8000`. The layout SHA-256 is `dd46f8c28cfa1d5383f756166531fd25f1d62ae55772b3f506ab6d6764aa3da3`. Verify the image hash, layout hash, profile and slot capacity against fresh `01 arg0=1` /`85` results in the current exclusive connection. Migrate 6 MiB and earlier layouts through standard ESP-IDF ROM flashing, which preserves NVS.
+
+When DATA acknowledgment is missing, reconcile with STATUS. Persist the activation journal before END. END acknowledgment and DONE establish the transport outcome. After reconnect, confirm identity, version, ELF hash, both slots and healthy boot. Keep the journal and pause new writes if the result is unknown. An in-flight transfer expires after 15 seconds without progress.
+
+Retired IDs retain their historical meanings. Address 1 `34–38` was sound upload. Address 5 `60–64`, result `86` and capability bit 3 were UI asset OTA. `recovery_enter` and SVBIN `8F` /`90` are retired. An older `mode=recovery` device requires a ROM flash to migrate. [OTA lifecycle](ota.md) · [ROM flashing](rom_flash_v6.md) · [Maintenance codec](../../components/sv_hostlink/src/maintenance/maintenance_frame.c)
+
+## Vendor JPEG
+
+After CTL1 enters `streaming`, send one complete Baseline JPEG at a time through Vendor interface 5 (class `FF`, endpoint `04`). The 800 × 480 logical frame is rotated and encoded as 480 × 800. Each frame starts at a USB packet boundary with a 16-byte header.
+
+| Offset | Field |
+| --- | --- |
+| 0 | CRC16 u16, send zero |
+| 2 | Type u8 (3 for JPEG) and command u8 (0) |
+| 4 | X and Y u16, both zero |
+| 8 | Width 480 and height 800, u16 |
+| 12 | u32 with size (1–327680 B) in the high 22 bits and wrapping frame ID in the low 10 |
+| 16 | JPEG data |
+
+Confirm presentation using the screen or diagnostic counters. If a partial frame is abandoned, stop sending and cycle through `agent_monitor` before reentering `streaming`. Display exit, USB bus reset and OTA close out in-flight frames. [Header parser](../../components/sv_streaming/udisp.c)
+
+## UAC2
+
+AudioControl uses interface 2. Both directions carry mono S16LE PCM and use AudioStreaming alternate settings to start and stop. The microphone source is RX-to-P4 I²S. HostLink message `2A` reports dictation state and cues.
+
+| Direction | Interface and endpoints | Clock | Sample rate |
+| --- | --- | --- | --- |
+| Speaker | 3, isochronous OUT `03` and feedback IN `85` | `05` | 48 kHz default, 44.1 kHz selectable |
+| Microphone | 4, isochronous IN `84` | `04` | 32 kHz fixed |
+
+Speaker `GET_RANGE` returns both discrete rates in ascending order. Set the rate with `SET_CUR` in alternate setting 0 before switching to alternate setting 1. While streaming, the speaker only accepts its current rate. Feedback tracks the selected speaker rate. The microphone packet size remains fixed for 32 kHz.
+
+| Request | Setup bytes | Data bytes |
+| --- | --- | --- |
+| Read default speaker clock | `A1 01 00 01 02 05 04 00` | `80 BB 00 00` |
+| Select 44.1 kHz | `21 01 00 01 02 05 04 00` | `44 AC 00 00` |
+| Read microphone clock | `A1 01 00 01 02 04 04 00` | `00 7D 00 00` |
+
+Older V6 versions share clock `04` at 32 kHz. Plugin application PCM still reaches the Mac at 32 kHz. The Mac's USB playback follows the negotiated device format. Verify macOS enumeration, full duplex, and both speaker rates on the V6 candidate. [Descriptors](../../components/usb_device_uac/tusb_uac/uac_descriptors.h) · [Clock control and receive ring](../../components/usb_device_uac/usb_device_uac.c)
+
+## RX and TX
+
+The RX UART operates at 1,000,000 baud, 8N1. V6 uses AC710-compatible codecs for RX UART and TX USB. Each version-1 COBS record ends with a zero delimiter. Decoded fields are version and channel u8, nonzero sequence and payload size u16, payload, and CRC32C u32 covering header and payload.
+
+| Channel | P4 ↔ RX UART | P4 ↔ TX USB CDC |
+| --- | --- | --- |
+| 1 | 4 B control | 4 B maintenance control, including PING |
+| 2 | 1–197 B OTA payload | Up to 197 B outbound, up to 13 B status inbound |
+| 3 | 4 B battery and status | Battery uses the RX path |
+| 4 | 8 B wired pairing | 8 B wired pairing |
+| 5 / 6 | — | Debug logs / shipping mode |
+
+RX control carries a version/type byte with one nibble each, a nonzero internal sequence, event ID and event value. Type 1 is control and 2 is status. Battery query is `11 <seq> 00 00` on channel 3. Reports and change events use `12` and `13`, followed by sequence, percentage and status bits. Bit 0 indicates a valid sample. Invalid percentage is `FF`.
+
+P4 asserts DTR/RTS after TX enumeration and requires two valid PING replies. The bridge matches each response to the current request and connection. Verify DATA with `next_offset` and query before retrying an uncertain END. Bridge deadlines are 7 seconds for ordinary requests, 8 for BEGIN and 9 for END. Shipping mode confirms the final result with `SHIP_STATUS` for the original operation. [RX control](../../components/slashvibe_mic_control/README.md) · [TX maintenance](../../components/slashvibe_tx_usb_maintenance/README.md)
+
+The receiver delivers the controller input baseline on connection or source change. Subsequent samples include the full KEY1–KEY4 state and one of five joystick positions. Last-key release and joystick centering count as changes. A steady hold may remain silent. Report source invalidation explicitly. P4 sends no per-input acknowledgment.
+
+## Wire examples
+
+| Message | Payload | Full HDLC frame |
+| --- | --- | --- |
+| Address 1, screen awake | `33 01 01 00 00` | `7e 03 03 33 01 01 00 00 49 78 ef 75 7e` |
+| Address 1, dictation turn 42 starts | `2a 01 01 2a 00 00 00` | `7e 03 03 2a 01 01 2a 00 00 00 15 fc 75 03 7e` |
+| Address 5, layout query sequence 1 | `01 01 00 01 00 00 00` | `7e 0b 03 01 01 00 01 00 00 00 e4 32 44 3f 7e` |
+
+Update this reference with changes to direction, ID, fields, byte order, length, capability negotiation, error handling or compatibility. Include updated byte examples or executable vectors and verify both ends. Record the actual firmware version, profile and observed result for integration or hardware validation. [Verification entry points](../../tests/README.md)
