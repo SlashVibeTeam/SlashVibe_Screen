@@ -16,12 +16,32 @@ Screen implementation, compatibility limits, and verification procedures.
   behavior. Update README, DESIGN, and readiness records after acceptance of
   the corresponding checkpoint.
 
+## Coding standards
+
+- Use English for new or revised code identifiers, comments, and docstrings.
+  Preserve existing API names and protocol identifiers when compatibility requires it.
+- Write Git commit subjects and bodies in English.
+
+### Function naming
+
+- Use `snake_case` for C functions. For exported functions, put the owning
+  module's established prefix first and the action or query last, as in
+  `sv_ui_runtime_start` and `sv_system_boot_is_complete`.
+- Name functions for what they do. Use a verb for an operation and a predicate
+  for a boolean query. Reuse established terms and word order for the same
+  concept across related functions.
+- Match the Mac app's terminology for shared concepts. `host` means the Mac
+  side, `screen` means the P4 unit, `display` means its display function, and
+  `cdc` means the USB link between the Mac and Screen.
+  See the [SlashVibe APP naming principles](https://github.com/SlashVibeTeam/SlashVibe_APP/blob/5b4a6e5f8390db182582394dbff59f34b2b713c4/docs/architecture/naming.md).
+
 ## Documentation
 
 - Start with the root `README.md`. Use `docs/DESIGN.md` for Screen boundaries
   and `docs/README.md` to find operating and maintenance procedures.
 - Keep component-level contracts alongside their implementation. Cite pinned
   upstream commits for fields, directions, and topology shared by Mac, P4, and AW.
+  The companion Mac app repository is [SlashVibeTeam/SlashVibe_APP](https://github.com/SlashVibeTeam/SlashVibe_APP).
 - Write new and substantially updated documentation in English. Preserve code
   symbols, commands, protocol fields, log output, and chip names as written.
 - Use Git history to investigate retired board profiles and removed approaches.
