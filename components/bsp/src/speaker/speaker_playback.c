@@ -42,6 +42,21 @@ static const int16_t *prepare_stereo(const int16_t *pcm, size_t count,
     return s_speaker_stereo;
 }
 
+static void record_refill(void)
+{
+    const int64_t now = esp_timer_get_time();
+    if (sv_speaker_state.has_audio) {
+        const int64_t elapsed = now - sv_speaker_state.last_refill_us;
+        const unsigned gap = elapsed > UINT32_MAX ? UINT32_MAX : (unsigned)elapsed;
+        if (gap > atomic_load_explicit(&sv_speaker_state.max_refill_gap_us, memory_order_relaxed)) {
+            atomic_store_explicit(&sv_speaker_state.max_refill_gap_us, gap, memory_order_relaxed);
+        }
+    }
+    sv_speaker_state.last_refill_us = now;
+    sv_speaker_state.has_audio = true;
+    sv_speaker_state.sent_at_write = atomic_load_explicit(&sv_speaker_state.sent, memory_order_relaxed);
+}
+
 esp_err_t sv_speaker_begin(const sv_speaker_format_t *format, uint32_t timeout_ms,
                            sv_speaker_session_t *session)
 {
@@ -111,48 +126,55 @@ esp_err_t sv_speaker_write_observed(sv_speaker_session_t session, const int16_t 
         return ESP_ERR_INVALID_STATE;
     }
     size_t total_bytes = 0;
-    const size_t target_bytes = frames * 2 * sizeof(int16_t);
+    const size_t frame_bytes = 2 * sizeof(int16_t);
+    const size_t target_bytes = frames * frame_bytes;
     while(total_bytes < target_bytes) {
-        const size_t offset = total_bytes / (2 * sizeof(int16_t));
+        const size_t offset = total_bytes / frame_bytes;
         size_t count = frames - offset;
         if(count > SV_SPEAKER_DMA_FRAMES) count = SV_SPEAKER_DMA_FRAMES;
         const uint8_t channels = sv_speaker_state.format.channels;
         const int16_t *source = prepare_stereo(pcm + offset * channels, count, channels,
                                                sv_speaker_get_volume_bps());
+        const size_t requested_bytes = count * frame_bytes;
         size_t bytes = 0;
-        /* The IDF timeout applies repeatedly to DMA waits. Poll one chunk here so
-         * this public call has one deadline, even for large application buffers. */
         result = i2s_channel_write(sv_speaker_state.channel, source,
-                                   count * 2 * sizeof(int16_t), &bytes, 0);
-        total_bytes += bytes;
-        if(bytes) {
-            const int64_t now = esp_timer_get_time();
-            if(sv_speaker_state.has_audio) {
-                const int64_t elapsed = now - sv_speaker_state.last_refill_us;
-                const unsigned gap = elapsed > UINT32_MAX ? UINT32_MAX : (unsigned)elapsed;
-                if(gap > atomic_load_explicit(&sv_speaker_state.max_refill_gap_us, memory_order_relaxed))
-                    atomic_store_explicit(&sv_speaker_state.max_refill_gap_us, gap, memory_order_relaxed);
-            }
-            sv_speaker_state.last_refill_us = now;
-            sv_speaker_state.has_audio = true;
-            sv_speaker_state.sent_at_write = atomic_load_explicit(&sv_speaker_state.sent, memory_order_relaxed);
+                                   requested_bytes, &bytes, 0);
+        if (bytes) {
+            record_refill();
         }
-        if(bytes % (2 * sizeof(int16_t))) {
+        if (result == ESP_ERR_TIMEOUT && bytes % frame_bytes == 0 && bytes < requested_bytes) {
+            if (diag) ++diag->dma_waits;
+            const int64_t remaining_us = deadline - esp_timer_get_time();
+            if (timeout_ms && remaining_us >= 1000) {
+                /* The operation lock keeps the SDK write semaphore uncontended.
+                 * This suffix fits in one DMA block, so the driver waits at most
+                 * once for its ISR to return a writable buffer. */
+                size_t ready_bytes = 0;
+                result = i2s_channel_write(sv_speaker_state.channel,
+                                           source + bytes / sizeof(*source),
+                                           requested_bytes - bytes, &ready_bytes,
+                                           (uint32_t)(remaining_us / 1000));
+                if (ready_bytes) {
+                    record_refill();
+                }
+                bytes += ready_bytes;
+            }
+        }
+        total_bytes += bytes;
+        if(bytes % frame_bytes) {
             sv_speaker_state.stopping = true;
             result = ESP_ERR_INVALID_SIZE;
             break;
         }
         if(result != ESP_OK && result != ESP_ERR_TIMEOUT) break;
         if(total_bytes == target_bytes) { result = ESP_OK; break; }
-        if(bytes < count * 2 * sizeof(int16_t)) {
-            if(diag) ++diag->dma_waits;
-            if(!timeout_ms || !sv_speaker_wait(deadline)) { result = ESP_ERR_TIMEOUT; break; }
-        } else if(timeout_ms && esp_timer_get_time() >= deadline) {
+        if(result == ESP_ERR_TIMEOUT) break;
+        if(timeout_ms && esp_timer_get_time() >= deadline) {
             result = ESP_ERR_TIMEOUT;
             break;
         }
     }
-    *written_frames = total_bytes / (2 * sizeof(int16_t));
+    *written_frames = total_bytes / frame_bytes;
     if(diag && result == ESP_ERR_TIMEOUT) {
         diag->stage = SV_SPEAKER_TIMEOUT_DMA;
         diag->elapsed_us = (uint32_t)(esp_timer_get_time() - started_us);
