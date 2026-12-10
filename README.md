@@ -1,4 +1,4 @@
-# SlashVibe Screen SDK
+# SlashVibe Screen Firmware
 
 > **SlashVibe is on Kickstarter.** Back the device before the campaign ends on December 10: [https://www.kickstarter.com/projects/loda/slashvibe](https://www.kickstarter.com/projects/loda/slashvibe)
 
