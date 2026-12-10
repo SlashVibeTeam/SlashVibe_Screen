@@ -1,6 +1,6 @@
 <div align="center">
 
-# SlashVibe Screen SDK
+# SlashVibe Screen Firmware
 
 🌐 [slashvibe.ai](https://slashvibe.ai) · 💬 [Discord](https://discord.com/invite/VXBQ4wPphY) · 🛒 [Get a device](https://www.kickstarter.com/projects/loda/slashvibe)
 
