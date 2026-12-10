@@ -8,6 +8,8 @@ SlashVibe Screen has 16 MiB of flash, PSRAM, and one 3.97-inch BOE display with 
 
 Build, extend, and preview the SDK on your development computer. Install a custom image through the ESP-IDF ROM flashing workflow or use a compatible SlashVibe Mac app for local-image OTA on a provisioned device with a matching layout. [Device installation](#install-firmware-on-slashvibe-screen)
 
+To drive SlashVibe Screen from your own program instead of the SlashVibe app, start with the [host integration guide](https://github.com/SlashVibeTeam/SlashVibe_APP/blob/main/docs/integration/host-integration-guide.md).
+
 ## Development setup for coding agents
 
 Install **ESP-IDF v5.5.4** for ESP32-P4, activate it, and build the default Dashboard from the SDK root. If v5.5.4 is already installed, start with activation using the existing installation path.
