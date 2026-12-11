@@ -1,6 +1,12 @@
-# SlashVibe Screen SDK
+<div align="center">
 
-> **SlashVibe is on Kickstarter.** Back the device before the campaign ends on December 10: [https://www.kickstarter.com/projects/loda/slashvibe](https://www.kickstarter.com/projects/loda/slashvibe)
+# SlashVibe Screen Firmware
+
+🌐 [slashvibe.ai](https://slashvibe.ai) · 💬 [Discord](https://discord.com/invite/VXBQ4wPphY) · 🛒 [Get a device](https://www.kickstarter.com/projects/loda/slashvibe)
+
+<img src="docs/assets/sdk-wall.gif" alt="Apps, widgets and agent integrations built with the SlashVibe SDK, around a SlashVibe screen" width="480">
+
+</div>
 
 Develop and build firmware for SlashVibe Screen. The SDK includes the ESP32-P4 board support package, an LVGL UI runtime, USB host integration, microphone and input services, firmware update support, and a desktop simulator. Applications plug into the shared runtime through a small C interface.
 
