@@ -75,6 +75,8 @@ bool large_dashboard_get_motion_inspection(
     large_dashboard_motion_inspection_t *out_inspection);
 bool large_dashboard_handle_key(uint32_t key);
 bool large_dashboard_handle_send(void);
+/* UI task only. Emits a bounded skip intent for a capable Waiting request. */
+bool large_dashboard_handle_skip(void);
 bool large_dashboard_start_joystick_hold(uint32_t physical_key);
 bool large_dashboard_start_joystick_hold_at(uint32_t physical_key, uint32_t sample_ms, bool has_time);
 void large_dashboard_stop_joystick_hold(void);

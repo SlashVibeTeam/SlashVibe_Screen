@@ -1,4 +1,5 @@
 #include "slashvibe_dashboard_lvgl_detail_presentation.h"
+#include "slashvibe_detail_interaction.h"
 
 static const char *first_nonempty(const char *first,
                                   const char *second,
@@ -11,36 +12,9 @@ static const char *first_nonempty(const char *first,
     return fallback;
 }
 
-const char *sv_dashboard_lvgl_waiting_option_key(
-    sv_host_waiting_option_kind_t kind,
-    uint8_t index)
-{
-    static const char *const keys[] = {"A", "B", "C", "D", "E", "F"};
-    if(kind == SV_HOST_WAITING_OPTION_NAVIGATION_BACK) return "\xE2\x86\x90";
-    return index < (sizeof(keys) / sizeof(keys[0])) ? keys[index] : "?";
-}
-
 bool sv_dashboard_lvgl_detail_waiting_visible(const sv_host_task_t *task)
 {
-    if(task == NULL ||
-       (task->state != SV_HOST_TASK_INPUT &&
-        task->state != SV_HOST_TASK_APPROVE) ||
-       !task->waiting.has_waiting || task->waiting.waiting_id == 0U ||
-       task->waiting.question[0] == '\0' ||
-       task->waiting.option_count < SV_HOST_MIN_WAITING_OPTIONS ||
-       task->waiting.option_count > SV_HOST_MAX_WAITING_ROWS) {
-        return false;
-    }
-    for(uint8_t index = 0U; index < task->waiting.option_count; ++index) {
-        const sv_host_waiting_option_t *option = &task->waiting.options[index];
-        if(option->option_id == 0U || option->label[0] == '\0') return false;
-        for(uint8_t previous = 0U; previous < index; ++previous) {
-            if(task->waiting.options[previous].option_id == option->option_id) {
-                return false;
-            }
-        }
-    }
-    return true;
+    return sv_detail_waiting_has_options(task);
 }
 
 bool sv_dashboard_lvgl_detail_present(

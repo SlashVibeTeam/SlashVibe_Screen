@@ -37,6 +37,9 @@ bool sv_dashboard_controller_execute_detail_intent(
         host_action.action = intent->option_kind == SV_HOST_WAITING_OPTION_NAVIGATION_BACK ?
             SLASHVIBE_INTERACTION_ACTION_PREVIOUS_QUESTION : SLASHVIBE_INTERACTION_ACTION_SUBMIT_WAITING_OPTION;
         break;
+    case SV_DASHBOARD_DETAIL_INTENT_SKIP_QUESTION:
+        host_action.action = SLASHVIBE_INTERACTION_ACTION_SKIP_QUESTION;
+        break;
     case SV_DASHBOARD_DETAIL_INTENT_OPEN_HOST_SESSION:
         host_action.action = SLASHVIBE_INTERACTION_ACTION_OPEN_HOST_SESSION;
         break;
@@ -57,6 +60,8 @@ bool sv_dashboard_controller_execute_detail_intent(
         controller->pending_host_session_snapshot_sequence =
             host_action.snapshot_sequence;
         controller->open_sequence = intent->sequence;
+        controller->pending_host_session_waiting_id = intent->waiting_id;
+        controller->open_started_ms = lv_tick_get();
         controller->host_session_return_pending = true;
     }
     /* Admission only reserves the HostLink pending slot. The handoff success
@@ -74,10 +79,14 @@ void sv_dashboard_controller_request_host_session_return(
         .task_id = controller->pending_host_session_task_id,
         .snapshot_sequence = controller->pending_host_session_snapshot_sequence,
     };
+    controller->pending_host_session_waiting_id = 0;
     controller->open_sequence = 0;
     controller->host_session_return_pending = false;
     controller->pending_host_session_task_id = 0;
     controller->pending_host_session_snapshot_sequence = 0;
-    if(slashvibe_hostlink_interaction_action_is_enabled(action.action))
-        (void)slashvibe_hostlink_send_interaction_action(&action);
+    if(!slashvibe_hostlink_interaction_action_is_enabled(action.action) ||
+       !slashvibe_hostlink_send_interaction_action(&action)) {
+        slashvibe_hostlink_cancel_open(action.task_id, action.sequence);
+        request_send_error_feedback(controller);
+    }
 }

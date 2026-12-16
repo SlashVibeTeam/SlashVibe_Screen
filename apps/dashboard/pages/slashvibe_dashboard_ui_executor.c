@@ -94,7 +94,7 @@ bool sv_dashboard_ui_executor_apply(sv_dashboard_ui_executor_t *executor,
 
     /* A redraw may repeat the same submit intent after admission was refused.
      * Only a new user action, with its own sequence, can submit again. */
-    if(render_state->detail_intent.kind == SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION &&
+    if(render_state->detail_intent.kind != SV_DASHBOARD_DETAIL_INTENT_NONE &&
        executor->has_failed_detail_intent &&
        executor->failed_detail_intent_sequence == render_state->detail_intent.sequence) {
         return false;

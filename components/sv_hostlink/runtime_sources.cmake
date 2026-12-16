@@ -7,6 +7,7 @@ set(SV_HOSTLINK_RUNTIME_SOURCES
     src/maintenance/endpoints/slashvibe_tx_usb_ota_bridge.c
     src/maintenance/endpoints/usb_ota_binary_adapter.c
     src/session/slashvibe_hostlink.c
+    src/session/interaction_queue.c
     src/session/slashvibe_hostlink_freshness.c
     src/input/input_report.c
     src/input/slashvibe_hostlink_interaction_action.c

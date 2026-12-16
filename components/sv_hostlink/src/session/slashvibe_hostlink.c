@@ -1,5 +1,7 @@
 #include "recording_state.h"
+#include "interaction_queue.h"
 #include "slashvibe_hostlink.h"
+#include "hostlink/ctl1_cdc.h"
 #include "hostlink/usb_frame_tx.h"
 #include "hostlink/input_report.h"
 #include "slashvibe_hostlink_local_navigation.h"
@@ -60,12 +62,6 @@ enum {
 _Static_assert(HOSTLINK_MAINTENANCE_INTERVAL_MS <= 50,
                "interaction queues require a bounded scan cadence");
 
-typedef struct {
-    uint32_t generation;
-    uint8_t length;
-    uint8_t payload[SLASHVIBE_HOSTLINK_INTERACTION_ACTION_PAYLOAD_SIZE];
-} hostlink_interaction_pending_t;
-
 static slashvibe_hostlink_runtime_stats_t s_stats;
 static TaskHandle_t s_maintenance_task;
 
@@ -98,11 +94,9 @@ static HOSTLINK_MAINTENANCE_STACK_ATTR StackType_t
 static portMUX_TYPE s_stats_mux = portMUX_INITIALIZER_UNLOCKED;
 static portMUX_TYPE s_session_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_preserve_projection_on_next_hello;
-enum { INTERACTION_QUEUE_CAPACITY = 4 };
-static hostlink_interaction_pending_t s_interactions[INTERACTION_QUEUE_CAPACITY];
-static unsigned s_interaction_head, s_interaction_count;
-static struct { uint64_t task; uint32_t sequence; bool taken; } s_open;
-static struct { uint64_t task; uint32_t sequence; uint8_t kind; bool failed, missing_round; } s_selection;
+static sv_interaction_queue_t s_interactions;
+static uint64_t s_waiting_task;
+static uint8_t s_waiting_keys;
 static sv_input_reports_t s_reports;
 static uint8_t s_physical_up = SV_INPUT_JOYSTICK_UP, s_physical_down = SV_INPUT_JOYSTICK_DOWN;
 static bool s_page_presented;
@@ -281,24 +275,36 @@ void slashvibe_hostlink_scroll_directions(uint8_t physical_up, uint8_t physical_
     taskEXIT_CRITICAL(&s_session_mux);
 }
 
-void slashvibe_hostlink_observe_input(const sv_input_physical_state_t *sample)
+bool slashvibe_hostlink_observe_input(const sv_input_physical_state_t *sample)
 {
-    if(!sample) return;
+    if (!sample) {
+        return false;
+    }
+    const usb_ctl1_platform_t *platform = usb_ctl1_platform();
+    bool streaming = platform->streaming_active && platform->streaming_active();
     taskENTER_CRITICAL(&s_session_mux);
     bool known = s_page_presented && !s_navigation.exhausted;
     sv_input_target_t key = {0}, scroll = {0};
-    if(known && s_navigation.current.page == SV_HOST_NAVIGATION_DETAIL_PAGE) {
-        key = (sv_input_target_t){s_navigation.current.task_id, s_navigation.current.snapshot_sequence};
-        if(s_open.taken && s_open.task == key.task) scroll = key;
+    if (!streaming && known && s_navigation.current.page == SV_HOST_NAVIGATION_DETAIL_PAGE) {
+        key.task = s_navigation.current.task_id;
+        key.snapshot = s_navigation.current.snapshot_sequence;
+        if (s_interactions.open.taken && s_interactions.open.task == key.task) {
+            scroll = key;
+        } else if (s_waiting_task == key.task && !s_recording.active &&
+                   host_business_admission_ready_locked()) {
+            key.local_keys = s_waiting_keys;
+        }
     }
     uint8_t mapped = sample->direction == s_physical_up ? 1 :
                      sample->direction == s_physical_down ? 2 : 0;
     /* Physical key transitions also reach the host before its wake notification. */
     if(host_display_asleep_locked()) mapped = 0;
     bool kept = sv_input_reports_observe(&s_reports, sample, known, key, mapped, scroll);
+    bool host_owns_buttons = streaming || s_recording.active || scroll.task != 0;
     taskEXIT_CRITICAL(&s_session_mux);
     if(!kept) note_physical_input_admission_failure();
     if(s_maintenance_task) xTaskNotifyGive(s_maintenance_task);
+    return host_owns_buttons;
 }
 
 static void send_physical_reports(void)
@@ -313,8 +319,16 @@ static void send_physical_reports(void)
         taskENTER_CRITICAL(&s_session_mux);
         bool send = port_available_locked() && sv_input_reports_pop(&s_reports, &report);
         taskEXIT_CRITICAL(&s_session_mux);
-        if(send) note_tx_result(sv_usb_frame_write(SV_USB_DEVICE, report.bytes, report.length,
-                                                   generation, HOSTLINK_TX_TIMEOUT_MS));
+        if (send) {
+            esp_err_t result = sv_usb_frame_write(SV_USB_DEVICE, report.bytes, report.length,
+                                                   generation, HOSTLINK_TX_TIMEOUT_MS);
+            note_tx_result(result);
+            if (result != ESP_OK) {
+                taskENTER_CRITICAL(&s_session_mux);
+                sv_input_reports_write_failed(&s_reports, &report);
+                taskEXIT_CRITICAL(&s_session_mux);
+            }
+        }
         (void)xSemaphoreGive(s_snapshot_transaction_mutex);
         if(!send) return;
     }
@@ -375,73 +389,115 @@ static void retry_pending_navigation(void)
 void slashvibe_hostlink_interaction_action_transport_reset(void)
 {
     taskENTER_CRITICAL(&s_session_mux);
-    s_interaction_head = s_interaction_count = 0;
-    memset(&s_open, 0, sizeof(s_open));
-    memset(&s_selection, 0, sizeof(s_selection));
+    s_interactions = (sv_interaction_queue_t){0};
+    s_waiting_task = 0;
+    s_waiting_keys = 0;
+    taskEXIT_CRITICAL(&s_session_mux);
+}
+
+void slashvibe_hostlink_waiting_context(uint64_t task_id, uint64_t waiting_id, uint8_t local_keys)
+{
+    taskENTER_CRITICAL(&s_session_mux);
+    s_waiting_task = waiting_id ? task_id : 0;
+    s_waiting_keys = local_keys & 6U;
+    taskEXIT_CRITICAL(&s_session_mux);
+}
+
+bool slashvibe_hostlink_recording_active(void)
+{
+    taskENTER_CRITICAL(&s_session_mux);
+    bool active = s_recording.active;
+    taskEXIT_CRITICAL(&s_session_mux);
+    return active;
+}
+
+static void cancel_open_locked(void)
+{
+    sv_interaction_cancel(&s_interactions, &s_interactions.open);
+    sv_input_reports_cancel_scroll(&s_reports);
+}
+
+void slashvibe_hostlink_cancel_open(uint64_t task_id, uint32_t sequence)
+{
+    taskENTER_CRITICAL(&s_session_mux);
+    if (sequence && s_interactions.open.task == task_id &&
+        s_interactions.open.sequence == sequence) {
+        cancel_open_locked();
+    }
+    taskEXIT_CRITICAL(&s_session_mux);
+}
+
+void slashvibe_hostlink_cancel_selection(uint32_t sequence)
+{
+    taskENTER_CRITICAL(&s_session_mux);
+    if (sequence && s_interactions.selection.sequence == sequence) {
+        sv_interaction_cancel(&s_interactions, &s_interactions.selection);
+    }
     taskEXIT_CRITICAL(&s_session_mux);
 }
 
 bool slashvibe_hostlink_interaction_action_transport_admit(const uint8_t *payload, size_t size)
 {
-    if(!payload || size < 22 || size > sizeof(s_interactions[0].payload)) return false;
+    if(!payload || size < 22 || size > SLASHVIBE_HOSTLINK_INTERACTION_ACTION_PAYLOAD_SIZE) return false;
     uint32_t generation = usb_cdc_runtime_connection_generation();
     uint32_t sequence = slashvibe_hostlink_read_le32(payload + 2);
     uint64_t task = slashvibe_hostlink_read_le64(payload + 6);
     taskENTER_CRITICAL(&s_session_mux);
     if(payload[1] == SLASHVIBE_INTERACTION_ACTION_RETURN_HOST_SESSION) {
-        if(s_open.sequence != sequence || s_open.task != task) {
+        if(s_interactions.open.sequence != sequence || s_interactions.open.task != task) {
             taskEXIT_CRITICAL(&s_session_mux);
             return false;
         }
-        memset(&s_open, 0, sizeof(s_open));
-        sv_input_reports_cancel_scroll(&s_reports);
-    }
-    bool admitted = host_business_admission_ready_locked() && s_interaction_count < INTERACTION_QUEUE_CAPACITY;
-    if(admitted) {
-        unsigned tail = (s_interaction_head + s_interaction_count) % INTERACTION_QUEUE_CAPACITY;
-        s_interactions[tail].generation = generation;
-        s_interactions[tail].length = (uint8_t)size;
-        memcpy(s_interactions[tail].payload, payload, size);
-        ++s_interaction_count;
-        if(payload[1] == SLASHVIBE_INTERACTION_ACTION_OPEN_HOST_SESSION) {
-            s_open.task = task;
-            s_open.sequence = sequence;
-            s_open.taken = false;
-        } else if(payload[1] == SLASHVIBE_INTERACTION_ACTION_SUBMIT_WAITING_OPTION ||
-                  payload[1] == SLASHVIBE_INTERACTION_ACTION_PREVIOUS_QUESTION) {
-            s_selection.kind = payload[1];
-            s_selection.missing_round = false;
-            s_selection.task = task;
-            s_selection.sequence = sequence;
-            s_selection.failed = false;
+        unsigned queued = s_interactions.count;
+        cancel_open_locked();
+        if (queued != s_interactions.count) {
+            /* An unsent open was withdrawn. Mac has no handoff to return. */
+            taskEXIT_CRITICAL(&s_session_mux);
+            return true;
         }
     }
+    bool admitted = host_business_admission_ready_locked() &&
+        sv_interaction_admit(&s_interactions, payload, size, generation);
     taskEXIT_CRITICAL(&s_session_mux);
     if(!admitted) {
         taskENTER_CRITICAL(&s_stats_mux);
         ++s_stats.interaction_drop_count;
         taskEXIT_CRITICAL(&s_stats_mux);
+    } else if (s_maintenance_task) {
+        xTaskNotifyGive(s_maintenance_task);
     }
     return admitted;
 }
 
-bool slashvibe_hostlink_host_controls(uint64_t task_id, uint32_t sequence)
+sv_host_open_status_t slashvibe_hostlink_open_status(uint64_t task_id, uint32_t sequence)
 {
     taskENTER_CRITICAL(&s_session_mux);
-    bool taken = s_open.taken && s_open.task == task_id && s_open.sequence == sequence;
+    sv_host_open_status_t status = sv_interaction_open_status(&s_interactions, task_id, sequence);
     taskEXIT_CRITICAL(&s_session_mux);
-    return taken;
+    return status;
 }
 
-bool slashvibe_hostlink_take_selection_failure(uint32_t *sequence, bool *missing_round)
+bool slashvibe_hostlink_host_controls(uint64_t task_id, uint32_t sequence)
 {
-    if(!sequence || !missing_round) return false;
+    return slashvibe_hostlink_open_status(task_id, sequence) == SV_HOST_OPEN_TAKEN;
+}
+
+bool slashvibe_hostlink_take_selection_failure(uint32_t *sequence, bool *missing_round,
+                                                bool *unconfirmed)
+{
+    if(!sequence || !missing_round || !unconfirmed) return false;
     taskENTER_CRITICAL(&s_session_mux);
-    bool failed = s_selection.failed;
+    bool failed = s_interactions.selection.failed;
     if(failed) {
-        *sequence = s_selection.sequence;
-        *missing_round = s_selection.missing_round;
-        s_selection.failed = false;
+        *sequence = s_interactions.selection.sequence;
+        *missing_round = s_interactions.selection.missing_round;
+        *unconfirmed = s_interactions.selection.unconfirmed;
+        if (*missing_round && s_reports.other.task == s_interactions.selection.task &&
+            s_reports.other.text_round == s_interactions.selection.dictation_round) {
+            /* A failed retake must never restore the round rejected by Mac. */
+            s_reports.other.text_round = 0;
+        }
+        sv_interaction_cancel(&s_interactions, &s_interactions.selection);
     }
     taskEXIT_CRITICAL(&s_session_mux);
     return failed;
@@ -449,17 +505,17 @@ bool slashvibe_hostlink_take_selection_failure(uint32_t *sequence, bool *missing
 
 static void interaction_result(const uint8_t *body, size_t size)
 {
-    if(size != 15 || body[14] > 2) return;
-    uint32_t sequence = slashvibe_hostlink_read_le32(body + 2);
-    uint64_t task = slashvibe_hostlink_read_le64(body + 6);
-    if(!task || !sequence) return;
+    if (usb_cdc_runtime_request_generation() != usb_cdc_runtime_connection_generation()) {
+        return;
+    }
     taskENTER_CRITICAL(&s_session_mux);
-    if(body[1] == SLASHVIBE_INTERACTION_ACTION_OPEN_HOST_SESSION && body[14] <= 1 &&
-       s_open.task == task && s_open.sequence == sequence) s_open.taken = body[14] == 1;
-    if(body[1] == s_selection.kind && s_selection.task == task && s_selection.sequence == sequence &&
-       (body[14] == 0 || (body[14] == 2 && body[1] == SLASHVIBE_INTERACTION_ACTION_SUBMIT_WAITING_OPTION))) {
-        s_selection.failed = true;
-        s_selection.missing_round = body[14] == 2;
+    if (port_available_locked()) {
+        bool taken = s_interactions.open.taken;
+        sv_interaction_result(&s_interactions, body, size);
+        if (!taken && s_interactions.open.taken) {
+            /* A held local direction must return to CENTER before it can scroll Mac. */
+            sv_input_reports_cancel_scroll(&s_reports);
+        }
     }
     taskEXIT_CRITICAL(&s_session_mux);
 }
@@ -467,22 +523,25 @@ static void interaction_result(const uint8_t *body, size_t size)
 static void send_pending_interaction(void)
 {
     taskENTER_CRITICAL(&s_session_mux);
-    bool queued = s_interaction_count && port_available_locked();
+    bool queued = s_interactions.count && port_available_locked();
     taskEXIT_CRITICAL(&s_session_mux);
     if(!queued || !take_snapshot_transaction_mutex(HOSTLINK_SNAPSHOT_TRANSACTION_TIMEOUT_MS)) return;
     taskENTER_CRITICAL(&s_session_mux);
-    if(!s_interaction_count || !port_available_locked()) {
+    sv_pending_interaction_t item;
+    if (!port_available_locked() || !sv_interaction_pop(&s_interactions, &item)) {
         taskEXIT_CRITICAL(&s_session_mux);
         (void)xSemaphoreGive(s_snapshot_transaction_mutex);
         return;
     }
-    hostlink_interaction_pending_t item = s_interactions[s_interaction_head];
-    s_interaction_head = (s_interaction_head + 1) % INTERACTION_QUEUE_CAPACITY;
-    --s_interaction_count;
     taskEXIT_CRITICAL(&s_session_mux);
     esp_err_t result = sv_usb_frame_write(SV_USB_DEVICE, item.payload, item.length,
                                           item.generation, HOSTLINK_TX_TIMEOUT_MS);
     note_tx_result(result);
+    if (result != ESP_OK) {
+        taskENTER_CRITICAL(&s_session_mux);
+        sv_interaction_write_failed(&s_interactions, &item);
+        taskEXIT_CRITICAL(&s_session_mux);
+    }
     (void)xSemaphoreGive(s_snapshot_transaction_mutex);
 }
 

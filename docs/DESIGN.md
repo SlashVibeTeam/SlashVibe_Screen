@@ -170,13 +170,16 @@ The teaching process is initiated by Mac after the official firmware is confirme
 
 ## Waiting questions and back navigation
 
-- In subsequent questions, `Back` represents navigation actions, not business answers. Mac Projections must use explicit methods.
-  `navigationBack` option kind and stable option ID; Screen should not be guessed based on label text.
-- For the `navigationBack` on the left side of the renderer, a special return arrow is displayed, while the normal options continue in sequential numbering. This line is still included.
-  The focus moves locally, but upon confirmation, only the previous question is requested. No answer is written, the question is not advanced, and the previously selected box is not retained.
-- Agree on the wire value for `navigationBack` before implementing it in the
-  Mac encoder, Screen decoder, action intent, and host acknowledgement. Send
-  it only when Screen advertises support. Keep the current fallback otherwise.
+- The Dashboard projects the question and its controls from the host snapshot.
+  The adapter adds a local Back row when the question allows it. Multiple-choice
+  questions also have a Done row. Both rows sit outside the answer bitmap.
+- KEY2 confirms a single choice, toggles a multiple-choice answer or activates
+  the focused Back or Done row. KEY3 skips a question when permitted. A
+  rightward joystick movement requests the original Mac session. While the Mac
+  completes missing answers, the Dashboard pauses local answer input.
+- The host confirms progress with a snapshot. Keep the draft when submission
+  fails or its result is uncertain. Match answers by option ID and kind across
+  refreshes. [Waiting controls and compatibility](development/cross_device_protocol.md#waiting-questions-and-controls)
 
 ## State transition animation
 

@@ -896,6 +896,10 @@ void slashvibe_hostlink_task_state_project(const sv_task_pool_t *pool,
         card->waiting.right_action = task->waiting.right_action;
         card->waiting.draft = task->waiting.draft;
         card->waiting.can_go_back = task->waiting.can_go_back;
+        card->waiting.can_skip = task->waiting.can_skip;
+        card->waiting.completing_on_mac = task->waiting.completing_on_mac;
+        card->waiting.question_index = task->waiting.question_index;
+        card->waiting.question_total = task->waiting.question_total;
         card->waiting.can_open_host_session =
             task->waiting.can_open_host_session;
         card->waiting.waiting_id = task->waiting.waiting_id;

@@ -62,6 +62,8 @@ esp_err_t slashvibe_key_command_parse_name(const char *name, uint32_t *out_key)
     } else if(slashvibe_key_command_token_equals(name, "ESCAPE") ||
               slashvibe_key_command_token_equals(name, "ESC")) {
         *out_key = MOTION_DEMO_KEY_ESCAPE;
+    } else if(slashvibe_key_command_token_equals(name, "SKIP")) {
+        *out_key = SLASHVIBE_DASHBOARD_KEY_SKIP;
     } else if(slashvibe_key_command_token_equals(name, "HOLD DOWN")) {
         *out_key = SLASHVIBE_DASHBOARD_KEY_HOLD_DOWN;
     } else if(slashvibe_key_command_token_equals(name, "HOLD UP")) {

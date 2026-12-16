@@ -87,7 +87,6 @@ typedef struct {
 typedef struct {
     sv_dashboard_lvgl_detail_surface_t surface;
     bool handoff_active;
-    bool waiting_selection_active;
     bool waiting_content_active;
     bool content_transition_active;
     bool presentation_active;
@@ -103,7 +102,6 @@ typedef struct {
     uint8_t waiting_content_opa;
     int8_t history_active_index;
     uint16_t scroll_progress_q16;
-    uint16_t waiting_selection_progress_q16;
     uint16_t presentation_progress_q16;
     int32_t title_root_translate_x;
     lv_opa_t title_root_opa;
@@ -166,19 +164,25 @@ typedef struct {
     sv_dashboard_lvgl_scrollbar_t scrollbar;
     lv_obj_t *waiting_content;
     lv_obj_t *waiting_question;
+    lv_obj_t *waiting_progress;
+    lv_obj_t *waiting_done;
+    lv_obj_t *waiting_done_label;
     lv_obj_t *waiting_option_container[SV_HOST_MAX_WAITING_ROWS];
     sv_dashboard_lvgl_selection_glow_t
         waiting_option_glow[SV_HOST_MAX_WAITING_ROWS];
     lv_obj_t *waiting_option_key[SV_HOST_MAX_WAITING_ROWS];
-    char waiting_option_key_text[SV_HOST_MAX_WAITING_ROWS][4];
+    lv_obj_t *waiting_option_checkbox[SV_HOST_MAX_WAITING_ROWS];
     lv_obj_t *waiting_option[SV_HOST_MAX_WAITING_ROWS];
     lv_obj_t *handoff_overlay;
     char header_title_text[96];
     char body_text[SV_REPLY_TEXT_MAX + 1U];
     char current_step_text[129];
-    char waiting_question_text[SV_HOST_WAITING_QUESTION_MAX + 64U];
-    char waiting_option_text[SV_HOST_MAX_WAITING_ROWS]
-                             [SV_HOST_WAITING_OPTION_LABEL_MAX + 1U];
+    char waiting_question_text[SV_HOST_WAITING_QUESTION_MAX + 1U];
+    char waiting_progress_text[12];
+    char waiting_hint[64];
+    bool waiting_header_fixed;
+    bool waiting_has_done;
+    uint8_t waiting_rendered_option_count;
     uint64_t task_id;
     sv_host_task_state_t state;
     sv_dashboard_lvgl_detail_surface_t surface;
@@ -200,21 +204,14 @@ typedef struct {
     bool history_rebase_pending;
     uint32_t handoff_started_ms;
     sv_dashboard_motion_track_t scroll_motion;
-    sv_dashboard_motion_track_t waiting_selection_motion;
     uint16_t scroll_progress_q16;
-    uint16_t waiting_selection_progress_q16;
-    uint64_t waiting_id;
-    uint64_t waiting_option_ids[SV_HOST_MAX_WAITING_ROWS];
-    sv_host_waiting_option_kind_t
-        waiting_option_kinds[SV_HOST_MAX_WAITING_ROWS];
     uint64_t waiting_selected_option_id;
-    uint8_t waiting_option_count;
-    int32_t waiting_row_y[SV_HOST_MAX_WAITING_ROWS];
     uint8_t waiting_selected_option_index;
+    int32_t waiting_options_start;
+    sv_detail_waiting_option_layout_t waiting_options;
     uint8_t logical_controller_count;
     uint8_t periodic_controller_count;
     uint8_t animated_node_count;
-    bool waiting_selection_initialized;
     sv_dashboard_waiting_content_phase_t waiting_content_phase;
     uint32_t waiting_content_started_ms;
     uint32_t waiting_content_generation;

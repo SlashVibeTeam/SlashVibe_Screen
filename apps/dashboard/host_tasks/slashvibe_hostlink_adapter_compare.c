@@ -20,7 +20,12 @@ static bool waiting_content_equal(const slashvibe_waiting_state_t *lhs,
 {
     if(lhs->can_go_back != rhs->can_go_back || lhs->question_type != rhs->question_type || lhs->right_action != rhs->right_action ||
        lhs->has_waiting != rhs->has_waiting) return false;
-    if(lhs->can_open_host_session != rhs->can_open_host_session) return false;
+    if(lhs->can_open_host_session != rhs->can_open_host_session ||
+       lhs->can_skip != rhs->can_skip ||
+       lhs->completing_on_mac != rhs->completing_on_mac ||
+       lhs->question_index != rhs->question_index || lhs->question_total != rhs->question_total) {
+        return false;
+    }
     if(!lhs->has_waiting) return true;
 
     if(lhs->draft.choices != rhs->draft.choices || lhs->draft.dictation_round != rhs->draft.dictation_round ||

@@ -65,6 +65,13 @@ bool sv_dashboard_lvgl_detail_main_is_loading(const sv_host_task_t *task)
 static void hide_detail_waiting_options(sv_dashboard_lvgl_detail_page_t *page)
 {
     sv_detail_surface_set_hidden(page->waiting_question, true);
+    sv_detail_surface_set_hidden(page->waiting_done, true);
+    page->waiting_has_done = false;
+    page->waiting_rendered_option_count = 0;
+    page->waiting_selected_option_index = UINT8_MAX;
+    page->waiting_selected_option_id = 0U;
+    page->waiting_options_start = 0;
+    page->waiting_options = (sv_detail_waiting_option_layout_t){0};
     for(uint8_t index = 0U;
         index < SV_HOST_MAX_WAITING_ROWS;
         ++index) {
@@ -95,7 +102,8 @@ static void render_detail_output_layout(
                    page->config.title);
     lv_obj_set_pos(page->current_step,
                    SV_DASHBOARD_LVGL_DETAIL_INNER_X,
-                   SV_DASHBOARD_LVGL_DETAIL_SECTION_BODY_Y);
+                   SV_DASHBOARD_LVGL_DETAIL_SECTION_BODY_Y -
+                   (page->waiting_header_fixed ? SV_DASHBOARD_LVGL_DETAIL_WAITING_HEADER_H : 0));
     lv_obj_set_size(page->current_step,
                     SV_DASHBOARD_LVGL_DETAIL_INNER_W,
                     44);
@@ -121,6 +129,129 @@ static void render_detail_output_layout(
     lv_obj_set_height(page->main_content, content_height);
 }
 
+static void render_waiting_header(sv_dashboard_lvgl_detail_page_t *page,
+                                  const sv_host_task_t *task,
+                                  const sv_detail_interaction_t *interaction)
+{
+    bool waiting = task->state == SV_HOST_TASK_INPUT || task->state == SV_HOST_TASK_APPROVE;
+    if(page->waiting_header_fixed != waiting) {
+        page->waiting_header_fixed = waiting;
+        /* Waiting keeps the section header outside the scrolling document. */
+        lv_obj_set_y(page->main_content_transition,
+                     waiting ? 0 : SV_DASHBOARD_LVGL_DETAIL_SECTION_BODY_Y);
+        lv_obj_set_height(page->main_content_transition, waiting ? lv_pct(100) :
+                          SV_DASHBOARD_LVGL_DETAIL_TRACK_H - SV_DASHBOARD_LVGL_DETAIL_SECTION_BODY_Y);
+        lv_obj_t *header = page->working_section_header.root;
+        lv_obj_set_parent(header, waiting ? page->root : page->main_content);
+        lv_obj_set_pos(header, SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_X,
+                       SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_Y +
+                       (waiting ? SV_DASHBOARD_LVGL_HEADER_H : 0));
+        int32_t viewport_y = SV_DASHBOARD_LVGL_HEADER_H +
+                             (waiting ? SV_DASHBOARD_LVGL_DETAIL_WAITING_HEADER_H : 0);
+        page->viewport_height = SV_DASHBOARD_LVGL_SCREEN_H - viewport_y;
+        lv_obj_set_pos(page->viewport, 0, viewport_y);
+        lv_obj_set_height(page->viewport, page->viewport_height);
+        int32_t scrollbar_height = waiting ? page->viewport_height - 40 :
+                                              SV_DASHBOARD_LVGL_DETAIL_SCROLLBAR_H;
+        lv_obj_set_pos(page->scrollbar.root, waiting ? 790 : SV_DASHBOARD_LVGL_DETAIL_SCROLLBAR_X,
+                       waiting ? viewport_y + 20 : SV_DASHBOARD_LVGL_DETAIL_SCROLLBAR_Y);
+        lv_obj_set_height(page->scrollbar.root, scrollbar_height);
+        page->scrollbar.track_height = scrollbar_height;
+    }
+    bool show_progress = waiting && task->waiting.question_total > 1U &&
+                         task->waiting.question_index > 0U &&
+                         task->waiting.question_index <= task->waiting.question_total;
+    sv_detail_surface_set_hidden(page->waiting_progress, !show_progress);
+    if(show_progress) {
+        char progress[sizeof(page->waiting_progress_text)];
+        snprintf(progress, sizeof(progress), "%u/%u", (unsigned)task->waiting.question_index,
+                 (unsigned)task->waiting.question_total);
+        sv_detail_surface_set_cached_label(page->waiting_progress, page->waiting_progress_text,
+                                           sizeof(page->waiting_progress_text), progress);
+    }
+    if(!waiting) {
+        page->waiting_hint[0] = '\0';
+        return;
+    }
+
+    const char *hint = sv_detail_waiting_can_open(task) ? "Right to open on Mac" : "Up/down to browse";
+    if(interaction && interaction->host_session_active) {
+        hint = "On Mac · Left to return";
+    } else if(task->waiting.completing_on_mac) {
+        hint = "Completing on Mac";
+    } else if(interaction != NULL && interaction->submission_unconfirmed) {
+        hint = "Check on Mac";
+    } else if(interaction != NULL && interaction->submission_failed) {
+        hint = "Not sent · press again";
+    } else if(interaction && interaction->is_waiting) {
+        const uint8_t index = interaction->selected_option_index;
+        const bool focused = interaction->waiting_focus == SV_DETAIL_WAITING_OPTIONS;
+        hint = interaction->has_done ? "Turn to move · Press to check" :
+                                       "Turn to pick · Press to confirm";
+        if(focused && interaction->has_done && index == interaction->option_count) {
+            hint = !interaction->checked_options ? "Check an option first" :
+                sv_detail_waiting_can_submit(task, interaction, interaction->checked_options) ?
+                "Press to send" : "Finish dictating Other";
+        } else if(focused && index < task->waiting.option_count &&
+                  task->waiting.options[index].kind == SV_HOST_WAITING_OPTION_NAVIGATION_BACK) {
+            hint = "Press to go back";
+        }
+    }
+    snprintf(page->waiting_hint, sizeof(page->waiting_hint), "%s", hint);
+    /* Question content can swap on an animation tick without a new render revision. */
+    sv_dashboard_lvgl_detail_section_header_t *header = &page->working_section_header;
+    if(strcmp(header->title_text, "Waiting") == 0) {
+        if(header->meta_transition_pending && !header->meta_transition_swapped) {
+            sv_detail_surface_cache_text(header->pending_meta_text, sizeof(header->pending_meta_text),
+                                         page->waiting_hint);
+        } else {
+            sv_detail_surface_set_cached_label(header->meta, header->meta_text,
+                                               sizeof(header->meta_text), page->waiting_hint);
+        }
+    }
+}
+
+static void render_waiting_done(sv_dashboard_lvgl_detail_page_t *page,
+                                const sv_host_task_t *task,
+                                const sv_detail_interaction_t *interaction, int32_t row_y)
+{
+    sv_detail_surface_set_hidden(page->waiting_done, !page->waiting_has_done);
+    if(!page->waiting_has_done) return;
+
+    bool selected = interaction != NULL && interaction->waiting_focus == SV_DETAIL_WAITING_OPTIONS &&
+                    interaction->selected_option_index == interaction->option_count;
+    bool available = interaction != NULL &&
+        sv_detail_waiting_can_submit(task, interaction, interaction->checked_options);
+    lv_obj_set_pos(page->waiting_done, SV_DASHBOARD_LVGL_SCREEN_W - 30 -
+                   SV_DASHBOARD_LVGL_DETAIL_WAITING_DONE_W, row_y);
+    lv_obj_set_style_border_opa(page->waiting_done, selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_shadow_opa(page->waiting_done, selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_color(page->waiting_done_label, lv_color_hex(available ?
+        SV_DASHBOARD_LVGL_COLOR_WAITING : SV_DASHBOARD_LVGL_COLOR_DONE_DISABLED), 0);
+}
+
+static void resize_glow(sv_dashboard_lvgl_selection_glow_t *g, int32_t height)
+{
+    int32_t delta = height - lv_obj_get_height(g->edge);
+    if(delta == 0) return;
+    lv_obj_t *layers[] = {g->root, g->far_halo, g->halo, g->mid_halo,
+        g->near_halo, g->inner_halo, g->edge, g->left_corner_clip,
+        g->left_corner_edge, g->highlight};
+    for(unsigned i = 0; i < sizeof(layers)/sizeof(layers[0]); ++i) {
+        lv_obj_set_height(layers[i], lv_obj_get_height(layers[i]) + delta);
+    }
+    lv_obj_set_y(g->gradient_bottom, lv_obj_get_y(g->gradient_bottom) + delta);
+}
+
+static int32_t waiting_text_height(lv_obj_t *label, int32_t width)
+{
+    lv_point_t size;
+    lv_text_get_size(&size, lv_label_get_text(label), lv_obj_get_style_text_font(label, 0),
+                     lv_obj_get_style_text_letter_space(label, 0),
+                     lv_obj_get_style_text_line_space(label, 0), width, LV_TEXT_FLAG_NONE);
+    return size.y;
+}
+
 static void render_detail_waiting_layout(
     sv_dashboard_lvgl_detail_page_t *page,
     const sv_host_task_t *task,
@@ -136,24 +267,29 @@ static void render_detail_waiting_layout(
 
     set_reply_label(page, body);
 
-    lv_obj_set_pos(page->waiting_question,
-                   SV_DASHBOARD_LVGL_DETAIL_INNER_X,
-                   SV_DASHBOARD_LVGL_DETAIL_SECTION_BODY_Y);
-    lv_obj_set_size(page->waiting_question,
-                    SV_DASHBOARD_LVGL_DETAIL_INNER_W,
-                    124);
-    char heading[sizeof(page->waiting_question_text)];
-    const char *question = task->waiting.question;
-    if(task->waiting.question_type) {
-        const char *hint = task->waiting.right_action == 1 ? "Move right for next question" : "Move right to submit";
-        snprintf(heading, sizeof(heading), "%s\n%s", question, hint);
-        question = heading;
-    }
+    /* Measure the prompt, rows, borders and scroll anchors once when binding content.
+     * The animation only changes each row's highlight intensity. */
+    const int32_t question_y = SV_DASHBOARD_LVGL_DETAIL_SECTION_BODY_Y -
+                               SV_DASHBOARD_LVGL_DETAIL_WAITING_HEADER_H;
+    const int32_t row_width = SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_W;
+    const int32_t text_width = row_width - 90;
+    const int32_t padding = 12, gap = 8;
     sv_detail_surface_set_cached_label(page->waiting_question, page->waiting_question_text,
-                                      sizeof(page->waiting_question_text), question);
+                                      sizeof(page->waiting_question_text), task->waiting.question);
     sv_detail_surface_set_hidden(page->waiting_question, false);
-
-    int32_t next_y = SV_DASHBOARD_LVGL_DETAIL_WAITING_OPTION_Y;
+    int32_t question_height = waiting_text_height(page->waiting_question, row_width);
+    lv_obj_set_pos(page->waiting_question, SV_DASHBOARD_LVGL_DETAIL_INNER_X, question_y);
+    lv_obj_set_size(page->waiting_question, row_width, question_height);
+    const int32_t first_y = question_y + question_height + 12;
+    const int32_t focus_y = SV_DASHBOARD_LVGL_DETAIL_WAITING_FOCUS_Y;
+    int32_t next_y = first_y;
+    page->waiting_options_start = first_y > focus_y ? first_y - focus_y : 0;
+    page->waiting_rendered_option_count = task->waiting.option_count;
+    page->waiting_has_done = sv_detail_waiting_has_done(task);
+    page->waiting_selected_option_index = UINT8_MAX;
+    page->waiting_selected_option_id = 0U;
+    sv_detail_waiting_option_layout_t *layout = &page->waiting_options;
+    *layout = (sv_detail_waiting_option_layout_t){.count = task->waiting.option_count};
     for(uint8_t index = 0U;
         index < SV_HOST_MAX_WAITING_ROWS;
         ++index) {
@@ -166,17 +302,21 @@ static void render_detail_waiting_layout(
                 false);
             continue;
         }
-        page->waiting_row_y[index] = next_y;
-        lv_obj_set_y(container, next_y);
-        lv_obj_set_y(page->waiting_option_glow[index].root, next_y);
-        sv_detail_surface_set_cached_label(
-            page->waiting_option_key[index],
-            page->waiting_option_key_text[index],
-            sizeof(page->waiting_option_key_text[index]),
-            interaction && (interaction->checked_options & (1u << index)) ? "+" :
-            sv_dashboard_lvgl_waiting_option_key(
-                task->waiting.options[index].kind,
-                index));
+        const bool back = task->waiting.options[index].kind == SV_HOST_WAITING_OPTION_NAVIGATION_BACK;
+        const bool checked = interaction && (interaction->checked_options & (1U << index));
+        lv_obj_t *checkbox = page->waiting_option_checkbox[index];
+        lv_obj_t *key = page->waiting_option_key[index];
+        static const char *const letters[SV_HOST_MAX_WAITING_OPTIONS] = {"A", "B", "C", "D", "E", "F"};
+        const bool multi = !back && page->waiting_has_done;
+        const char *key_text = back ? LV_SYMBOL_LEFT : multi ? LV_SYMBOL_OK : letters[index];
+        lv_obj_set_style_border_width(checkbox, multi ? 2 : 0, 0);
+        lv_obj_set_style_bg_color(checkbox, lv_color_hex(SV_DASHBOARD_LVGL_COLOR_WAITING), 0);
+        lv_obj_set_style_bg_opa(checkbox, multi && checked ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_text_font(key, multi || back ? LV_FONT_DEFAULT : page->config.current_step, 0);
+        if(strcmp(lv_label_get_text(key), key_text)) lv_label_set_text_static(key, key_text);
+        lv_obj_set_style_text_color(key, lv_color_hex(multi ? SV_DASHBOARD_LVGL_COLOR_SCREEN :
+                                                     SV_DASHBOARD_LVGL_COLOR_WAITING), 0);
+        sv_detail_surface_set_hidden(key, multi && !checked);
         /* Only the trailing blank spaces in the displayed text should be removed. The option labels and the line breaks in the main text should be retained. */
         char option_text[SV_HOST_WAITING_OPTION_LABEL_MAX + 1];
         memcpy(option_text, task->waiting.options[index].label, sizeof(option_text));
@@ -189,7 +329,7 @@ static void render_detail_waiting_layout(
                option_text[text_length - 1U] == '\t')) {
             option_text[--text_length] = '\0';
         }
-        const bool expanded = interaction && (interaction->checked_options & (1u << index)) &&
+        const bool expanded = checked &&
             task->waiting.options[index].kind == SV_HOST_WAITING_OPTION_OTHER;
         char expanded_text[sizeof(option_text) + sizeof(interaction->other_text) + 64];
         const char *line = option_text;
@@ -203,31 +343,50 @@ static void render_detail_waiting_layout(
         }
         lv_obj_t *label = page->waiting_option[index];
         if(strcmp(lv_label_get_text(label), line)) lv_label_set_text(label, line);
-        int32_t height = 78;
-        if(expanded) {
-            lv_point_t measured;
-            lv_text_get_size(&measured, line, lv_obj_get_style_text_font(label, 0),
-                lv_obj_get_style_text_letter_space(label, 0), lv_obj_get_style_text_line_space(label, 0),
-                654, LV_TEXT_FLAG_NONE);
-            if(measured.y + 40 > height) height = measured.y + 40;
+        int32_t text_height = waiting_text_height(label, text_width);
+        const int32_t box_size = SV_DASHBOARD_LVGL_DETAIL_WAITING_CHECKBOX_SIZE;
+        int32_t height = (text_height > box_size ? text_height : box_size) + 2 * padding;
+        sv_dashboard_lvgl_selection_glow_t *glow = &page->waiting_option_glow[index];
+        lv_obj_set_pos(container, SV_DASHBOARD_LVGL_DETAIL_INNER_X, next_y);
+        lv_obj_set_size(container, row_width, height);
+        lv_obj_set_pos(label, 60, (height - text_height) / 2);
+        lv_obj_set_size(label, text_width, text_height);
+        lv_obj_set_pos(checkbox, 22, (height - box_size) / 2);
+        lv_obj_set_pos(glow->root, SV_DASHBOARD_LVGL_DETAIL_INNER_X, next_y);
+        resize_glow(glow, height);
+        layout->offsets[index] = next_y - first_y;
+        int32_t overflow = height - (page->viewport_height - focus_y);
+        layout->read_tail[index] = overflow > 0 ? overflow : 0;
+        next_y += height + gap;
+
+        bool selected = interaction && interaction->waiting_focus == SV_DETAIL_WAITING_OPTIONS &&
+                        interaction->selected_option_index == index;
+        if(selected) {
+            page->waiting_selected_option_index = index;
+            page->waiting_selected_option_id = task->waiting.options[index].option_id;
         }
-        lv_obj_set_height(container, height);
-        lv_obj_set_height(label, expanded ? height - 40 : 42);
-        next_y += height + SV_DASHBOARD_LVGL_DETAIL_WAITING_OPTION_STEP - 78;
-        bool selected =
-            interaction != NULL && interaction->waiting_focus ==
-                SV_DETAIL_WAITING_OPTIONS &&
-            interaction->selected_option_index == index;
-        sv_dashboard_lvgl_selection_glow_set_selected(
-            &page->waiting_option_glow[index],
-            selected);
+        if(!page->config.staggered_page_motion) {
+            sv_dashboard_lvgl_selection_glow_set_selected(glow, selected);
+        }
         lv_obj_set_style_text_color(
             page->waiting_option[index],
             lv_color_hex(SV_DASHBOARD_LVGL_COLOR_TEXT), 0);
         sv_detail_surface_set_hidden(container, false);
     }
 
-    page->main_content_height = next_y + 24;
+    const int32_t bottom_button_y = page->viewport_height - SV_DASHBOARD_LVGL_DETAIL_WAITING_DONE_BOTTOM -
+                                    SV_DASHBOARD_LVGL_DETAIL_WAITING_DONE_H;
+    const int32_t done_y = next_y > bottom_button_y ? next_y : bottom_button_y;
+    render_waiting_done(page, task, interaction, done_y);
+    int32_t height = next_y - gap + 24;
+    if(page->waiting_has_done) {
+        layout->offsets[layout->count++] = done_y - first_y;
+        height = done_y + SV_DASHBOARD_LVGL_DETAIL_WAITING_DONE_H +
+                 SV_DASHBOARD_LVGL_DETAIL_WAITING_DONE_BOTTOM;
+    }
+    if(height < page->viewport_height) height = page->viewport_height;
+    page->main_content_height = height;
+    lv_obj_set_height(page->waiting_content, height);
     lv_obj_set_height(page->main_content,
                       page->main_content_height);
 }
@@ -238,6 +397,7 @@ void sv_dashboard_lvgl_detail_main_render(sv_dashboard_lvgl_detail_page_t *page,
 {
     sv_dashboard_lvgl_detail_presentation_t presentation;
     if(!sv_dashboard_lvgl_detail_present(task, &presentation)) return;
+    render_waiting_header(page, task, interaction);
     bool waiting = sv_dashboard_lvgl_detail_waiting_visible(task);
     bool waiting_without_options = !waiting &&
         (task->state == SV_HOST_TASK_INPUT || task->state == SV_HOST_TASK_APPROVE);
@@ -254,8 +414,10 @@ void sv_dashboard_lvgl_detail_main_render(sv_dashboard_lvgl_detail_page_t *page,
     /* Header geometry is derived from the complete target state on every
      * render. The page transition controller decides when this target is
      * committed, so no state branch may inherit a previous anchor. */
-    lv_obj_set_y(page->working_section_header.root,
-                 SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_Y);
+    if(!page->waiting_header_fixed) {
+        lv_obj_set_y(page->working_section_header.root,
+                     SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_Y);
+    }
     const slashvibe_working_history_t *history = task->working_history;
     const slashvibe_working_items_t *working_items = task->working_items;
     bool loading = sv_dashboard_lvgl_detail_main_is_loading(task);
@@ -271,9 +433,19 @@ void sv_dashboard_lvgl_detail_main_render(sv_dashboard_lvgl_detail_page_t *page,
     sv_dashboard_lvgl_step_list_set_hidden(&page->main_steps,
                                            !show_steps);
 
-    if(waiting_without_options && task->waiting.question_type >= 3 && task->waiting.can_open_host_session) {
-        render_detail_output_layout(page, "Move right to answer on Mac", task->waiting.question,
-                                    480, SV_DASHBOARD_LVGL_DETAIL_SECTION_BODY_Y, true);
+    if(waiting_without_options && task->waiting.question_type >= 3) {
+        const int32_t body_y = SV_DASHBOARD_LVGL_DETAIL_SECTION_BODY_Y + 52 -
+                               SV_DASHBOARD_LVGL_DETAIL_WAITING_HEADER_H;
+        lv_point_t measured;
+        lv_text_get_size(&measured, task->waiting.question, lv_obj_get_style_text_font(page->body, 0),
+                         lv_obj_get_style_text_letter_space(page->body, 0),
+                         lv_obj_get_style_text_line_space(page->body, 0),
+                         SV_DASHBOARD_LVGL_DETAIL_INNER_W, LV_TEXT_FLAG_NONE);
+        int32_t content_height = body_y + measured.y + 24;
+        if(content_height < page->viewport_height) content_height = page->viewport_height;
+        render_detail_output_layout(page, task->waiting.can_open_host_session ?
+                                    "Open on Mac" : "Answer in the original app", task->waiting.question,
+                                    content_height, body_y, true);
         return;
     }
     if(loading || (waiting_without_options && !waiting_has_body)) {
@@ -282,12 +454,7 @@ void sv_dashboard_lvgl_detail_main_render(sv_dashboard_lvgl_detail_page_t *page,
         sv_detail_surface_set_hidden(page->current_spinner, true);
         sv_detail_surface_set_hidden(page->current_step, true);
         sv_detail_surface_set_hidden(page->body, true);
-        sv_detail_surface_set_hidden(page->waiting_question, true);
-        for(uint8_t index = 0U;
-            index < SV_HOST_MAX_WAITING_ROWS;
-            ++index) {
-            sv_detail_surface_set_hidden(page->waiting_option_container[index], true);
-        }
+        hide_detail_waiting_options(page);
         page->main_content_height =
             SV_DASHBOARD_LVGL_DETAIL_LOADING_VIEWPORT_H;
         lv_obj_set_height(page->main_content,
@@ -303,7 +470,9 @@ void sv_dashboard_lvgl_detail_main_render(sv_dashboard_lvgl_detail_page_t *page,
                                     "",
                                     presentation.body,
                                     480,
-                                    SV_DASHBOARD_LVGL_DETAIL_SECTION_BODY_Y,
+                                    SV_DASHBOARD_LVGL_DETAIL_SECTION_BODY_Y -
+                                    (waiting_without_options ?
+                                        SV_DASHBOARD_LVGL_DETAIL_WAITING_HEADER_H : 0),
                                     false);
         return;
     }

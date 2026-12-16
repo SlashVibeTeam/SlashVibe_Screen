@@ -1097,10 +1097,6 @@ bool sv_dashboard_lvgl_detail_bounds(
 {
     if(renderer == NULL || !renderer->initialized ||
        !sv_dashboard_lvgl_detail_page_bounds(&renderer->detail, bounds)) return false;
-    if(renderer->config.staggered_page_motion &&
-       (renderer->detail.state == SV_HOST_TASK_INPUT || renderer->detail.state == SV_HOST_TASK_APPROVE)) {
-        sv_dashboard_page_motion_bounds(renderer, bounds);
-    }
     return true;
 }
 
@@ -1214,7 +1210,7 @@ bool sv_dashboard_lvgl_inspect(
         mission.provider_health_color_rgb;
     out_inspection->selection_color_rgb = mission.selection_color_rgb;
     out_inspection->detail_waiting_selection_active =
-        detail.waiting_selection_active;
+        renderer->staggered_motion.selection_active;
     out_inspection->detail_waiting_content_active =
         detail.waiting_content_active;
     out_inspection->detail_content_transition_active =
@@ -1259,7 +1255,8 @@ bool sv_dashboard_lvgl_inspect(
     out_inspection->detail_scroll_progress_q16 =
         detail.scroll_progress_q16;
     out_inspection->detail_waiting_selection_progress_q16 =
-        detail.waiting_selection_progress_q16;
+        renderer->staggered_motion.selection_active ?
+            renderer->staggered_motion.selection_progress_q16 : UINT16_MAX;
     out_inspection->detail_waiting_selected_option_id =
         detail.waiting_selected_option_id;
     out_inspection->detail_waiting_content_bound_id =
@@ -1372,8 +1369,9 @@ static uint64_t motion_digest_from_inspection(
     }
     hash = digest_mix(hash, mission->scroll_progress_q16);
     hash = digest_mix(hash, detail->scroll_progress_q16);
-    hash = digest_mix(hash, detail->waiting_selection_progress_q16);
-    hash = digest_mix(hash, detail->waiting_selection_active);
+    hash = digest_mix(hash, renderer->staggered_motion.selection_active ?
+                       renderer->staggered_motion.selection_progress_q16 : UINT16_MAX);
+    hash = digest_mix(hash, renderer->staggered_motion.selection_active);
     hash = digest_mix(hash, (uint32_t)detail->waiting_selection_y);
     hash = digest_mix(hash, detail->waiting_selected_option_id);
     hash = digest_mix(hash, detail->waiting_content_active);

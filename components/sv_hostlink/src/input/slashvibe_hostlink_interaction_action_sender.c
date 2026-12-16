@@ -33,6 +33,7 @@ bool slashvibe_hostlink_interaction_action_is_enabled(
         &s_device_features, memory_order_acquire);
     switch(action) {
     case SLASHVIBE_INTERACTION_ACTION_PREVIOUS_QUESTION:
+    case SLASHVIBE_INTERACTION_ACTION_SKIP_QUESTION:
     case SLASHVIBE_INTERACTION_ACTION_SUBMIT_WAITING_OPTION:
         return (flags & SLASHVIBE_HOSTLINK_HOST_FEATURE_SEMANTIC_ACTIONS) != 0U &&
                (device_flags & SLASHVIBE_HOSTLINK_FEATURE_SEMANTIC_ACTIONS) != 0U;

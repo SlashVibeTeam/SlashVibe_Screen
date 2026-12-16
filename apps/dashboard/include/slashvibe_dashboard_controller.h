@@ -22,6 +22,8 @@ typedef struct {
     void *action_sink_ctx;
     uint64_t pending_host_session_task_id;
     uint64_t pending_host_session_snapshot_sequence;
+    uint64_t pending_host_session_waiting_id;
+    uint32_t open_started_ms;
     uint32_t open_sequence;
     bool host_session_return_pending;
 } sv_dashboard_controller_t;

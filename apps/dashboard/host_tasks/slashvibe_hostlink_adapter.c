@@ -141,6 +141,10 @@ void sv_app_workspace_from_hostlink(sv_app_workspace_t *out,
         task->waiting.question_type = src->waiting.question_type;
         task->waiting.right_action = src->waiting.right_action;
         task->waiting.draft = src->waiting.draft;
+        task->waiting.can_skip = src->waiting.can_skip;
+        task->waiting.completing_on_mac = src->waiting.completing_on_mac;
+        task->waiting.question_index = src->waiting.question_index;
+        task->waiting.question_total = src->waiting.question_total;
         task->waiting.can_go_back = src->waiting.can_go_back;
         task->waiting.can_open_host_session =
             src->waiting.can_open_host_session;

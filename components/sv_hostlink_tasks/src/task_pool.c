@@ -405,6 +405,15 @@ static void digest_waiting(uint32_t *crc, const sv_host_waiting_t *w, uint16_t l
         digest_le32(crc, w->draft.dictation_round);
         digest_text_bytes(crc, w->draft.text, strlen(w->draft.text));
     }
+    if (w->question_total > 0) {
+        digest_field(crc, 9, 6);
+        digest_byte(crc, 1);
+        digest_byte(crc, (w->can_skip ? 1U : 0U) |
+                         (w->can_open_host_session ? 2U : 0U) |
+                         (w->completing_on_mac ? 4U : 0U));
+        digest_le16(crc, w->question_index);
+        digest_le16(crc, w->question_total);
+    }
 }
 
 static void digest_full_record(uint32_t *crc, const sv_host_task_t *task, uint32_t revision)
@@ -418,6 +427,9 @@ static void digest_full_record(uint32_t *crc, const sv_host_task_t *task, uint32
         length += sizes[i];
     }
     if(waiting) length += 3 + waiting;
+    if (waiting && task->waiting.question_total > 0) {
+        length += 3 + 6;
+    }
     digest_byte(crc, 1);
     digest_le32(crc, length);
     digest_le64(crc, task->task_id);

@@ -200,6 +200,18 @@ static bool apply_detail_scroll_delta(simulator_t *simulator,
     return true;
 }
 
+static bool skip_waiting_question(simulator_t *simulator)
+{
+    sv_detail_interaction_bounds_t bounds;
+    const sv_detail_interaction_bounds_t *detail_bounds =
+        sv_dashboard_lvgl_detail_bounds(simulator->renderer, &bounds) ? &bounds : NULL;
+    if(!sv_sim_scenario_apply_detail_input(&simulator->scenario, SV_DETAIL_INPUT_SKIP, detail_bounds)) {
+        return false;
+    }
+    render_scenario(simulator);
+    return true;
+}
+
 static void update_scroll_hold(simulator_t *simulator)
 {
     if(simulator == NULL || simulator->scenario.state.page !=
@@ -580,6 +592,8 @@ static void update_keyboard(simulator_t *simulator)
               key_pressed(simulator, keyboard, SDL_SCANCODE_KP_ENTER)) {
         input = SV_DASHBOARD_LOCAL_INPUT_ACTIVATE;
         has_input = true;
+    } else if(detail && key_pressed(simulator, keyboard, SDL_SCANCODE_X)) {
+        (void)skip_waiting_question(simulator);
     }
     if(has_input) (void)apply_semantic_input(simulator, input);
 
@@ -1107,7 +1121,7 @@ static bool run_waiting_selection_keyframes(simulator_t *simulator,
     if(simulator->scenario.state.detail_interaction.waiting_focus !=
            SV_DETAIL_WAITING_OPTIONS ||
        !inspect_renderer(simulator, &inspection) ||
-       simulator->renderer->staggered_motion.selection_active ||
+       inspection.detail_waiting_selection_active ||
        !capture_frame(simulator,
                       directory,
                       "waiting-focus-a",
@@ -1137,6 +1151,8 @@ static bool run_waiting_selection_keyframes(simulator_t *simulator,
         if(!inspect_renderer(simulator, &inspection) ||
            inspection.detail_waiting_selected_option_index != 1U ||
            inspection.detail_waiting_selected_option_id == initial_option_id ||
+           inspection.detail_waiting_selection_y != lv_obj_get_y(page->waiting_option_container[1]) ||
+           inspection.detail_waiting_selection_target_y != inspection.detail_waiting_selection_y ||
            inspection.detail_track_y != track_y ||
            inspection.detail_scrollbar_thumb_y != thumb_y) {
             fprintf(stderr, "waiting focus or document position mismatch at %u ms\n", (unsigned)elapsed);
@@ -1148,14 +1164,14 @@ static bool run_waiting_selection_keyframes(simulator_t *simulator,
         lv_opa_t target = lv_obj_get_style_opa(target_glow, 0);
         bool moving = !simulator->renderer->config.reduced_motion &&
             elapsed < SV_DASHBOARD_MOTION_WAITING_SELECTION_MS;
-        if(simulator->renderer->staggered_motion.selection_active != moving ||
+        if(inspection.detail_waiting_selection_active != moving ||
            (moving && elapsed == 0U && (source != LV_OPA_COVER || target != LV_OPA_TRANSP)) ||
            (moving && elapsed > 0U && (source >= previous_source || target <= previous_target ||
                                       source == LV_OPA_TRANSP || target == LV_OPA_COVER)) ||
            (!moving && (source != LV_OPA_TRANSP || target != LV_OPA_COVER))) {
             fprintf(stderr, "waiting selection at %u ms: A=%u B=%u active=%u\n",
                     (unsigned)elapsed, (unsigned)source, (unsigned)target,
-                    simulator->renderer->staggered_motion.selection_active);
+                    inspection.detail_waiting_selection_active);
             return false;
         }
         if(!capture_frame(simulator, directory, "waiting-focus-b", elapsed)) return false;
@@ -1169,27 +1185,16 @@ static bool select_waiting_option(simulator_t *simulator,
                                   uint8_t target_index)
 {
     if(simulator == NULL) return false;
-    for(unsigned step = 0U; step < 8U &&
-        simulator->scenario.state.detail_interaction.waiting_focus !=
-            SV_DETAIL_WAITING_OPTIONS;
-        ++step) {
-        if(!apply_semantic_input(simulator,
-                                 SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN)) {
-            return false;
-        }
-        pump_at(simulator, simulator->now_ms +
-                           SV_DASHBOARD_MOTION_WAITING_SELECTION_MS);
-    }
-    for(unsigned step = 0U; step < 8U; ++step) {
-        sv_dashboard_lvgl_inspection_t inspection;
-        if(!inspect_renderer(simulator, &inspection)) return false;
-        if(inspection.detail_waiting_selected_option_index == target_index) {
+    const sv_detail_interaction_t *view = &simulator->scenario.state.detail_interaction;
+    if(target_index >= sv_detail_waiting_row_count(view)) return false;
+    for(unsigned step = 0U; step < 24U; ++step) {
+        bool option_focused = view->waiting_focus == SV_DETAIL_WAITING_OPTIONS;
+        if(option_focused && view->selected_option_index == target_index) {
             return true;
         }
         sv_dashboard_local_input_t input =
-            inspection.detail_waiting_selected_option_index < target_index ?
-                SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN :
-                SV_DASHBOARD_LOCAL_INPUT_SCROLL_UP;
+            option_focused && view->selected_option_index > target_index ?
+                SV_DASHBOARD_LOCAL_INPUT_SCROLL_UP : SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN;
         if(!apply_semantic_input(simulator, input)) return false;
         pump_at(simulator, simulator->now_ms +
                            SV_DASHBOARD_MOTION_WAITING_SELECTION_MS);
@@ -1205,6 +1210,13 @@ static bool capture_waiting_question_transition(
     uint64_t target_waiting_id,
     int8_t direction)
 {
+    if(simulator->renderer->config.reduced_motion) {
+        sv_dashboard_lvgl_inspection_t inspection;
+        return inspect_renderer(simulator, &inspection) &&
+               !inspection.detail_waiting_content_active &&
+               inspection.detail_waiting_content_bound_id == target_waiting_id &&
+               capture_frame(simulator, directory, sequence, 0);
+    }
     static const uint32_t times[] = {0U, 80U, 140U, 200U, 270U, 340U};
     const uint32_t base = simulator->now_ms;
     uint64_t previous_bound = source_waiting_id;
@@ -1272,8 +1284,17 @@ static bool capture_waiting_question_transition(
 
 static bool capture_waiting_completion_transition(
     simulator_t *simulator,
-    const char *directory)
+    const char *directory,
+    uint64_t source_waiting_id)
 {
+    if(simulator->renderer->config.reduced_motion) {
+        sv_dashboard_lvgl_inspection_t inspection;
+        return simulator->scenario.waiting_stage == SV_SIM_WAITING_COMPLETED &&
+               inspect_renderer(simulator, &inspection) &&
+               !inspection.detail_content_transition_active &&
+               inspection.detail_waiting_content_bound_id == 0U &&
+               capture_frame(simulator, directory, "waiting-complete", 0);
+    }
     static const uint32_t times[] = {
         0U, 302U, 377U, 452U, 552U, 652U,
     };
@@ -1299,8 +1320,33 @@ static bool capture_waiting_completion_transition(
                     inspection.detail_waiting_content_active);
             return false;
         }
-        if(elapsed < 452U &&
-           inspection.detail_waiting_content_bound_id != 2201U) return false;
+        if(elapsed < 452U) {
+            const sv_dashboard_lvgl_detail_page_t *page = &simulator->renderer->detail;
+            if(inspection.detail_waiting_content_bound_id != source_waiting_id) return false;
+            if(elapsed == 377U &&
+               (lv_obj_get_y(page->main_content_transition) != 0 ||
+                lv_obj_get_height(page->main_content_transition) < page->main_content_height)) {
+                fprintf(stderr, "Waiting fade does not cover the whole question\n");
+                return false;
+            }
+            /* Keep each visible highlight aligned with its row until the question exits. */
+            bool has_highlight = false;
+            for(uint8_t i = 0; i < page->waiting_rendered_option_count; ++i) {
+                lv_obj_t *glow = page->waiting_option_glow[i].root;
+                lv_obj_t *row = page->waiting_option_container[i];
+                if(!lv_obj_is_visible(glow) || lv_obj_get_style_opa(glow, 0) == LV_OPA_TRANSP) continue;
+                has_highlight = true;
+                if(lv_obj_get_y(glow) != lv_obj_get_y(row)) {
+                    fprintf(stderr, "waiting exit t=%u row=%u y=%d glow=%d\n",
+                            (unsigned)elapsed, (unsigned)i, (int)lv_obj_get_y(row), (int)lv_obj_get_y(glow));
+                    return false;
+                }
+            }
+            if(elapsed == 0U && !has_highlight) {
+                fprintf(stderr, "waiting exit lost the selected highlight\n");
+                return false;
+            }
+        }
         if(elapsed >= 452U &&
            inspection.detail_waiting_content_bound_id != 0U) return false;
         if(!capture_frame(simulator, directory,
@@ -1310,36 +1356,235 @@ static bool capture_waiting_completion_transition(
            simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_DETAIL;
 }
 
+static bool capture_waiting_handoff_prompt(simulator_t *simulator, const char *directory)
+{
+    sv_dashboard_state_t *state = &simulator->scenario.state;
+    uint8_t index = sv_dashboard_state_detail_index(state);
+    if(index >= state->workspace.count) return false;
+    sv_app_workspace_t workspace = state->workspace;
+    ++workspace.sequence;
+    ++workspace.last_update_ms;
+    sv_host_task_t *task = &workspace.tasks[index];
+    task->sequence = workspace.sequence;
+    task->state = SV_HOST_TASK_APPROVE;
+    task->waiting = (sv_host_waiting_t) {
+        .has_waiting = true,
+        .can_open_host_session = true,
+        .waiting_id = 2401U,
+        .question_type = 4,
+        .right_action = 4,
+        .question = "Review the plan in its original session before continuing.",
+    };
+    sv_dashboard_action_t snapshot = sv_dashboard_action_snapshot(&workspace);
+    if(!sv_dashboard_reduce(state, &snapshot) ||
+       !sv_dashboard_core_present(state, &simulator->scenario.render_state)) return false;
+    render_scenario(simulator);
+    for(unsigned step = 0; step < 20U; ++step) {
+        pump_at(simulator, simulator->now_ms + 40U);
+    }
+    sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
+    lv_obj_update_layout(detail->root);
+    return !detail->waiting_has_done &&
+           lv_obj_has_flag(detail->waiting_question, LV_OBJ_FLAG_HIDDEN) &&
+           strcmp(lv_label_get_text(detail->current_step), "Open on Mac") == 0 &&
+           detail->content_phase == SV_DASHBOARD_DETAIL_CONTENT_STABLE &&
+           capture_frame(simulator, directory, "waiting-open-on-mac", 0);
+}
+
+static bool publish_waiting_refresh(simulator_t *simulator, sv_app_workspace_t *workspace)
+{
+    sv_dashboard_state_t *state = &simulator->scenario.state;
+    uint8_t index = sv_dashboard_state_detail_index(state);
+    if(index >= workspace->count) return false;
+    ++workspace->sequence;
+    ++workspace->last_update_ms;
+    workspace->tasks[index].sequence = workspace->sequence;
+    sv_dashboard_action_t snapshot = sv_dashboard_action_snapshot(workspace);
+    if(!sv_dashboard_reduce(state, &snapshot) ||
+       !sv_dashboard_core_present(state, &simulator->scenario.render_state)) return false;
+    render_scenario(simulator);
+    return true;
+}
+
+static bool check_waiting_answer_reorder(simulator_t *simulator)
+{
+    if(!settle_detail(simulator, SV_SIM_SCENARIO_WAITING) ||
+       !select_waiting_option(simulator, 0U) ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE)) return false;
+    pump_at(simulator, simulator->now_ms + 800U);
+    if(!select_waiting_option(simulator, 0U) ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       !select_waiting_option(simulator, 7U)) return false;
+
+    sv_dashboard_state_t *state = &simulator->scenario.state;
+    sv_detail_interaction_t *view = &state->detail_interaction;
+    sv_app_workspace_t workspace = state->workspace;
+    uint8_t index = sv_dashboard_state_detail_index(state);
+    if(index >= workspace.count) return false;
+    sv_host_waiting_t *waiting = &workspace.tasks[index].waiting;
+    sv_host_waiting_option_t original_first = waiting->options[0];
+    waiting->options[0] = waiting->options[1];
+    waiting->options[1] = original_first;
+
+    /* An unselected Other may still have a saved draft for this question. */
+    view->adopted_dictation_round = 17U;
+    snprintf(view->other_text, sizeof(view->other_text), "Keep this draft");
+    if(!publish_waiting_refresh(simulator, &workspace) ||
+       view->selected_option_index != 7U || view->checked_options != 0x02U ||
+       view->adopted_dictation_round != 17U || strcmp(view->other_text, "Keep this draft")) return false;
+
+    sv_detail_interaction_bounds_t bounds = {0};
+    if(!sv_dashboard_lvgl_detail_bounds(simulator->renderer, &bounds)) return false;
+    sv_dashboard_action_t enter = sv_dashboard_action_detail_input(SV_DETAIL_INPUT_ENTER, bounds);
+    if(!sv_dashboard_reduce(state, &enter) ||
+       state->detail_intent.kind != SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION ||
+       state->detail_intent.choices != 0x02U ||
+       state->detail_intent.option_id != original_first.option_id ||
+       state->detail_intent.dictation_round != 0U) return false;
+    sv_dashboard_action_t reject = sv_dashboard_action_detail_intent_rejected(state->detail_intent.sequence);
+    if(!sv_dashboard_reduce(state, &reject) ||
+       !select_waiting_option(simulator, 5U) ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       !select_waiting_option(simulator, 7U) ||
+       view->checked_options != 0x22U) return false;
+
+    waiting->options[5].kind = SV_HOST_WAITING_OPTION_NORMAL;
+    if(!publish_waiting_refresh(simulator, &workspace) || view->checked_options != 0x02U ||
+       view->adopted_dictation_round || view->other_text[0]) return false;
+
+    waiting->options[5].kind = SV_HOST_WAITING_OPTION_OTHER;
+    if(!publish_waiting_refresh(simulator, &workspace) ||
+       !select_waiting_option(simulator, 5U) ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       !select_waiting_option(simulator, 7U) || view->checked_options != 0x22U) return false;
+
+    view->adopted_dictation_round = 18U;
+    view->other_listening = true;
+    snprintf(view->other_text, sizeof(view->other_text), "Remove this draft");
+    memmove(&waiting->options[1], &waiting->options[2], 3U * sizeof(waiting->options[0]));
+    waiting->options[4] = waiting->options[6];
+    waiting->option_count = 5U;
+    return publish_waiting_refresh(simulator, &workspace) &&
+           view->selected_option_index == 5U && view->checked_options == 0U &&
+           view->adopted_dictation_round == 0U && !view->other_listening && !view->other_text[0];
+}
+
 static bool run_waiting_flow_capture(simulator_t *simulator,
                                      const char *directory)
 {
     if(simulator == NULL || directory == NULL ||
        !sv_sim_capture_prepare_directory(directory) ||
-       !settle_detail(simulator, SV_SIM_SCENARIO_WAITING) ||
+       !settle_detail(simulator, SV_SIM_SCENARIO_WAITING)) return false;
+
+    sv_dashboard_state_t *state = &simulator->scenario.state;
+    sv_detail_interaction_t *view = &state->detail_interaction;
+    sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
+    if(view->has_done || !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_DETAIL_RIGHT) ||
+       state->detail_intent.kind != SV_DASHBOARD_DETAIL_INTENT_OPEN_HOST_SESSION ||
+       state->detail_intent.waiting_id != 2101U || state->detail_intent.choices != 0U ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK) ||
+       state->page != SV_DASHBOARD_CORE_PAGE_LIST ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) return false;
+    pump_at(simulator, simulator->now_ms + 800U);
+
+    if(!select_waiting_option(simulator, 1U) ||
+       strcmp(detail->waiting_hint, "Turn to pick · Press to confirm") ||
+       strcmp(lv_label_get_text(detail->waiting_option_key[1]), "B") ||
+       lv_obj_has_flag(detail->waiting_option_key[1], LV_OBJ_FLAG_HIDDEN) ||
+       !capture_frame(simulator, directory, "waiting-single", 0) ||
+       !select_waiting_option(simulator, 3U) ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       view->checked_options != 0x08U || state->detail_intent.kind != SV_DASHBOARD_DETAIL_INTENT_NONE ||
        !select_waiting_option(simulator, 1U) ||
-       !apply_semantic_input(simulator,
-                             SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
-       !capture_waiting_question_transition(
-           simulator, directory, "waiting-forward", 2101U, 2201U, 1) ||
-       !select_waiting_option(simulator, 0U) ||
-       !apply_semantic_input(simulator,
-                             SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
-       !capture_waiting_question_transition(
-           simulator, directory, "waiting-back", 2201U, 2101U, -1) ||
-       !select_waiting_option(simulator, 0U) ||
-       !apply_semantic_input(simulator,
-                             SV_DASHBOARD_LOCAL_INPUT_ACTIVATE)) {
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       simulator->scenario.waiting_drafts[SV_SIM_WAITING_QUESTION_MORNING].choices != 0x02U ||
+       !capture_waiting_question_transition(simulator, directory, "waiting-forward", 2101U, 2201U, 1)) {
         return false;
     }
-    pump_at(simulator, simulator->now_ms + 340U);
-    if(simulator->scenario.waiting_stage !=
-           SV_SIM_WAITING_QUESTION_AFTERNOON ||
-       !select_waiting_option(simulator, 1U) ||
-       !apply_semantic_input(simulator,
-                             SV_DASHBOARD_LOCAL_INPUT_ACTIVATE)) {
+
+    if(strcmp(lv_label_get_text(detail->waiting_progress), "2/3") ||
+       sv_detail_waiting_row_count(view) != 8U || !view->has_done ||
+       !select_waiting_option(simulator, 7U) ||
+       apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       state->waiting_submission.pending || strcmp(detail->waiting_hint, "Check an option first") ||
+       !capture_frame(simulator, directory, "waiting-empty-done", 0)) return false;
+
+    if(!select_waiting_option(simulator, 0U) ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       view->checked_options != 0x01U || state->detail_intent.kind != SV_DASHBOARD_DETAIL_INTENT_NONE ||
+       !select_waiting_option(simulator, 2U) ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       view->checked_options != 0x05U ||
+       !capture_frame(simulator, directory, "waiting-multiple", 0)) return false;
+
+    /* A host completion snapshot pauses local answers and preserves the draft. */
+    sv_app_workspace_t workspace = state->workspace;
+    uint8_t task_index = sv_dashboard_state_detail_index(state);
+    if(task_index >= workspace.count) return false;
+    workspace.tasks[task_index].waiting.completing_on_mac = true;
+    if(!publish_waiting_refresh(simulator, &workspace) ||
+       strcmp(detail->waiting_hint, "Completing on Mac") ||
+       apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       skip_waiting_question(simulator) || view->checked_options != 0x05U ||
+       !capture_frame(simulator, directory, "waiting-completing-on-mac", 0)) return false;
+    workspace.tasks[task_index].waiting.completing_on_mac = false;
+    if(!publish_waiting_refresh(simulator, &workspace) ||
+       !select_waiting_option(simulator, 5U) ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       !select_waiting_option(simulator, 7U) ||
+       apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE)) return false;
+
+    /* The codec tests cover the Other payload. Here the mock host supplies the adopted draft. */
+    view->adopted_dictation_round = 17U;
+    snprintf(view->other_text, sizeof(view->other_text),
+             "Write postcards\nVisit the museum\nTake a walk\nGet coffee\nRead a book");
+    workspace = state->workspace;
+    if(!publish_waiting_refresh(simulator, &workspace) || view->selected_option_index != 7U ||
+       view->checked_options != 0x25U || view->adopted_dictation_round != 17U) return false;
+    /* Done already has focus when the transcript arrives. Keep it fully visible as the row grows. */
+    sv_detail_interaction_bounds_t refreshed;
+    if(!sv_dashboard_lvgl_detail_bounds(simulator->renderer, &refreshed)) return false;
+    sv_dashboard_action_t sync = sv_dashboard_action_detail_bounds_changed(refreshed);
+    if(sv_dashboard_reduce(state, &sync)) {
+        if(!sv_dashboard_core_present(state, &simulator->scenario.render_state)) return false;
+        render_scenario(simulator);
+    }
+    pump_at(simulator, simulator->now_ms + 500U);
+    lv_obj_update_layout(detail->root);
+    lv_area_t viewport, done;
+    lv_obj_get_coords(detail->viewport, &viewport);
+    lv_obj_get_coords(detail->waiting_done, &done);
+    if(done.y1 < viewport.y1 || done.y2 > viewport.y2) {
+        fprintf(stderr, "waiting Done y=%d..%d outside viewport %d..%d after dictation\n",
+                (int)done.y1, (int)done.y2, (int)viewport.y1, (int)viewport.y2);
         return false;
     }
-    return capture_waiting_completion_transition(simulator, directory);
+    if(strcmp(detail->waiting_hint, "Press to send") ||
+       lv_obj_get_style_shadow_opa(detail->waiting_done, 0) != LV_OPA_COVER ||
+       lv_obj_get_x(detail->waiting_done) + lv_obj_get_width(detail->waiting_done) != 770 ||
+       !capture_frame(simulator, directory, "waiting-ready-done", 0) ||
+       !select_waiting_option(simulator, 5U) ||
+       strcmp(detail->waiting_hint, "Turn to move · Press to check") ||
+       lv_obj_get_style_shadow_opa(detail->waiting_done, 0) != LV_OPA_TRANSP ||
+       !capture_frame(simulator, directory, "waiting-other", 0) ||
+       !select_waiting_option(simulator, 7U) ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       simulator->scenario.waiting_drafts[SV_SIM_WAITING_QUESTION_AFTERNOON].choices != 0x25U ||
+       simulator->scenario.waiting_drafts[SV_SIM_WAITING_QUESTION_AFTERNOON].dictation_round != 17U ||
+       !capture_waiting_question_transition(simulator, directory, "waiting-done", 2201U, 2301U, 1)) return false;
+
+    if(view->has_done || !select_waiting_option(simulator, 2U) ||
+       strcmp(detail->waiting_hint, "Press to go back") ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) ||
+       !capture_waiting_question_transition(simulator, directory, "waiting-back", 2301U, 2201U, -1) ||
+       view->checked_options != 0x25U || view->adopted_dictation_round != 17U ||
+       !skip_waiting_question(simulator) ||
+       simulator->scenario.waiting_drafts[SV_SIM_WAITING_QUESTION_AFTERNOON].choices != 0U ||
+       !capture_waiting_question_transition(simulator, directory, "waiting-skip", 2201U, 2301U, 1) ||
+       !select_waiting_option(simulator, 0U) ||
+       !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE)) return false;
+    return capture_waiting_completion_transition(simulator, directory, 2301U) &&
+           capture_waiting_handoff_prompt(simulator, directory);
 }
 
 static bool capture_token_roll_sequence(
@@ -2156,9 +2401,11 @@ static bool check_all_page_motion(simulator_t *simulator, const char *directory)
                 fprintf(stderr, "%s: detail font line or status orb is not centered\n", name);
                 return false;
             }
+            const int32_t expected_viewport_y = SV_DASHBOARD_LVGL_HEADER_H +
+                (kinds[k] == SV_SIM_SCENARIO_WAITING ? SV_DASHBOARD_LVGL_DETAIL_WAITING_HEADER_H : 0);
             if(lv_obj_get_height(simulator->renderer->mission_board.header_scrim) != SV_DASHBOARD_LVGL_HEADER_H ||
                lv_obj_get_height(p->header_root) != SV_DASHBOARD_LVGL_HEADER_H ||
-               lv_obj_get_y(p->viewport) != SV_DASHBOARD_LVGL_HEADER_H ||
+               lv_obj_get_y(p->viewport) != expected_viewport_y ||
                memcmp(&domain, &simulator->scenario.state, sizeof(domain)) != 0 ||
                memcmp(saved_body, p->body_text, sizeof(saved_body)) != 0 ||
                lv_obj_get_style_text_font(p->body, 0) != body_font ||
@@ -2583,6 +2830,11 @@ int main(int argc, char **argv)
         if(ok && segment1_check) ok = check_page_motion_regressions(&simulator);
         if(ok && segment1_check) ok = check_shared_motion_lifecycle(&simulator);
         if(ok) ok = check_all_page_motion(&simulator, segment1_capture);
+        if(ok && segment1_check) {
+            ok = check_waiting_answer_reorder(&simulator);
+            printf("Waiting retains choices by answer identity and clears unavailable Other: %s\n",
+                   ok ? "PASS" : "FAIL");
+        }
         sv_system_ota_destroy(&simulator.ota);
         sv_system_boot_destroy(&simulator.boot);
         sv_dashboard_lvgl_deinit(&simulator.renderer);

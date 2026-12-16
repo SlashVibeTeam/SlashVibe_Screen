@@ -12,6 +12,7 @@ extern "C" {
 enum {
     SV_DETAIL_SCROLL_STEP = 120,
     SV_DETAIL_CONTEXT_SCROLL_STEP = 240,
+    SV_DETAIL_MAX_WAITING_ROWS = SV_HOST_MAX_WAITING_ROWS + 1,
 };
 
 typedef enum {
@@ -30,13 +31,14 @@ typedef enum {
     SV_DETAIL_INPUT_DOWN,
     SV_DETAIL_INPUT_ENTER,
     SV_DETAIL_INPUT_RIGHT,
+    SV_DETAIL_INPUT_SKIP,
 } sv_detail_input_t;
 
 /* The relative positions of the options after rendering; callers with count=0 continue to use the fixed option_step. */
 typedef struct {
     uint8_t count;
-    int32_t offsets[SV_HOST_MAX_WAITING_ROWS];
-    int32_t read_tail[SV_HOST_MAX_WAITING_ROWS];
+    int32_t offsets[SV_DETAIL_MAX_WAITING_ROWS];
+    int32_t read_tail[SV_DETAIL_MAX_WAITING_ROWS];
 } sv_detail_waiting_option_layout_t;
 
 typedef struct {
@@ -70,6 +72,10 @@ typedef struct {
     sv_detail_page_t page;
     sv_detail_waiting_focus_t waiting_focus;
     bool is_waiting;
+    bool has_done;
+    bool submission_unconfirmed;
+    bool submission_failed;
+    bool host_session_active;
     uint8_t checked_options;
     uint32_t adopted_dictation_round;
     bool other_listening, other_failed;
@@ -97,6 +103,16 @@ typedef struct {
     bool document_has_context;
     bool document_has_voice;
 } sv_detail_interaction_t;
+
+/* The local Done control follows the projected answer and Back rows. */
+uint8_t sv_detail_waiting_row_count(const sv_detail_interaction_t *state);
+bool sv_detail_waiting_has_options(const sv_host_task_t *task);
+bool sv_detail_waiting_has_done(const sv_host_task_t *task);
+bool sv_detail_waiting_can_open(const sv_host_task_t *task);
+bool sv_detail_waiting_can_skip(const sv_host_task_t *task);
+bool sv_detail_waiting_can_submit(const sv_host_task_t *task,
+                                 const sv_detail_interaction_t *state,
+                                 uint8_t choices);
 
 void sv_detail_interaction_init(sv_detail_interaction_t *state,
                                 bool is_waiting,

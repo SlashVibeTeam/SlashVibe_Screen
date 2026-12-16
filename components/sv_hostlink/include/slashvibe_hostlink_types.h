@@ -163,6 +163,10 @@ typedef struct {
     uint8_t question_type;
     uint8_t right_action;
     bool can_go_back;
+    bool can_skip;
+    bool completing_on_mac;
+    uint16_t question_index;
+    uint16_t question_total; /* Zero when the snapshot omits task field 9. */
     sv_waiting_draft_t draft;
     uint64_t selected_option_id;
     uint8_t option_count;
