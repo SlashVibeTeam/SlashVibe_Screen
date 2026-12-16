@@ -32,6 +32,7 @@ typedef enum {
 typedef enum {
     SV_SIM_WAITING_QUESTION_MORNING = 0,
     SV_SIM_WAITING_QUESTION_AFTERNOON,
+    SV_SIM_WAITING_QUESTION_EVENING,
     SV_SIM_WAITING_COMPLETED,
 } sv_sim_waiting_stage_t;
 
@@ -42,6 +43,7 @@ typedef struct {
     sv_sim_scenario_kind_t kind;
     sv_host_voice_phase_t voice_phase_override;
     sv_sim_waiting_stage_t waiting_stage;
+    sv_waiting_draft_t waiting_drafts[SV_SIM_WAITING_COMPLETED];
 } sv_sim_scenario_t;
 
 const char *sv_sim_scenario_name(sv_sim_scenario_kind_t kind);
@@ -57,6 +59,9 @@ bool sv_sim_scenario_apply_input_with_bounds(
 bool sv_sim_scenario_apply_detail_scroll_delta(
     sv_sim_scenario_t *scenario,
     int32_t delta_y,
+    const sv_detail_interaction_bounds_t *detail_bounds);
+bool sv_sim_scenario_apply_detail_input(
+    sv_sim_scenario_t *scenario, sv_detail_input_t input,
     const sv_detail_interaction_bounds_t *detail_bounds);
 bool sv_sim_scenario_set_voice_phase(sv_sim_scenario_t *scenario,
                                      sv_host_voice_phase_t phase);

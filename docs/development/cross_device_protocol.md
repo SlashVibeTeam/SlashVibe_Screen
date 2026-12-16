@@ -1,6 +1,6 @@
 # Screen V6 cross-device protocol
 
-This reference covers the normal Screen application on `real_v6_boe_3_97_no_small` with ESP-IDF `v5.5.4`. It describes the wire behavior of Screen source revision `fcf62ac1fce49e5c3b137ec066b3d32d9215ce61`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
+This reference covers the normal Screen application on `real_v6_boe_3_97_no_small` with ESP-IDF `v5.5.4`. It describes the wire behavior of Screen source revision `f4f60d4a6fdada8bfa511e5c29d7e45a757ec1d7`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
 
 ## Transport topology
 
@@ -51,7 +51,27 @@ The business session opens independently of CTL1. Mac sends a nonzero session ID
 
 For input reports, the low flag bits encode change (0), baseline (1) or invalidation (2). Bit 2 marks a known page and bit 3 an Other candidate. The physical byte carries KEY1–KEY4 in its low four bits and joystick center, left, right, up or down (0–4) in bits 4–6. The press byte has newly pressed keys in the low nibble and targeted keys in the high nibble. Scroll is 0 for none, 1 for up and 2 for down. The fixed payload is 9 B. Append the key target and then a separate scroll target as needed, each with task and snapshot IDs u64. For Other, append question and option IDs u64 and a nonzero candidate ID u32. Baselines and invalidations produce no new presses. Set reserved bits to zero.
 
-Action 1 submits a question ID u64 and selection bitmap u8. Add the active dictation turn u32 for Other. Action 2 opens the session and may add a question ID u64. Action 3 returns to the list and reuses the open operation ID and task. Action 4 returns to the previous question and appends the current question ID u64. The next snapshot confirms submission. Match results by connection, action, operation and task. Route Other text only to the corresponding task, question, option and turn.
+### Interaction actions and results
+
+Screen sends each `0x1D` action once. Its common header is 22 B including the type. The Mac deduplicates by action, operation ID and task within the connection, then checks the current question and allowed actions. Sizes below include the header.
+
+| Action | Additional fields | Behavior | Size |
+| --- | --- | --- | --- |
+| 1 Submit | Question ID u64, selection bitmap u8, dictation turn u32 if Other is selected | Save an answer, submit a group or make an approval decision. Bits 0–5 follow the supplied answer order. Set at least one bit. | 31 or 35 B |
+| 2 Open | Current question ID u64 when opened from Waiting | Open the original session on the Mac. The Mac takes joystick control after a matching `0x28` result 1. | 22 or 30 B |
+| 3 Return | None | Reuse the Open operation ID and task. Screen immediately regains joystick control. Moving left from a Waiting session returns to the current question. | 22 B |
+| 4 Previous | Current question ID u64 | Return to the preceding question from the local Back row. | 30 B |
+| 5 Skip | Current question ID u64 | Leave the question unanswered when field 9 permits skipping. | 30 B |
+
+Snapshots confirm progress for actions 1, 4 and 5. The Mac sends `0x28` result 0 for rejection or a failed write-back and result 2 for a stale Other dictation turn. Screen matches the connection, action, operation ID and task. It preserves the draft on failure and reports an unconfirmed outcome when delivery is uncertain or no progress arrives within eight seconds. Check the Mac for the actual outcome before repeating a decision.
+
+Open and submission have independent deadlines. After an uncertain Open write or an eight-second timeout, Screen sends Return with the original operation ID. Screen ignores late results for cancelled operations and late takeover replies after a failed or closed Open. [Interaction queue](../../components/sv_hostlink/src/session/interaction_queue.c)
+
+### Other dictation
+
+Pressing KEY1 on Other adds the task, question, option and candidate IDs to the input report. The Mac sends `0x29` status 2 only for a new recording, status 1 with final text, or status 0 on failure. A failed start can report status 0 directly for a pending candidate. A failed replacement preserves the last valid draft. When a short press locks recording, pressing KEY1 again stops the original turn and keeps its result binding.
+
+Moving focus preserves a bound Other selection. Changing questions, deselecting Other or starting a new connection invalidates the old binding. Discard stale results without filling the answer or triggering a generic paste.
 
 Send dictation start after opening the current Screen microphone. Send a matching stop on completion or cancellation. Start turns strictly increase within the session. Stale or duplicate edges are ignored. Reconnection clears the active turn. There is no application ACK.
 
@@ -78,9 +98,32 @@ The provider field has exactly one byte. IDs 0–5 are unspecified, Claude Code,
 
 Unknown IDs remain in the digest and leave the icon area empty. Omission on add is canonically `01 01 00 00`. Omission on update retains the provider. Explicit 0 clears it. Grok Bot encodes as `01 01 00 0D`, and unmapped ID 28 as `01 01 00 1C`. These IDs apply to V6 task field 1. The Token metrics enum stays independent. Older firmware requires field 1 on add and validates its older ID range. Confirm receiver support before using extensions.
 
-Field 8 replaces the waiting group. Zero length clears it. The body contains question ID u64, question type and right action u8, prompt length u16, prompt, option count u8 and, for each option, ID u64, attributes u8, text length u16 and text. Types 1–4 are single choice, multiple choice, text and open on Mac. In the right-action byte, low bits 1–4 are next, submit group, submit question and open on Mac. Bit 7 permits going back. Option bit 0 marks Other, at most once. Choice questions have 1–6 options. Other types have zero. The prompt limit is 320 B and each option is limited to 128 B. A draft appends a selection bitmap u8 and dictation turn u32. A selected Other has a nonzero turn and UTF-8 text. Otherwise the turn is zero.
-
 The state digest is CRC32 over canonical add operations in ascending task ID order, followed by order, selection and present metrics or board metadata. Apply the reassembled transaction atomically. Reuse the commit ACK for duplicate transactions and send a full snapshot again after a baseline reject. [Task decoding](../../components/sv_hostlink_tasks/src/task_state_v6.c) · [Snapshot channel](../../components/sv_hostlink/src/messages/snapshot/channel.c)
+
+### Waiting questions and controls
+
+**Field 8** replaces the entire Waiting question. Zero length clears it. The body contains question ID u64, question type and `right_action` u8, prompt length u16, prompt, option count u8 and, for each option, ID u64, attributes u8, text length u16 and text. Types 1–4 are single choice, multiple choice, text and open on Mac. The low seven bits of `right_action` encode next (1), submit group (2), submit question (3) or open on Mac (4). Bit 7 permits going back. Option bit 0 marks Other, at most once. Choice questions have 1–6 options. Other types have zero. The prompt limit is 320 B and each option is limited to 128 B. A draft appends a selection bitmap u8 and dictation turn u32. A selected Other has a nonzero turn and UTF-8 text. Otherwise the turn is zero.
+
+**Field 9** must immediately follow field 8 in the same task operation. A nonempty field 9 requires a question in field 8 and exactly six data bytes.
+
+| Offset | Field | Value |
+| --- | --- | --- |
+| 0 | Version u8 | 1 |
+| 1 | Flags u8 | Bit 0 `can_skip`, bit 1 `can_open`, bit 2 `completing_on_mac`. Set all other bits to zero. |
+| 2 | Index u16 | One-based question index, at most the total |
+| 4 | Total u16 | Number of questions in the request, at least 1 |
+
+When either field changes, send both in the delta. To clear an extended question, send `08 00 00 09 00 00`. To remove only its controls, send the complete question followed by a zero-length field 9. A replacement field 8 with absent or empty controls resets the local total to zero. Include a nonempty field 9 after field 8 in the canonical add length and CRC32. Omit empty or absent controls from the digest. Screen rejects the entire transaction for a standalone field 9, invalid length or version, reserved flags or an out-of-range index. Assign a new question ID if the meaning, option IDs, order or Other attribute changes.
+
+**Key routing.** The V6 Dashboard reads the controls from each question. The CTL1 handshake and TX/RX input formats stay the same.
+
+- KEY2 confirms a single choice or a supported approval. For multiple choice it toggles answers and submits on Done. Other requires valid text and a finished dictation turn. Done and Back occupy no answer bits.
+- KEY3 sends Skip only when `can_skip` is set. If answers are missing at the end of a request, the Mac opens the completion view with confirmed answers filled in and sets `completing_on_mac`. Screen pauses local answering while the Mac completes the request.
+- Moving right with `can_open` set opens the original Mac session without sending the local draft. KEY4 switches display sources on the Mac.
+- For a local Waiting question with field 9, `0x19` retains the full physical state and marks new KEY2 and KEY3 presses with target bits `0x20` and `0x40`. Both share a single task target. Marking continues during Mac completion. Recording, remote control and streaming use their own input routes. Only KEY1 can carry an Other candidate.
+- The Mac consumes targeted KEY2 and KEY3 presses and their releases before applying generic shortcuts. It acts on `0x1D` for the decision. This prevents a local answer from also triggering Return, stop or undo.
+
+**Compatibility.** Older firmware that recognizes only fields 1–8 rejects transactions containing field 9. A host using field 8 alone can still accept answers via KEY2 or Done. Choice questions then disable skipping and opening on the Mac. Text and host-entry questions still open with `right_action=4`. Older Mac versions may also trigger generic shortcuts because they lack the new key routing. Use matching versions to verify physical controls, completion and dictation on V6 hardware.
 
 ## Address 2 CTL1
 
@@ -209,6 +252,8 @@ P4 asserts DTR/RTS after TX enumeration and requires two valid PING replies. The
 The receiver delivers the controller input baseline on connection or source change. Subsequent samples include the full KEY1–KEY4 state and one of five joystick positions. Last-key release and joystick centering count as changes. A steady hold may remain silent. Report source invalidation explicitly. P4 sends no per-input acknowledgment.
 
 ## Wire examples
+
+The [Waiting vectors](../../tests/host/waiting_protocol/vectors.json) cover TLVs, snapshot transactions and address 1 payloads. In snapshot 103, task 2 shows multiple-choice question 501, the second of three questions. Field 9 is `09 06 00 01 03 02 00 03 00`, permitting Skip and Open. The KEY2 and KEY3 reports start with `19 04 02 22 00` and `19 04 04 44 00`. The `skip` vector uses operation ID 7 and the `skip_failed` vector carries its rejection. Run `python3 tests/host/waiting_protocol/run.py` from the SDK root to verify digests, deltas, input reports, actions and replies.
 
 | Message | Payload | Full HDLC frame |
 | --- | --- | --- |

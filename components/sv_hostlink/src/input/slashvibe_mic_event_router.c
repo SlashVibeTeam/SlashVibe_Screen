@@ -65,7 +65,7 @@ uint32_t slashvibe_mic_event_router_suppressed_input_count(void)
 static esp_err_t observe(const sv_input_physical_state_t *sample, const sv_input_event_t *edges,
                          unsigned count)
 {
-    slashvibe_hostlink_observe_input(sample);
+    const bool host_owns_buttons = slashvibe_hostlink_observe_input(sample);
     if(sample->kind == SV_INPUT_SOURCE_LOST) {
         sv_input_source_lost(sample->epoch, sample->time_ms);
         return ESP_OK;
@@ -73,6 +73,12 @@ static esp_err_t observe(const sv_input_physical_state_t *sample, const sv_input
     esp_err_t result = ESP_OK;
     for(unsigned i = 0; i < count; ++i) {
         if(!business_input_gate(&edges[i], NULL)) continue;
+        if (host_owns_buttons && edges[i].kind == SV_INPUT_KIND_BUTTON &&
+            edges[i].phase == SV_INPUT_PHASE_DOWN &&
+            (edges[i].element_id == SV_INPUT_ELEMENT_KEY2 ||
+             edges[i].element_id == SV_INPUT_ELEMENT_KEY3)) {
+            continue;
+        }
         esp_err_t err = sv_input_submit_event(&edges[i], edges[i].kind == SV_INPUT_KIND_BUTTON);
         if(err != ESP_OK) result = err;
     }

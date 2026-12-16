@@ -19,6 +19,12 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
   query results.
 - Run `python3 tests/host/cdc_reconnect/run.py` to verify FIFO reads, partial
   Pigweed HDLC frames and stale requests across connection generations.
+- Run `python3 tests/host/waiting_protocol/run.py` with AddressSanitizer and
+  UndefinedBehaviorSanitizer support to check Waiting snapshots, action
+  cancellation, key ownership and Other dictation against the
+  [wire vectors](host/waiting_protocol/vectors.json). The
+  [Simulator Waiting capture](../simulator/README.md#deterministic-captures-and-motion-demo)
+  exercises the Dashboard interaction and layout.
 - The host suite compiles and runs the [USB speaker ring test](../components/usb_device_uac/tests/speaker_ring_test.c)
   for overflow, wraparound and partial reads. With the ESP-IDF Python
   environment active, run `python components/usb_device_uac/tests/v6_audio_descriptors.py .build/idf-v5.5.4-real-v6/lvgl_demo_v9.elf`

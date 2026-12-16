@@ -51,7 +51,9 @@ static void usb_debug_input_handle_key(uint32_t key, void *user_ctx)
 {
     (void)user_ctx;
 #if USB_INPUT_USES_DASHBOARD
-    if(key == SLASHVIBE_DASHBOARD_KEY_HOLD_DOWN) {
+    if(key == SLASHVIBE_DASHBOARD_KEY_SKIP) {
+        (void)large_dashboard_handle_skip();
+    } else if(key == SLASHVIBE_DASHBOARD_KEY_HOLD_DOWN) {
         (void)large_dashboard_start_joystick_hold(LV_KEY_DOWN);
     } else if(key == SLASHVIBE_DASHBOARD_KEY_HOLD_UP) {
         (void)large_dashboard_start_joystick_hold(LV_KEY_UP);

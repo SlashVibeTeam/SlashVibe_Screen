@@ -10,17 +10,13 @@
 #include "../internal/slashvibe_dashboard_lvgl_style_catalog.h"
 #include "detail/slashvibe_dashboard_lvgl_detail_surfaces.h"
 
-static const char s_detail_waiting_hint[] =
-    "Turn to pick · Press to confirm";
-
 enum {
     DETAIL_CONTENT_LEAD_MS = 90,
     DETAIL_CONTENT_FADE_OUT_MS = 150,
     DETAIL_CONTENT_FADE_IN_MS = 200,
 };
 
-static void swap_pending_content(sv_dashboard_lvgl_detail_page_t *page,
-                                 uint32_t now_ms);
+static void swap_pending_content(sv_dashboard_lvgl_detail_page_t *page);
 static void layout_detail_document(
     sv_dashboard_lvgl_detail_page_t *page,
     bool detail_voice_visible);
@@ -28,15 +24,7 @@ static void bind_waiting_content_identity(
     sv_dashboard_lvgl_detail_page_t *page,
     const sv_host_task_t *task);
 static void settle_waiting_content_transition(
-    sv_dashboard_lvgl_detail_page_t *page,
-    uint32_t now_ms);
-static void sync_waiting_selection(
-    sv_dashboard_lvgl_detail_page_t *page,
-    const sv_host_task_t *task,
-    const sv_detail_interaction_t *interaction,
-    uint32_t now_ms,
-    bool animate);
-
+    sv_dashboard_lvgl_detail_page_t *page);
 static lv_obj_t *transition_body_root(
     const sv_dashboard_lvgl_detail_page_t *page,
     sv_dashboard_lvgl_detail_transition_body_t body)
@@ -119,7 +107,7 @@ static void step_content_transition(sv_dashboard_lvgl_detail_page_t *page,
             (lv_opa_t)(((uint32_t)LV_OPA_COVER * elapsed) /
                        DETAIL_CONTENT_FADE_OUT_MS);
         if(elapsed >= DETAIL_CONTENT_FADE_OUT_MS) {
-            swap_pending_content(page, now_ms);
+            swap_pending_content(page);
             page->content_phase = SV_DASHBOARD_DETAIL_CONTENT_FADE_IN;
             page->content_transition_started_ms = now_ms;
             elapsed = 0U;
@@ -210,17 +198,11 @@ static void cache_pending_content(
     page->pending_content_task.voice_transcript = NULL;
 }
 
-static void swap_pending_content(sv_dashboard_lvgl_detail_page_t *page,
-                                 uint32_t now_ms)
+static void swap_pending_content(sv_dashboard_lvgl_detail_page_t *page)
 {
     if(page == NULL || !page->pending_content_valid) return;
     sv_dashboard_lvgl_detail_main_render(
         page, &page->pending_content_task, &page->pending_detail_interaction);
-    sync_waiting_selection(page,
-                           &page->pending_content_task,
-                           &page->pending_detail_interaction,
-                           now_ms,
-                           false);
     layout_detail_document(page, page->pending_detail_voice_visible);
     bind_waiting_content_identity(page, &page->pending_content_task);
     page->state = page->pending_content_task.state;
@@ -228,14 +210,13 @@ static void swap_pending_content(sv_dashboard_lvgl_detail_page_t *page,
     page->content_transition_swapped = true;
 }
 
-static void settle_content_transition(sv_dashboard_lvgl_detail_page_t *page,
-                                      uint32_t now_ms)
+static void settle_content_transition(sv_dashboard_lvgl_detail_page_t *page)
 {
     if(page == NULL ||
        page->content_phase == SV_DASHBOARD_DETAIL_CONTENT_STABLE) {
         return;
     }
-    if(page->pending_content_valid) swap_pending_content(page, now_ms);
+    if(page->pending_content_valid) swap_pending_content(page);
     cancel_content_transition(page);
 }
 
@@ -469,6 +450,12 @@ bool sv_dashboard_lvgl_detail_page_create(
            SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_Y,
            SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_W,
            &working_header_config)) return false;
+    page->waiting_progress = create_label(page->working_section_header.root,
+                                         config->meta, SV_DASHBOARD_LVGL_COLOR_TEXT);
+    if(page->waiting_progress == NULL) return false;
+    lv_obj_set_size(page->waiting_progress, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_text_align(page->waiting_progress, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_add_flag(page->waiting_progress, LV_OBJ_FLAG_HIDDEN);
     const sv_dashboard_lvgl_detail_section_header_config_t history_header_config = {
         .title_font = config->status,
         .meta_font = config->history_meta,
@@ -588,34 +575,36 @@ bool sv_dashboard_lvgl_detail_page_create(
                                           SV_DASHBOARD_LVGL_COLOR_TEXT);
     if(page->waiting_question == NULL) return false;
     lv_label_set_long_mode(page->waiting_question, LV_LABEL_LONG_WRAP);
-    lv_obj_set_pos(page->waiting_question, 48, 410);
-    lv_obj_set_size(page->waiting_question, 704, 72);
     lv_obj_add_flag(page->waiting_question, LV_OBJ_FLAG_HIDDEN);
     for(uint8_t index = 0U;
         index < SV_HOST_MAX_WAITING_ROWS; ++index) {
         page->waiting_option_container[index] = plain_object(page->waiting_content);
         if(page->waiting_option_container[index] == NULL) return false;
+        page->waiting_option_checkbox[index] = plain_object(page->waiting_option_container[index]);
+        if(page->waiting_option_checkbox[index] == NULL) return false;
         page->waiting_option_key[index] = create_label(
-            page->waiting_option_container[index], config->current_step,
-            SV_DASHBOARD_LVGL_COLOR_WAITING);
+            page->waiting_option_checkbox[index], LV_FONT_DEFAULT, SV_DASHBOARD_LVGL_COLOR_SCREEN);
         page->waiting_option[index] = create_label(
             page->waiting_option_container[index], config->body,
             SV_DASHBOARD_LVGL_COLOR_TEXT_SECONDARY);
         if(page->waiting_option_container[index] == NULL ||
            page->waiting_option_key[index] == NULL ||
            page->waiting_option[index] == NULL) return false;
-        lv_obj_set_pos(page->waiting_option_container[index], 30,
-                       500 + index * 90);
         lv_obj_set_size(page->waiting_option_container[index], 740, 78);
         lv_obj_set_style_radius(page->waiting_option_container[index], 12, 0);
         lv_obj_set_style_bg_color(page->waiting_option_container[index],
                                   lv_color_hex(SV_DASHBOARD_LVGL_COLOR_ROW), 0);
         lv_obj_set_style_bg_opa(page->waiting_option_container[index],
                                 LV_OPA_COVER, 0);
-        char key[2] = {(char)('A' + index), '\0'};
-        lv_label_set_text(page->waiting_option_key[index], key);
-        lv_obj_set_pos(page->waiting_option_key[index], 20, 23);
-        lv_obj_set_size(page->waiting_option_key[index], 24, 36);
+        lv_obj_t *checkbox = page->waiting_option_checkbox[index];
+        lv_obj_set_pos(checkbox, 22, 28);
+        lv_obj_set_size(checkbox, SV_DASHBOARD_LVGL_DETAIL_WAITING_CHECKBOX_SIZE,
+                       SV_DASHBOARD_LVGL_DETAIL_WAITING_CHECKBOX_SIZE);
+        lv_obj_set_style_radius(checkbox, 4, 0);
+        lv_obj_set_style_border_width(checkbox, 2, 0);
+        lv_obj_set_style_border_color(checkbox, lv_color_hex(SV_DASHBOARD_LVGL_COLOR_TEXT_SECONDARY), 0);
+        lv_label_set_text(page->waiting_option_key[index], LV_SYMBOL_OK);
+        lv_obj_center(page->waiting_option_key[index]);
         /* The line wrapping mode is statically configured; repeated settings will trigger notifications for LVGL text resizing and invalidation. */
         lv_label_set_long_mode(page->waiting_option[index],
             config->staggered_page_motion ? LV_LABEL_LONG_WRAP : LV_LABEL_LONG_DOT);
@@ -623,12 +612,30 @@ bool sv_dashboard_lvgl_detail_page_create(
         lv_obj_set_size(page->waiting_option[index], 654, 42);
         if(!sv_dashboard_lvgl_selection_glow_create(
                &page->waiting_option_glow[index], page->waiting_content,
-               30, 500 + index * 90, 740, 78, 12)) return false;
+               30, 0, 740, 78, 12)) return false;
         sv_dashboard_lvgl_selection_glow_set_color(
             &page->waiting_option_glow[index],
             lv_color_hex(SV_DASHBOARD_LVGL_COLOR_WAITING));
         lv_obj_add_flag(page->waiting_option_container[index], LV_OBJ_FLAG_HIDDEN);
     }
+    page->waiting_done = plain_object(page->waiting_content);
+    if(page->waiting_done == NULL) return false;
+    page->waiting_done_label = create_label(page->waiting_done, config->current_step,
+                                           SV_DASHBOARD_LVGL_COLOR_TEXT);
+    if(page->waiting_done_label == NULL) return false;
+    lv_label_set_text(page->waiting_done_label, "Done");
+    lv_obj_center(page->waiting_done_label);
+    lv_obj_set_size(page->waiting_done, SV_DASHBOARD_LVGL_DETAIL_WAITING_DONE_W,
+                   SV_DASHBOARD_LVGL_DETAIL_WAITING_DONE_H);
+    lv_obj_set_style_radius(page->waiting_done, 12, 0);
+    lv_obj_set_style_bg_color(page->waiting_done, lv_color_hex(SV_DASHBOARD_LVGL_COLOR_ROW), 0);
+    lv_obj_set_style_border_width(page->waiting_done, 2, 0);
+    lv_obj_set_style_border_color(page->waiting_done, lv_color_hex(SV_DASHBOARD_LVGL_COLOR_WAITING), 0);
+    lv_obj_set_style_shadow_color(page->waiting_done, lv_color_hex(SV_DASHBOARD_LVGL_COLOR_WAITING), 0);
+    lv_obj_set_style_shadow_width(page->waiting_done, 9, 0);
+    lv_obj_set_style_shadow_spread(page->waiting_done, 1, 0);
+    lv_obj_set_style_bg_opa(page->waiting_done, LV_OPA_COVER, 0);
+    lv_obj_add_flag(page->waiting_done, LV_OBJ_FLAG_HIDDEN);
     sv_dashboard_lvgl_step_list_set_hidden(&page->main_steps, true);
     sv_dashboard_lvgl_timeline_set_hidden(&page->history_timeline, true);
     sv_dashboard_lvgl_detail_section_header_set_hidden(
@@ -665,217 +672,19 @@ bool sv_dashboard_lvgl_detail_page_create(
             config->reduced_motion);
     }
     page->waiting_selected_option_index = UINT8_MAX;
-    sv_dashboard_motion_track_set(&page->waiting_selection_motion, 0);
-    page->waiting_selection_progress_q16 = UINT16_MAX;
     page->waiting_content_phase = SV_DASHBOARD_WAITING_CONTENT_STABLE;
     page->waiting_content_opa = LV_OPA_COVER;
     sv_dashboard_lvgl_detail_page_settle_transition(page, true);
     return true;
 }
 
-static bool waiting_selection_target(
-    const sv_host_task_t *task,
-    const sv_detail_interaction_t *interaction,
-    uint8_t *out_index,
-    uint64_t *out_option_id)
+static void reset_waiting_selection(sv_dashboard_lvgl_detail_page_t *page)
 {
-    if(task == NULL || interaction == NULL || out_index == NULL ||
-       out_option_id == NULL || !task->waiting.has_waiting ||
-       (task->state != SV_HOST_TASK_INPUT &&
-        task->state != SV_HOST_TASK_APPROVE) ||
-       interaction->waiting_focus != SV_DETAIL_WAITING_OPTIONS ||
-       interaction->selected_option_index >= task->waiting.option_count ||
-       interaction->selected_option_index >=
-           SV_HOST_MAX_WAITING_ROWS) {
-        return false;
-    }
-    *out_index = interaction->selected_option_index;
-    *out_option_id = task->waiting.options[*out_index].option_id;
-    return true;
-}
-
-static bool same_waiting_identity(
-    const sv_dashboard_lvgl_detail_page_t *page,
-    const sv_host_task_t *task)
-{
-    if(page == NULL || task == NULL ||
-       !page->waiting_selection_initialized ||
-       page->task_id != task->task_id ||
-       page->waiting_id != task->waiting.waiting_id ||
-       page->waiting_option_count != task->waiting.option_count ||
-       task->waiting.option_count > SV_HOST_MAX_WAITING_ROWS) {
-        return false;
-    }
-    for(uint8_t index = 0U; index < task->waiting.option_count; ++index) {
-        if(page->waiting_option_ids[index] !=
-           task->waiting.options[index].option_id) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static void bind_waiting_selection_glow(
-    sv_dashboard_lvgl_detail_page_t *page,
-    uint8_t selected_index,
-    int32_t visual_y,
-    bool transfer_active,
-    uint32_t now_ms,
-    bool rebind)
-{
-    if(page == NULL) return;
-    if(rebind) {
-        for(uint8_t index = 0U;
-            index < SV_HOST_MAX_WAITING_ROWS;
-            ++index) {
-            sv_dashboard_lvgl_selection_glow_set_transfer_active(
-                &page->waiting_option_glow[index], false);
-            sv_dashboard_lvgl_selection_glow_set_selected_at(
-                &page->waiting_option_glow[index], false, now_ms);
-            if(page->waiting_option_glow[index].root != NULL) {
-                lv_obj_set_y(page->waiting_option_glow[index].root,
-                             page->waiting_row_y[index]);
-            }
-        }
-        sv_dashboard_lvgl_selection_glow_set_selected_at(
-            &page->waiting_option_glow[selected_index], true, now_ms);
-    }
-    sv_dashboard_lvgl_selection_glow_t *glow =
-        &page->waiting_option_glow[selected_index];
-    if(glow->root != NULL) lv_obj_set_y(glow->root, visual_y);
-    sv_dashboard_lvgl_selection_glow_set_transfer_active(
-        glow, transfer_active);
-}
-
-static void reset_waiting_selection(sv_dashboard_lvgl_detail_page_t *page,
-                                    uint32_t now_ms)
-{
-    if(page == NULL) return;
-    for(uint8_t index = 0U;
-        index < SV_HOST_MAX_WAITING_ROWS;
-        ++index) {
-        sv_dashboard_lvgl_selection_glow_set_transfer_active(
-            &page->waiting_option_glow[index], false);
-        sv_dashboard_lvgl_selection_glow_set_selected_at(
-            &page->waiting_option_glow[index], false, now_ms);
-        page->waiting_option_ids[index] = 0U;
-        page->waiting_option_kinds[index] = SV_HOST_WAITING_OPTION_NORMAL;
-    }
-    sv_dashboard_motion_track_set(&page->waiting_selection_motion, 0);
-    page->waiting_selection_progress_q16 = UINT16_MAX;
-    page->waiting_id = 0U;
-    page->waiting_selected_option_id = 0U;
-    page->waiting_option_count = 0U;
     page->waiting_selected_option_index = UINT8_MAX;
-    page->waiting_selection_initialized = false;
-}
-
-static void settle_waiting_selection(sv_dashboard_lvgl_detail_page_t *page)
-{
-    if(page == NULL || !page->waiting_selection_initialized) return;
-    int32_t target_y = page->waiting_selection_motion.to;
-    sv_dashboard_motion_track_set(&page->waiting_selection_motion, target_y);
-    page->waiting_selection_progress_q16 = UINT16_MAX;
-    bind_waiting_selection_glow(page,
-                                page->waiting_selected_option_index,
-                                target_y,
-                                false,
-                                0U,
-                                false);
-}
-
-static void step_waiting_selection(sv_dashboard_lvgl_detail_page_t *page,
-                                   uint32_t now_ms,
-                                   bool motion_visible)
-{
-    if(page == NULL || !page->waiting_selection_initialized) return;
-    if(!motion_visible || page->config.reduced_motion) {
-        settle_waiting_selection(page);
-        return;
+    page->waiting_selected_option_id = 0U;
+    for(uint8_t i = 0; i < SV_HOST_MAX_WAITING_ROWS; ++i) {
+        sv_dashboard_lvgl_selection_glow_set_selected(&page->waiting_option_glow[i], false);
     }
-    int32_t visual_y = sv_dashboard_motion_track_sample(
-        &page->waiting_selection_motion, now_ms);
-    page->waiting_selection_progress_q16 =
-        sv_dashboard_motion_track_progress_q16(
-            &page->waiting_selection_motion, now_ms);
-    bind_waiting_selection_glow(
-        page,
-        page->waiting_selected_option_index,
-        visual_y,
-        page->waiting_selection_motion.active,
-        now_ms,
-        false);
-}
-
-static void sync_waiting_selection(
-    sv_dashboard_lvgl_detail_page_t *page,
-    const sv_host_task_t *task,
-    const sv_detail_interaction_t *interaction,
-    uint32_t now_ms,
-    bool animate)
-{
-    animate = animate && !page->config.staggered_page_motion;
-    uint8_t target_index = UINT8_MAX;
-    uint64_t target_option_id = 0U;
-    if(page == NULL ||
-       !waiting_selection_target(task,
-                                 interaction,
-                                 &target_index,
-                                 &target_option_id)) {
-        reset_waiting_selection(page, now_ms);
-        return;
-    }
-
-    bool same_identity = same_waiting_identity(page, task);
-    bool same_target = same_identity &&
-        page->waiting_selected_option_id == target_option_id;
-    if(same_target) {
-        step_waiting_selection(page, now_ms, true);
-        return;
-    }
-
-    int32_t target_y = page->waiting_row_y[target_index];
-    int32_t current_y = page->waiting_selection_initialized ?
-        page->waiting_selection_motion.last_sample_value : target_y;
-    page->waiting_id = task->waiting.waiting_id;
-    page->waiting_option_count = task->waiting.option_count;
-    for(uint8_t index = 0U;
-        index < SV_HOST_MAX_WAITING_ROWS;
-        ++index) {
-        page->waiting_option_ids[index] =
-            index < task->waiting.option_count ?
-                task->waiting.options[index].option_id : 0U;
-        page->waiting_option_kinds[index] =
-            index < task->waiting.option_count ?
-                task->waiting.options[index].kind :
-                SV_HOST_WAITING_OPTION_NORMAL;
-    }
-    page->waiting_selected_option_id = target_option_id;
-    page->waiting_selected_option_index = target_index;
-    page->waiting_selection_initialized = true;
-    if(animate && same_identity && !page->config.reduced_motion) {
-        sv_dashboard_motion_track_retarget(
-            &page->waiting_selection_motion,
-            current_y,
-            target_y,
-            now_ms,
-            SV_DASHBOARD_MOTION_WAITING_SELECTION_MS,
-            SV_DASHBOARD_MOTION_EASE_FOLLOW,
-            false);
-    } else {
-        sv_dashboard_motion_track_set(
-            &page->waiting_selection_motion, target_y);
-    }
-    page->waiting_selection_progress_q16 =
-        sv_dashboard_motion_track_progress_q16(
-            &page->waiting_selection_motion, now_ms);
-    bind_waiting_selection_glow(
-        page,
-        target_index,
-        page->waiting_selection_motion.active ? current_y : target_y,
-        page->waiting_selection_motion.active,
-        now_ms,
-        true);
 }
 
 static const sv_host_task_t *detail_task(const sv_dashboard_render_state_t *state)
@@ -1203,7 +1012,7 @@ static void set_detail_section_labels(
     } else if(task->state == SV_HOST_TASK_INPUT ||
               task->state == SV_HOST_TASK_APPROVE) {
         title = "Waiting";
-        (void)snprintf(meta, sizeof(meta), "%s", s_detail_waiting_hint);
+        (void)snprintf(meta, sizeof(meta), "%s", page->waiting_hint);
     } else if(task->state == SV_HOST_TASK_ERROR) {
         title = "Error";
         if(task->elapsed_seconds > 0U) {
@@ -1336,7 +1145,6 @@ static void start_waiting_content_transition(
     bool hold_confirmation)
 {
     cache_pending_waiting(page, task, state);
-    settle_waiting_selection(page);
     page->waiting_content_direction = direction < 0 ? -1 : 1;
     page->waiting_content_exit_from_y = page->waiting_content_y;
     page->waiting_content_exit_from_opa = page->waiting_content_opa;
@@ -1360,7 +1168,6 @@ static void start_waiting_content_enter(
     int8_t direction)
 {
     if(page == NULL || state == NULL) return;
-    settle_waiting_selection(page);
     page->waiting_content_direction = direction < 0 ? -1 : 1;
     page->waiting_content_phase = SV_DASHBOARD_WAITING_CONTENT_ENTER;
     page->waiting_content_started_ms = now_ms;
@@ -1378,18 +1185,12 @@ static void start_waiting_content_enter(
         LV_OPA_TRANSP);
 }
 
-static void swap_pending_waiting(sv_dashboard_lvgl_detail_page_t *page,
-                                 uint32_t now_ms)
+static void swap_pending_waiting(sv_dashboard_lvgl_detail_page_t *page)
 {
     if(page == NULL || !page->pending_waiting_valid) return;
     sv_dashboard_lvgl_detail_main_render(
         page, &page->pending_waiting_task,
         &page->pending_waiting_interaction);
-    sync_waiting_selection(page,
-                           &page->pending_waiting_task,
-                           &page->pending_waiting_interaction,
-                           now_ms,
-                           false);
     layout_detail_document(page, page->pending_waiting_voice_visible);
     bind_waiting_content_identity(page, &page->pending_waiting_task);
     page->state = page->pending_waiting_task.state;
@@ -1427,11 +1228,10 @@ static void cancel_waiting_content_transition(
 }
 
 static void settle_waiting_content_transition(
-    sv_dashboard_lvgl_detail_page_t *page,
-    uint32_t now_ms)
+    sv_dashboard_lvgl_detail_page_t *page)
 {
     if(page == NULL) return;
-    if(page->pending_waiting_valid) swap_pending_waiting(page, now_ms);
+    if(page->pending_waiting_valid) swap_pending_waiting(page);
     cancel_waiting_content_transition(page);
 }
 
@@ -1451,7 +1251,7 @@ static void step_waiting_content_transition(
         return;
     }
     if(page->config.reduced_motion) {
-        settle_waiting_content_transition(page, now_ms);
+        settle_waiting_content_transition(page);
         return;
     }
 
@@ -1486,7 +1286,7 @@ static void step_waiting_content_transition(
                 cancel_waiting_content_transition(page);
                 return;
             }
-            swap_pending_waiting(page, now_ms);
+            swap_pending_waiting(page);
             page->waiting_content_phase = SV_DASHBOARD_WAITING_CONTENT_ENTER;
             page->waiting_content_started_ms +=
                 SV_DASHBOARD_MOTION_WAITING_EXIT_MS;
@@ -1616,9 +1416,8 @@ static void step_detail_motion_controllers(
     uint8_t animated_budget)
 {
     if(!motion_visible) {
-        settle_waiting_content_transition(page, now_ms);
-        settle_content_transition(page, now_ms);
-        settle_waiting_selection(page);
+        settle_waiting_content_transition(page);
+        settle_content_transition(page);
         sv_dashboard_lvgl_status_glow_stop(&page->header_marker);
         page->logical_controller_count = 0U;
         page->periodic_controller_count = 0U;
@@ -1631,7 +1430,6 @@ static void step_detail_motion_controllers(
     step_handoff(page, now_ms);
     const uint8_t one_shot_count = (uint8_t)(
         page->scroll_motion.active +
-        page->waiting_selection_motion.active +
         page->handoff_active +
         (page->waiting_content_phase !=
              SV_DASHBOARD_WAITING_CONTENT_STABLE) +
@@ -1719,8 +1517,8 @@ void sv_dashboard_lvgl_detail_page_render(
     bool full_height_viewport = true;
     apply_detail_shell_layout(page, full_height_viewport);
     if(!motion_visible || page->config.reduced_motion) {
-        settle_waiting_content_transition(page, now_ms);
-        settle_content_transition(page, now_ms);
+        settle_waiting_content_transition(page);
+        settle_content_transition(page);
     }
     bool semantic_state_changed = page->task_id != task->task_id ||
                                   page->state != task->state;
@@ -1742,11 +1540,6 @@ void sv_dashboard_lvgl_detail_page_render(
         cancel_content_transition(page);
         reclassified_waiting = true;
     }
-    if(page->waiting_selection_motion.active &&
-       (page->content_phase != SV_DASHBOARD_DETAIL_CONTENT_STABLE ||
-        page->task_id != task->task_id || page->state != task->state)) {
-        settle_waiting_selection(page);
-    }
     if(page->content_phase != SV_DASHBOARD_DETAIL_CONTENT_STABLE &&
        page->task_id == task->task_id &&
        (page->content_target_sequence != task->sequence ||
@@ -1758,7 +1551,7 @@ void sv_dashboard_lvgl_detail_page_render(
         cache_pending_content(page, task, state);
         page->state = task->state;
         if(page->content_phase == SV_DASHBOARD_DETAIL_CONTENT_FADE_IN) {
-            swap_pending_content(page, now_ms);
+            swap_pending_content(page);
         }
     }
     bool hold_waiting_content = false;
@@ -1824,13 +1617,6 @@ void sv_dashboard_lvgl_detail_page_render(
     if(render_main) {
         sv_dashboard_lvgl_detail_main_render(
             page, task, &state->detail_interaction);
-        sync_waiting_selection(
-            page,
-            task,
-            &state->detail_interaction,
-            now_ms,
-            detail_input_changed && motion_visible &&
-                page->content_phase == SV_DASHBOARD_DETAIL_CONTENT_STABLE);
         bind_waiting_content_identity(page, task);
         if(reclassified_waiting_enter) {
             start_waiting_content_enter(
@@ -1930,7 +1716,6 @@ void sv_dashboard_lvgl_detail_page_render(
         -visible_scroll);
 
     step_waiting_content_transition(page, now_ms);
-    step_waiting_selection(page, now_ms, motion_visible);
     step_detail_motion_controllers(page, now_ms, motion_visible,
                                    periodic_budget, logical_budget,
                                    animated_budget);
@@ -1962,7 +1747,6 @@ void sv_dashboard_lvgl_detail_page_tick_motion(
     }
     sv_dashboard_lvgl_text_roll_step(&page->header_title_roll, now_ms);
     step_waiting_content_transition(page, now_ms);
-    step_waiting_selection(page, now_ms, motion_visible);
     step_detail_motion_controllers(page, now_ms, motion_visible,
                                    periodic_budget, logical_budget,
                                    animated_budget);
@@ -1986,14 +1770,8 @@ bool sv_dashboard_lvgl_detail_page_bounds(
             SV_DASHBOARD_LVGL_DETAIL_VIEWPORT_H;
     int32_t question_scroll_max = detail_max_scroll(
         page->main_content_height, main_viewport_height);
-    if(page->state == SV_HOST_TASK_INPUT ||
-       page->state == SV_HOST_TASK_APPROVE) {
-        int32_t option_focus_scroll =
-            SV_DASHBOARD_LVGL_DETAIL_WAITING_OPTION_Y -
-            SV_DASHBOARD_LVGL_DETAIL_WAITING_FOCUS_TOP;
-        if(question_scroll_max > option_focus_scroll) {
-            question_scroll_max = option_focus_scroll;
-        }
+    if(page->waiting_rendered_option_count && question_scroll_max > page->waiting_options_start) {
+        question_scroll_max = page->waiting_options_start;
     }
     *bounds = (sv_detail_interaction_bounds_t) {
         .document_enabled = page->document_initialized,
@@ -2016,14 +1794,10 @@ bool sv_dashboard_lvgl_detail_page_bounds(
         .document_voice_start =
             page->document_layout.y[SV_DASHBOARD_DETAIL_DOCUMENT_VOICE],
         .document_waiting_options_start =
-            (page->state == SV_HOST_TASK_INPUT ||
-             page->state == SV_HOST_TASK_APPROVE) ?
-                page->document_layout.y[
-                    SV_DASHBOARD_DETAIL_DOCUMENT_PRIMARY] +
-                    SV_DASHBOARD_LVGL_DETAIL_WAITING_OPTION_Y -
-                    SV_DASHBOARD_LVGL_DETAIL_WAITING_FOCUS_TOP : 0,
-        .document_waiting_option_step =
-            SV_DASHBOARD_LVGL_DETAIL_WAITING_OPTION_STEP,
+            page->document_layout.y[SV_DASHBOARD_DETAIL_DOCUMENT_PRIMARY] + page->waiting_options_start,
+        .document_waiting_option_step = page->waiting_options.count > 1U ?
+            page->waiting_options.offsets[1] : 0,
+        .document_waiting_options = page->waiting_options,
         .document_has_history =
             page->document_layout.visible[
                 SV_DASHBOARD_DETAIL_DOCUMENT_HISTORY],
@@ -2032,16 +1806,6 @@ bool sv_dashboard_lvgl_detail_page_bounds(
             page->document_layout.visible[
                 SV_DASHBOARD_DETAIL_DOCUMENT_VOICE],
     };
-    if(page->waiting_option_count) {
-        bounds->document_waiting_options.count = page->waiting_option_count;
-        int32_t first_y = lv_obj_get_y(page->waiting_option_container[0]);
-        for(unsigned i = 0; i < page->waiting_option_count; ++i) {
-            lv_obj_t *row = page->waiting_option_container[i];
-            bounds->document_waiting_options.offsets[i] = lv_obj_get_y(row) - first_y;
-            int32_t tail = lv_obj_get_height(row) - (page->viewport_height - SV_DASHBOARD_LVGL_DETAIL_WAITING_FOCUS_TOP);
-            bounds->document_waiting_options.read_tail[i] = tail > 0 ? tail : 0;
-        }
-    }
     return true;
 }
 
@@ -2098,7 +1862,7 @@ void sv_dashboard_lvgl_detail_page_reset(
     sv_dashboard_lvgl_voice_panel_set_hidden(&page->voice, true);
     if(page->track != NULL) lv_obj_set_y(page->track, 0);
     sv_dashboard_motion_track_set(&page->scroll_motion, 0);
-    reset_waiting_selection(page, 0U);
+    reset_waiting_selection(page);
     page->logical_controller_count = 0U;
     page->periodic_controller_count = 0U;
     page->animated_node_count = 0U;
@@ -2127,7 +1891,7 @@ void sv_dashboard_lvgl_detail_page_prepare_enter(
     page->waiting_content_target_id = 0U;
     if(page->track != NULL) lv_obj_set_y(page->track, 0);
     sv_dashboard_motion_track_set(&page->scroll_motion, 0);
-    reset_waiting_selection(page, 0U);
+    reset_waiting_selection(page);
 }
 
 void sv_dashboard_lvgl_detail_page_prepare_transition(
@@ -2223,9 +1987,8 @@ void sv_dashboard_lvgl_detail_page_deactivate(
     if(page == NULL) return;
     sv_dashboard_lvgl_text_roll_stop(&page->header_title_roll, 0U);
     sv_dashboard_lvgl_detail_page_settle_transition(page, false);
-    settle_waiting_selection(page);
-    settle_waiting_content_transition(page, 0U);
-    settle_content_transition(page, 0U);
+    settle_waiting_content_transition(page);
+    settle_content_transition(page);
     sv_dashboard_motion_track_set(&page->scroll_motion, page->scroll_y);
     if(page->track != NULL) lv_obj_set_y(page->track, page->scroll_y);
     page->task_id = 0U;
@@ -2263,8 +2026,6 @@ bool sv_dashboard_lvgl_detail_page_inspect(
     memset(out_inspection, 0, sizeof(*out_inspection));
     out_inspection->surface = page->surface;
     out_inspection->handoff_active = page->handoff_active;
-    out_inspection->waiting_selection_active =
-        page->waiting_selection_motion.active;
     out_inspection->waiting_content_active =
         page->waiting_content_phase != SV_DASHBOARD_WAITING_CONTENT_STABLE;
     out_inspection->content_transition_active =
@@ -2279,12 +2040,11 @@ bool sv_dashboard_lvgl_detail_page_inspect(
     out_inspection->scrollbar_thumb_height =
         page->scrollbar.thumb != NULL ?
             lv_obj_get_height(page->scrollbar.thumb) : 0;
-    out_inspection->waiting_selection_y =
-        page->waiting_selection_initialized ?
-            lv_obj_get_y(page->waiting_option_glow[
-                page->waiting_selected_option_index].root) : 0;
-    out_inspection->waiting_selection_target_y =
-        page->waiting_selection_motion.to;
+    uint8_t selected = page->waiting_selected_option_index;
+    if(selected < page->waiting_rendered_option_count) {
+        out_inspection->waiting_selection_y = lv_obj_get_y(page->waiting_option_glow[selected].root);
+        out_inspection->waiting_selection_target_y = lv_obj_get_y(page->waiting_option_container[selected]);
+    }
     out_inspection->waiting_content_y = page->waiting_content_y;
     out_inspection->waiting_content_direction =
         page->waiting_content_direction;
@@ -2292,8 +2052,6 @@ bool sv_dashboard_lvgl_detail_page_inspect(
     out_inspection->history_active_index =
         page->history_timeline.active_index;
     out_inspection->scroll_progress_q16 = page->scroll_progress_q16;
-    out_inspection->waiting_selection_progress_q16 =
-        page->waiting_selection_progress_q16;
     out_inspection->presentation_progress_q16 =
         page->presentation_progress_q16;
     out_inspection->title_root_translate_x =
@@ -2368,9 +2126,8 @@ void sv_dashboard_lvgl_detail_page_stop_animations(
     sv_dashboard_lvgl_status_glow_stop(&page->header_marker);
     sv_dashboard_motion_track_set(&page->scroll_motion, page->scroll_y);
     if(page->track != NULL) lv_obj_set_y(page->track, page->scroll_y);
-    settle_waiting_selection(page);
-    settle_waiting_content_transition(page, 0U);
-    settle_content_transition(page, 0U);
+    settle_waiting_content_transition(page);
+    settle_content_transition(page);
     page->handoff_pending = false;
     page->handoff_active = false;
     page->logical_controller_count = 0U;

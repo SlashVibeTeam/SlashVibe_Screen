@@ -13,6 +13,7 @@ size_t slashvibe_hostlink_interaction_action_encode_payload(
         length += action->dictation_round ? 13 : 9;
         break;
     case SLASHVIBE_INTERACTION_ACTION_PREVIOUS_QUESTION:
+    case SLASHVIBE_INTERACTION_ACTION_SKIP_QUESTION:
         if(!action->waiting_id || action->choices || action->dictation_round) return 0;
         length += 8;
         break;

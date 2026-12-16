@@ -24,7 +24,12 @@ static void apply_waiting_question_morning(sv_host_task_t *task)
     task->state = SV_HOST_TASK_INPUT;
     task->waiting = (sv_host_waiting_t) {
         .has_waiting = true,
+        .can_open_host_session = true,
         .waiting_id = 2101U,
+        .question_type = 1,
+        .right_action = 1,
+        .question_index = 1,
+        .question_total = 3,
         .option_count = 4U,
     };
     copy_text(task->progress_text,
@@ -51,7 +56,7 @@ static void apply_waiting_question_morning(sv_host_task_t *task)
     task->waiting.options[3] = (sv_host_waiting_option_t) {
         .option_id = 2114U,
         .kind = SV_HOST_WAITING_OPTION_OTHER,
-        .label = "Enter another choice on Mac",
+        .label = "Other",
     };
 }
 
@@ -61,35 +66,85 @@ static void apply_waiting_question_afternoon(sv_host_task_t *task)
     task->state = SV_HOST_TASK_INPUT;
     task->waiting = (sv_host_waiting_t) {
         .has_waiting = true,
+        .can_open_host_session = true,
+        .can_go_back = true,
+        .can_skip = true,
         .waiting_id = 2201U,
-        .option_count = 4U,
+        .question_type = 2,
+        .right_action = 1,
+        .question_index = 2,
+        .question_total = 3,
+        .option_count = 7U,
     };
     copy_text(task->progress_text,
               sizeof(task->progress_text),
               "Choose an afternoon plan, or go back to revise the morning.");
     copy_text(task->waiting.question,
               sizeof(task->waiting.question),
-              "What should happen after lunch?");
+              "What should happen after lunch? Choose every activity that fits. "
+              "Think about the time the group wants to spend together and leave room for changes. "
+              "You can pick more than one activity, go back to revise the morning plan, or skip this question.");
     task->waiting.options[0] = (sv_host_waiting_option_t) {
         .option_id = 2202U,
-        .kind = SV_HOST_WAITING_OPTION_NAVIGATION_BACK,
-        .label = "Back",
+        .kind = SV_HOST_WAITING_OPTION_NORMAL,
+        .label = "Continue with focused project time and review the next steps together",
     };
     task->waiting.options[1] = (sv_host_waiting_option_t) {
         .option_id = 2203U,
         .kind = SV_HOST_WAITING_OPTION_NORMAL,
-        .label = "Continue with focused project time",
+        .label = "Take a walk and meet friends",
     };
     task->waiting.options[2] = (sv_host_waiting_option_t) {
         .option_id = 2204U,
         .kind = SV_HOST_WAITING_OPTION_NORMAL,
-        .label = "Take a walk and meet friends",
+        .label = "Visit the library",
     };
     task->waiting.options[3] = (sv_host_waiting_option_t) {
         .option_id = 2205U,
-        .kind = SV_HOST_WAITING_OPTION_OTHER,
-        .label = "Enter another choice on Mac",
+        .kind = SV_HOST_WAITING_OPTION_NORMAL,
+        .label = "Stroll through the park",
     };
+    task->waiting.options[4] = (sv_host_waiting_option_t) {
+        .option_id = 2206U,
+        .kind = SV_HOST_WAITING_OPTION_NORMAL,
+        .label = "Take the afternoon off",
+    };
+    task->waiting.options[5] = (sv_host_waiting_option_t) {
+        .option_id = 2207U,
+        .kind = SV_HOST_WAITING_OPTION_OTHER,
+        .label = "Other",
+    };
+    task->waiting.options[6] = (sv_host_waiting_option_t) {
+        .option_id = 2208U,
+        .kind = SV_HOST_WAITING_OPTION_NAVIGATION_BACK,
+        .label = "Back",
+    };
+}
+
+static void apply_waiting_question_evening(sv_host_task_t *task)
+{
+    task->state = SV_HOST_TASK_INPUT;
+    task->waiting = (sv_host_waiting_t) {
+        .has_waiting = true,
+        .can_open_host_session = true,
+        .can_go_back = true,
+        .waiting_id = 2301U,
+        .question_type = 1,
+        .right_action = 2,
+        .question_index = 3,
+        .question_total = 3,
+        .option_count = 3U,
+        .options = {
+            { .option_id = 2302U, .label = "Have dinner at home" },
+            { .option_id = 2303U, .label = "Go out together" },
+            { .option_id = 2304U, .kind = SV_HOST_WAITING_OPTION_NAVIGATION_BACK,
+              .label = "Back" },
+        },
+    };
+    copy_text(task->progress_text, sizeof(task->progress_text),
+              "Choose an evening plan to finish.");
+    copy_text(task->waiting.question, sizeof(task->waiting.question),
+              "How should we end the day?");
 }
 
 static void apply_waiting_completed(sv_host_task_t *task)
@@ -110,13 +165,14 @@ static uint64_t next_snapshot_sequence(uint64_t sequence)
 
 static bool consume_waiting_intent(sv_sim_scenario_t *scenario)
 {
-    if(scenario == NULL || scenario->kind != SV_SIM_SCENARIO_WAITING ||
-       scenario->state.detail_intent.kind !=
-           SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION) {
+    if(scenario == NULL || scenario->kind != SV_SIM_SCENARIO_WAITING) {
         return true;
     }
 
-    sv_dashboard_detail_intent_t intent = scenario->state.detail_intent;
+    const sv_dashboard_detail_intent_t intent = scenario->state.detail_intent;
+    const bool skip = intent.kind == SV_DASHBOARD_DETAIL_INTENT_SKIP_QUESTION;
+    if(intent.kind != SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION && !skip) return true;
+    if(scenario->waiting_stage >= SV_SIM_WAITING_COMPLETED) return false;
     sv_app_workspace_t workspace = scenario->state.workspace;
     uint8_t task_index = sv_dashboard_state_task_index(&scenario->state,
                                                        intent.task_id);
@@ -128,29 +184,38 @@ static bool consume_waiting_intent(sv_sim_scenario_t *scenario)
         return false;
     }
 
-    const sv_host_waiting_option_t *selected = NULL;
-    for(uint8_t index = 0U; index < task->waiting.option_count; ++index) {
-        if(task->waiting.options[index].option_id == intent.option_id) {
-            selected = &task->waiting.options[index];
-            break;
-        }
-    }
-    if(selected == NULL || selected->kind != intent.option_kind) return false;
-
-    if(scenario->waiting_stage == SV_SIM_WAITING_QUESTION_AFTERNOON &&
-       intent.option_kind == SV_HOST_WAITING_OPTION_NAVIGATION_BACK) {
-        scenario->waiting_stage = SV_SIM_WAITING_QUESTION_MORNING;
-        apply_waiting_question_morning(task);
-    } else if(scenario->waiting_stage == SV_SIM_WAITING_QUESTION_MORNING &&
-              intent.option_kind != SV_HOST_WAITING_OPTION_NAVIGATION_BACK) {
-        scenario->waiting_stage = SV_SIM_WAITING_QUESTION_AFTERNOON;
-        apply_waiting_question_afternoon(task);
-    } else if(scenario->waiting_stage == SV_SIM_WAITING_QUESTION_AFTERNOON &&
-              intent.option_kind != SV_HOST_WAITING_OPTION_NAVIGATION_BACK) {
-        scenario->waiting_stage = SV_SIM_WAITING_COMPLETED;
-        apply_waiting_completed(task);
+    if(intent.option_kind == SV_HOST_WAITING_OPTION_NAVIGATION_BACK) {
+        if(!task->waiting.can_go_back || intent.choices || intent.dictation_round) return false;
+        --scenario->waiting_stage;
     } else {
-        return false;
+        sv_waiting_draft_t *draft = &scenario->waiting_drafts[scenario->waiting_stage];
+        if(skip ? !sv_detail_waiting_can_skip(task) :
+           !sv_detail_waiting_can_submit(task, &scenario->state.detail_interaction, intent.choices)) {
+            return false;
+        }
+        *draft = (sv_waiting_draft_t) {.choices = intent.choices, .dictation_round = intent.dictation_round};
+        if(intent.dictation_round) {
+            copy_text(draft->text, sizeof(draft->text), scenario->state.detail_interaction.other_text);
+        }
+        ++scenario->waiting_stage;
+    }
+
+    switch(scenario->waiting_stage) {
+    case SV_SIM_WAITING_QUESTION_MORNING:
+        apply_waiting_question_morning(task);
+        break;
+    case SV_SIM_WAITING_QUESTION_AFTERNOON:
+        apply_waiting_question_afternoon(task);
+        break;
+    case SV_SIM_WAITING_QUESTION_EVENING:
+        apply_waiting_question_evening(task);
+        break;
+    case SV_SIM_WAITING_COMPLETED:
+        apply_waiting_completed(task);
+        break;
+    }
+    if(scenario->waiting_stage < SV_SIM_WAITING_COMPLETED) {
+        task->waiting.draft = scenario->waiting_drafts[scenario->waiting_stage];
     }
 
     workspace.sequence = next_snapshot_sequence(workspace.sequence);
@@ -742,19 +807,7 @@ bool sv_sim_scenario_apply_input_with_bounds(
             }
             return false;
         }
-        sv_detail_interaction_bounds_t bounds = detail_bounds != NULL ?
-            *detail_bounds : (sv_detail_interaction_bounds_t) {
-                .main_scroll_max = 370,
-                .question_scroll_max = 370,
-                .history_scroll_max = 300,
-                .context_scroll_max = 370,
-            };
-        sv_dashboard_action_t activate = sv_dashboard_action_detail_input(
-            detail_input, bounds);
-        if(!sv_dashboard_reduce(&scenario->state, &activate)) return false;
-        if(!consume_waiting_intent(scenario)) return false;
-        return sv_dashboard_core_present(&scenario->state,
-                                         &scenario->render_state);
+        return sv_sim_scenario_apply_detail_input(scenario, detail_input, detail_bounds);
     }
 
     sv_dashboard_action_t action;
@@ -785,6 +838,24 @@ bool sv_sim_scenario_apply_input_with_bounds(
     }
     if(!sv_dashboard_reduce(&scenario->state, &action)) return false;
     return sv_dashboard_core_present(&scenario->state, &scenario->render_state);
+}
+
+bool sv_sim_scenario_apply_detail_input(
+    sv_sim_scenario_t *scenario, sv_detail_input_t input,
+    const sv_detail_interaction_bounds_t *detail_bounds)
+{
+    if(scenario == NULL || scenario->state.page != SV_DASHBOARD_CORE_PAGE_DETAIL) return false;
+    sv_detail_interaction_bounds_t bounds = detail_bounds != NULL ?
+        *detail_bounds : (sv_detail_interaction_bounds_t) {
+            .main_scroll_max = 370,
+            .question_scroll_max = 370,
+            .history_scroll_max = 300,
+            .context_scroll_max = 370,
+        };
+    sv_dashboard_action_t action = sv_dashboard_action_detail_input(input, bounds);
+    return sv_dashboard_reduce(&scenario->state, &action) &&
+           consume_waiting_intent(scenario) &&
+           sv_dashboard_core_present(&scenario->state, &scenario->render_state);
 }
 
 bool sv_sim_scenario_set_voice_phase(sv_sim_scenario_t *scenario,

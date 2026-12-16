@@ -44,35 +44,6 @@ static void node(sv_dashboard_page_motion_t *m, lv_obj_t *obj, int32_t phase, bo
     if(changed) m->animated_nodes++;
 }
 
-void sv_dashboard_page_motion_bounds(const sv_dashboard_lvgl_t *renderer,
-                                     sv_detail_interaction_bounds_t *bounds)
-{
-    if(renderer == NULL || bounds == NULL) return;
-    /* Only the visual anchors of options will be updated; the order of History/Primary/Voice, visibility,
-     * The origin of the document and the task identity continue to consume the bounds provided by the shared renderer. */
-    int32_t options_scroll =
-        lv_obj_get_y(renderer->detail.waiting_option_container[0]) - 152;
-    bounds->document_waiting_options_start = bounds->document_main_start +
-        (options_scroll > 0 ? options_scroll : 0);
-    bounds->document_waiting_option_step =
-        lv_obj_get_y(renderer->detail.waiting_option_container[1]) -
-        lv_obj_get_y(renderer->detail.waiting_option_container[0]);
-    bounds->document_waiting_options = renderer->staggered_motion.waiting_options;
-}
-
-static void resize_glow(sv_dashboard_lvgl_selection_glow_t *g, int32_t height)
-{
-    int32_t delta = height - lv_obj_get_height(g->edge);
-    if(delta == 0) return;
-    lv_obj_t *layers[] = {g->root, g->far_halo, g->halo, g->mid_halo,
-        g->near_halo, g->inner_halo, g->edge, g->left_corner_clip,
-        g->left_corner_edge, g->highlight};
-    for(unsigned i = 0; i < sizeof(layers)/sizeof(layers[0]); ++i) {
-        lv_obj_set_height(layers[i], lv_obj_get_height(layers[i]) + delta);
-    }
-    lv_obj_set_y(g->gradient_bottom, lv_obj_get_y(g->gradient_bottom) + delta);
-}
-
 /* Only fill the blank height within the visible area. Ensure that the original core can reach the Primary origin; no changes are required.
  * Only the text, font, or order of History/Primary/Voice should be translated. */
 static void resize_primary_document(sv_dashboard_lvgl_detail_page_t *p, int32_t height)
@@ -101,61 +72,6 @@ static void resize_primary_document(sv_dashboard_lvgl_detail_page_t *p, int32_t 
     lv_obj_set_height(p->track, p->document_content_height);
 }
 
-static void waiting_layout(sv_dashboard_lvgl_detail_page_t *p, uint8_t option_count,
-                           sv_detail_waiting_option_layout_t *layout)
-{
-    const int32_t question_y = 80, question_gap = 12, padding_y = 12, gap = 8;
-    /* The issues are formatted according to the actual line break height. The short text no longer occupies the fixed four-line space. */
-    lv_point_t question_size;
-    lv_text_get_size(&question_size, lv_label_get_text(p->waiting_question),
-        lv_obj_get_style_text_font(p->waiting_question, 0),
-        lv_obj_get_style_text_letter_space(p->waiting_question, 0),
-        lv_obj_get_style_text_line_space(p->waiting_question, 0), 740, LV_TEXT_FLAG_NONE);
-    const int32_t first_y = question_y + question_size.y + question_gap;
-    int32_t y = first_y;
-    *layout = (sv_detail_waiting_option_layout_t) {.count = option_count};
-    lv_obj_set_pos(p->viewport, 0, SV_DASHBOARD_LVGL_HEADER_H);
-    lv_obj_set_height(p->viewport, SV_DASHBOARD_LVGL_SCREEN_H - SV_DASHBOARD_LVGL_HEADER_H);
-    p->viewport_height = SV_DASHBOARD_LVGL_SCREEN_H - SV_DASHBOARD_LVGL_HEADER_H;
-    lv_obj_set_pos(p->working_section_header.root,
-                   SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_X,
-                   SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_Y);
-    lv_obj_set_pos(p->waiting_question, 30, question_y);
-    lv_obj_set_size(p->waiting_question, 740, question_size.y);
-    for(uint8_t i = 0; i < option_count && i < SV_HOST_MAX_WAITING_ROWS; ++i) {
-        lv_obj_t *label = p->waiting_option[i];
-        lv_obj_t *key = p->waiting_option_key[i];
-        lv_point_t text_size;
-        lv_text_get_size(&text_size, lv_label_get_text(label),
-            lv_obj_get_style_text_font(label, 0),
-            lv_obj_get_style_text_letter_space(label, 0),
-            lv_obj_get_style_text_line_space(label, 0), 650, LV_TEXT_FLAG_NONE);
-        int32_t key_height = lv_font_get_line_height(lv_obj_get_style_text_font(key, 0));
-        int32_t height = (text_size.y > key_height ? text_size.y : key_height) + 2 * padding_y;
-        lv_obj_t *box = p->waiting_option_container[i];
-        lv_obj_set_pos(box, 30, y);
-        lv_obj_set_size(box, 740, height);
-        lv_obj_set_pos(label, 60, (height - text_size.y) / 2);
-        lv_obj_set_size(label, 650, text_size.y);
-        lv_obj_set_pos(key, 24, (height - key_height) / 2);
-        lv_obj_set_height(key, key_height);
-        lv_obj_t *glow = p->waiting_option_glow[i].root;
-        lv_obj_set_pos(glow, 30, y);
-        resize_glow(&p->waiting_option_glow[i], height);
-        layout->offsets[i] = y - first_y;
-        int32_t overflow = height - (p->viewport_height - 152);
-        layout->read_tail[i] = overflow > 0 ? overflow : 0;
-        y += height + gap;
-    }
-    int32_t height = y - gap + 24;
-    if(height < p->viewport_height) height = p->viewport_height;
-    lv_obj_set_height(p->waiting_content, height);
-    resize_primary_document(p, height);
-    lv_obj_set_pos(p->scrollbar.root, 790, SV_DASHBOARD_LVGL_HEADER_H + 20);
-    lv_obj_set_height(p->scrollbar.root, SV_DASHBOARD_LVGL_SCREEN_H - SV_DASHBOARD_LVGL_HEADER_H - 40);
-    p->scrollbar.track_height = SV_DASHBOARD_LVGL_SCREEN_H - SV_DASHBOARD_LVGL_HEADER_H - 40;
-}
-
 void sv_dashboard_page_motion_present(sv_dashboard_page_motion_t *m,
                              sv_dashboard_lvgl_t *r,
                              const sv_dashboard_render_state_t *state,
@@ -169,11 +85,6 @@ void sv_dashboard_page_motion_present(sv_dashboard_page_motion_t *m,
         m->document_scroll_y = state->detail_interaction.document_scroll_y;
         m->requested_selection = state->detail_interaction.waiting_focus == SV_DETAIL_WAITING_OPTIONS ?
             state->detail_interaction.selected_option_index : UINT8_MAX;
-        if(state->detail_index < state->workspace.count) {
-            m->requested_option_count = state->workspace.tasks[state->detail_index].waiting.option_count;
-            if(m->requested_option_count > SV_HOST_MAX_WAITING_ROWS)
-                m->requested_option_count = SV_HOST_MAX_WAITING_ROWS;
-        }
     }
     m->animated_nodes = 0;
     if(m->suspended) return;
@@ -302,20 +213,29 @@ void sv_dashboard_page_motion_present(sv_dashboard_page_motion_t *m,
     bool waiting =
         (r->detail.state == SV_HOST_TASK_INPUT || r->detail.state == SV_HOST_TASK_APPROVE) &&
         r->detail.waiting_content_bound_id != 0U &&
-        m->requested_option_count >= SV_HOST_MIN_WAITING_OPTIONS;
+        r->detail.waiting_rendered_option_count >= SV_HOST_MIN_WAITING_OPTIONS;
     if(!waiting) {
         m->selection_active = false;
-        m->waiting_options.count = 0U;
+        m->waiting_id = 0U;
     }
     if(!waiting && r->detail.main_content_height < r->detail.viewport_height) {
         resize_primary_document(&r->detail, r->detail.viewport_height);
     }
     if(waiting) {
-        if(detail) m->option_count = m->requested_option_count;
-        waiting_layout(&r->detail, m->option_count, &m->waiting_options);
-        node(m, r->detail.working_section_header.root, m->value[3], true);
+        if(m->waiting_id != r->detail.waiting_content_bound_id) {
+            m->waiting_id = r->detail.waiting_content_bound_id;
+            m->selected_index = UINT8_MAX;
+            memset(m->selection_from, 0, sizeof(m->selection_from));
+            memset(m->selection_value, 0, sizeof(m->selection_value));
+        }
+        const uint8_t option_count = r->detail.waiting_rendered_option_count;
         node(m, r->detail.waiting_question, m->value[4], true);
-        uint8_t selected = detail ?
+        if(r->detail.waiting_has_done) {
+            node(m, r->detail.waiting_done, m->value[8], true);
+        }
+        bool waiting_swap_pending = r->detail.waiting_content_phase == SV_DASHBOARD_WAITING_CONTENT_HOLD ||
+                                    r->detail.waiting_content_phase == SV_DASHBOARD_WAITING_CONTENT_EXIT;
+        uint8_t selected = detail && !waiting_swap_pending ?
             m->requested_selection : m->selected_index;
         if(selected != m->selected_index) {
             for(unsigned i = 0; i < SV_HOST_MAX_WAITING_ROWS; ++i) {
@@ -332,12 +252,13 @@ void sv_dashboard_page_motion_present(sv_dashboard_page_motion_t *m,
             sv_dashboard_motion_ease_q16(SV_DASHBOARD_MOTION_EASE_FOLLOW,
                 (uint16_t)((uint64_t)selection_elapsed * UINT16_MAX /
                            SV_DASHBOARD_MOTION_WAITING_SELECTION_MS));
+        m->selection_progress_q16 = selection_phase;
         bool selection_changed = false;
-        for(uint8_t i = 0; i < m->option_count; ++i) {
+        for(uint8_t i = 0; i < option_count; ++i) {
             if(m->selection_from[i] != (i == selected ? UINT16_MAX : 0)) selection_changed = true;
         }
         m->selection_active = detail && selection_changed && selection_phase != UINT16_MAX;
-        for(uint8_t i = 0; i < m->option_count && i < SV_HOST_MAX_WAITING_ROWS; ++i) {
+        for(uint8_t i = 0; i < option_count && i < SV_HOST_MAX_WAITING_ROWS; ++i) {
             unsigned group = 5 + (i < 3 ? i : 3);
             node(m, r->detail.waiting_option_container[i], m->value[group], true);
             if(detail) {

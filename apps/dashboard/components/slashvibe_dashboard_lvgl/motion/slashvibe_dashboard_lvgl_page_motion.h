@@ -16,7 +16,6 @@ typedef struct {
     bool document_enabled;
     bool scroll_continuous;
     int32_t document_scroll_y;
-    uint8_t requested_option_count;
     uint8_t requested_selection;
     uint8_t animated_nodes;
     bool detail;
@@ -29,8 +28,8 @@ typedef struct {
     int32_t presented_thumb_y;
     int32_t presented_thumb_height;
     uint8_t selected_index;
-    uint8_t option_count;
-    sv_detail_waiting_option_layout_t waiting_options;
+    uint16_t selection_progress_q16;
+    uint64_t waiting_id;
     uint32_t selection_started_ms;
     int32_t selection_from[SV_HOST_MAX_WAITING_ROWS];
     int32_t selection_value[SV_HOST_MAX_WAITING_ROWS];
@@ -41,9 +40,6 @@ void sv_dashboard_page_motion_present(sv_dashboard_page_motion_t *motion,
                              sv_dashboard_lvgl_t *renderer,
                              const sv_dashboard_render_state_t *state,
                              uint32_t now_ms);
-void sv_dashboard_page_motion_bounds(const sv_dashboard_lvgl_t *renderer,
-                                     sv_detail_interaction_bounds_t *bounds);
-
 void sv_dashboard_page_motion_stop(sv_dashboard_page_motion_t *motion,
                                    sv_dashboard_lvgl_t *renderer, uint32_t now_ms);
 uint8_t sv_dashboard_page_motion_controllers(const sv_dashboard_page_motion_t *motion);

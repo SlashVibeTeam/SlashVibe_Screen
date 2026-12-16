@@ -33,6 +33,11 @@ static inline bool sv_host_task_attention_content_equal(const sv_host_task_t *ol
     if(left->question_type != right->question_type || left->right_action != right->right_action ||
        left->has_waiting != right->has_waiting ||
        left->can_open_host_session != right->can_open_host_session ||
+       left->can_skip != right->can_skip ||
+       left->can_go_back != right->can_go_back ||
+       left->completing_on_mac != right->completing_on_mac ||
+       left->question_index != right->question_index ||
+       left->question_total != right->question_total ||
        left->waiting_id != right->waiting_id ||
        left->option_count != right->option_count ||
        right->option_count > SV_HOST_MAX_WAITING_ROWS ||

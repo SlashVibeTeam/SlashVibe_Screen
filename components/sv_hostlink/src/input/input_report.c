@@ -40,6 +40,38 @@ void sv_input_reports_other_context(sv_input_reports_t *q, uint64_t task, uint64
     q->other_focused = focused && task && waiting && option;
 }
 
+static void resolve_candidate(sv_input_reports_t *q, uint32_t round, bool opened)
+{
+    for (unsigned i = 0; i < q->candidate_count; ++i) {
+        if (q->candidates[i] != round) {
+            continue;
+        }
+        /* A failed second press cannot retire the original pending or active recording. */
+        unsigned first = opened ? 0 : i;
+        unsigned remaining = q->candidate_count - i - 1;
+        memmove(q->candidates + first, q->candidates + i + 1,
+                remaining * sizeof(q->candidates[0]));
+        q->candidate_count = first + remaining;
+        if (!opened && (q->candidate_count || q->other.phase == SV_OTHER_LISTENING)) {
+            return;
+        }
+        if (opened) {
+            q->other.round = round;
+        }
+        q->other.phase = opened ? SV_OTHER_LISTENING : SV_OTHER_FAILED;
+        q->other_dirty = true;
+        return;
+    }
+}
+
+void sv_input_reports_write_failed(sv_input_reports_t *q, const sv_input_report_t *report)
+{
+    if (report->length >= 45 && (report->bytes[1] & 8U)) {
+        uint32_t round = slashvibe_hostlink_read_le32(report->bytes + report->length - 4);
+        resolve_candidate(q, round, false);
+    }
+}
+
 void sv_input_reports_other_result(sv_input_reports_t *q, const uint8_t *body, size_t size)
 {
     if(!body || size < 30 || body[0] != 0x29 ||
@@ -48,20 +80,14 @@ void sv_input_reports_other_result(sv_input_reports_t *q, const uint8_t *body, s
        q->other.waiting != slashvibe_hostlink_read_le64(body + 9) ||
        q->other.option != slashvibe_hostlink_read_le64(body + 17)) return;
     uint32_t round = slashvibe_hostlink_read_le32(body + 25);
-    if(body[29] == OTHER_OPENED && size == 30) {
-        for(unsigned i = 0; i < q->candidate_count; ++i) {
-            if(q->candidates[i] != round) continue;
-            q->candidate_count -= i + 1;
-            memmove(q->candidates, q->candidates + i + 1,
-                    q->candidate_count * sizeof(q->candidates[0]));
-            q->other.round = round;
-            q->other.phase = SV_OTHER_LISTENING;
-            q->other_dirty = true;
-            return;
-        }
+    bool active = q->other.phase == SV_OTHER_LISTENING && round == q->other.round;
+    if (size == 30 && (body[29] == OTHER_OPENED || (!active && body[29] == OTHER_FAILED))) {
+        resolve_candidate(q, round, body[29] == OTHER_OPENED);
         return;
     }
-    if(q->other.phase != SV_OTHER_LISTENING || round != q->other.round) return;
+    if (!active) {
+        return;
+    }
     if(body[29] != OTHER_FINAL_TEXT && !(body[29] == OTHER_FAILED && size == 30)) return;
     size_t length = size - 30;
     bool valid = body[29] == OTHER_FINAL_TEXT && length < sizeof(q->other.text) && sv_utf8_has_text(body+30, length);
@@ -94,7 +120,7 @@ static void enqueue(sv_input_reports_t *q, sv_input_sample_kind_t kind, bool kno
                     uint8_t pressed, sv_input_target_t target)
 {
     sv_input_report_t *r = &q->fifo[(q->head + q->count++) % SV_INPUT_REPORT_CAPACITY];
-    uint8_t targeted = target_valid(target) ? pressed & 1u : 0; /* KEY1 voice on a task */
+    uint8_t targeted = target_valid(target) ? pressed & (1U | (target.local_keys & 6U)) : 0;
     r->length = 9;
     r->bytes[0] = SLASHVIBE_HOSTLINK_OPCODE_INPUT_EVENT_PUSH;
     r->bytes[1] = kind | (known && kind == SV_INPUT_CHANGE ? 4u : 0u);
@@ -104,7 +130,7 @@ static void enqueue(sv_input_reports_t *q, sv_input_sample_kind_t kind, bool kno
     slashvibe_hostlink_write_le32(r->bytes + 5, q->physical.time_ms);
     if(targeted) append_target(r, target);
     if(r->bytes[4]) append_target(r, q->scroll_target);
-    if(targeted && q->other_focused && q->other.task == target.task)
+    if((targeted & 1U) && q->other_focused && q->other.task == target.task)
         append_other_candidate(q, r);
 }
 

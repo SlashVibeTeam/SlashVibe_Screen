@@ -46,7 +46,7 @@ static bool read_waiting(sv_host_waiting_t *w, cursor_t c)
     if(!count || *count > SV_HOST_MAX_WAITING_OPTIONS ||
        ((w->question_type <= 2) != (*count != 0))) return false;
     w->has_waiting = true;
-    w->can_open_host_session = w->right_action == 4;
+    w->can_open_host_session = w->question_type >= 3 && w->right_action == 4;
     w->option_count = *count;
     unsigned other = 0;
     for(unsigned i = 0; i < *count; ++i) {
@@ -77,6 +77,28 @@ static bool read_waiting(sv_host_waiting_t *w, cursor_t c)
            sv_utf8_has_text(c.p, c.left);
 }
 
+static bool read_waiting_controls(sv_host_waiting_t *waiting, const uint8_t *p, size_t n)
+{
+    /* Field 8 replaces the entire question and has already cleared the extension. */
+    if (n == 0) {
+        return true;
+    }
+    if (!waiting->has_waiting || n != 6 || p[0] != 1 || (p[1] & ~0x07U)) {
+        return false;
+    }
+    uint16_t index = slashvibe_hostlink_read_le16(p + 2);
+    uint16_t total = slashvibe_hostlink_read_le16(p + 4);
+    if (index == 0 || index > total) {
+        return false;
+    }
+    waiting->can_skip = (p[1] & 1U) != 0;
+    waiting->can_open_host_session = (p[1] & 2U) != 0;
+    waiting->completing_on_mac = (p[1] & 4U) != 0;
+    waiting->question_index = index;
+    waiting->question_total = total;
+    return true;
+}
+
 static bool field(sv_host_task_t *task, unsigned id, const uint8_t *p, size_t n)
 {
     switch(id) {
@@ -99,6 +121,7 @@ static bool field(sv_host_task_t *task, unsigned id, const uint8_t *p, size_t n)
     case 6: return text(task->prompt_text, sizeof(task->prompt_text), p, n);
     case 7: return text(task->reply_text, sizeof(task->reply_text), p, n);
     case 8: return read_waiting(&task->waiting, (cursor_t){p, n});
+    case 9: return read_waiting_controls(&task->waiting, p, n);
     default: return false;
     }
 }
@@ -126,7 +149,9 @@ static bool read_task(cursor_t c, sv_task_pool_operation_t *op, const sv_task_po
     unsigned seen = 0, previous = 0;
     while(c.left) {
         const uint8_t *h = take(&c, 3);
-        if(!h || h[0] <= previous || h[0] > 8) return false;
+        if (!h || h[0] <= previous || h[0] > 9 || (h[0] == 9 && previous != 8)) {
+            return false;
+        }
         previous = h[0];
         size_t n = slashvibe_hostlink_read_le16(h + 1);
         const uint8_t *data = take(&c, n);

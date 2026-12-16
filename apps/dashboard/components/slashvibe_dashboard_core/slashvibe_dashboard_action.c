@@ -133,21 +133,10 @@ static const sv_host_task_t *detail_task(const sv_dashboard_state_t *state)
         &state->workspace.tasks[index] : NULL;
 }
 
-static bool task_has_waiting_options(const sv_host_task_t *task)
-{
-    return task != NULL &&
-           (task->state == SV_HOST_TASK_INPUT ||
-            task->state == SV_HOST_TASK_APPROVE) &&
-           task->waiting.has_waiting && task->waiting.waiting_id != 0U &&
-           task->waiting.question[0] != '\0' &&
-           task->waiting.option_count >= SV_HOST_MIN_WAITING_OPTIONS &&
-           task->waiting.option_count <= SV_HOST_MAX_WAITING_ROWS;
-}
-
 static uint8_t waiting_option_index_or_none(const sv_host_task_t *task,
                                             uint64_t option_id)
 {
-    if(!task_has_waiting_options(task) || option_id == 0U) {
+    if(!sv_detail_waiting_has_options(task) || option_id == 0U) {
         return SV_DASHBOARD_INDEX_NONE;
     }
     for(uint8_t index = 0U; index < task->waiting.option_count; ++index) {
@@ -167,7 +156,7 @@ static uint64_t selected_interaction_option_id(
     const sv_host_task_t *task,
     const sv_detail_interaction_t *interaction)
 {
-    if(!task_has_waiting_options(task) || interaction == NULL ||
+    if(!sv_detail_waiting_has_options(task) || interaction == NULL ||
        !interaction->is_waiting ||
        interaction->selected_option_index >= task->waiting.option_count) {
         return 0U;
@@ -175,16 +164,54 @@ static uint64_t selected_interaction_option_id(
     return task->waiting.options[interaction->selected_option_index].option_id;
 }
 
+typedef struct {
+    uint64_t id;
+    sv_host_waiting_option_kind_t kind;
+} waiting_answer_identity_t;
+
+static void remap_waiting_choices(
+    sv_detail_interaction_t *interaction, const sv_host_task_t *task,
+    const waiting_answer_identity_t previous[SV_HOST_MAX_WAITING_OPTIONS])
+{
+    const uint8_t old_choices = interaction->checked_options;
+    uint8_t choices = 0;
+    bool other_preserved = false;
+    for(uint8_t index = 0; index < task->waiting.option_count; ++index) {
+        const sv_host_waiting_option_t *option = &task->waiting.options[index];
+        if(option->kind == SV_HOST_WAITING_OPTION_NAVIGATION_BACK) continue;
+        for(uint8_t old_index = 0; old_index < SV_HOST_MAX_WAITING_OPTIONS; ++old_index) {
+            if(option->option_id != previous[old_index].id ||
+               option->kind != previous[old_index].kind) continue;
+            if(old_choices & (1U << old_index)) {
+                choices |= (uint8_t)(1U << index);
+            }
+            other_preserved |= option->kind == SV_HOST_WAITING_OPTION_OTHER;
+            break;
+        }
+    }
+    if(!interaction->has_done && (choices & (choices - 1U)) != 0U) {
+        choices = 0U;
+    }
+    interaction->checked_options = choices;
+    if(!other_preserved) {
+        interaction->adopted_dictation_round = 0U;
+        interaction->other_listening = false;
+        interaction->other_failed = false;
+        memset(interaction->other_text, 0, sizeof(interaction->other_text));
+    }
+}
+
 static void reset_detail_interaction(sv_dashboard_state_t *state,
                                      const sv_host_task_t *task)
 {
-    bool waiting = task_has_waiting_options(task);
+    bool waiting = sv_detail_waiting_has_options(task);
     uint8_t selected = waiting ?
         waiting_option_index(task, task->waiting.selected_option_id) : 0U;
     sv_detail_interaction_init(&state->detail_interaction,
                                waiting,
                                waiting ? task->waiting.option_count : 0U,
                                selected);
+    state->detail_interaction.has_done = sv_detail_waiting_has_done(task);
     if(waiting && task->waiting.draft.choices) {
         state->detail_interaction.checked_options = task->waiting.draft.choices;
         state->detail_interaction.adopted_dictation_round = task->waiting.draft.dictation_round;
@@ -261,7 +288,8 @@ static uint32_t next_sequence(uint32_t sequence)
 static bool issue_detail_intent(sv_dashboard_state_t *state,
                                 sv_dashboard_detail_intent_kind_t kind,
                                 const sv_host_task_t *task,
-                                uint8_t option_index)
+                                uint8_t option_index,
+                                uint8_t choices)
 {
     if(state == NULL || task == NULL || task->task_id == 0U ||
        task->sequence == 0U) {
@@ -274,34 +302,44 @@ static bool issue_detail_intent(sv_dashboard_state_t *state,
         .snapshot_sequence = task->sequence,
         .sequence = next_sequence(state->detail_intent.sequence),
     };
-    if(kind == SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION) {
-        if(!task_has_waiting_options(task) ||
-           option_index >= task->waiting.option_count ||
-           task->waiting.options[option_index].option_id == 0U) {
-            return false;
-        }
+    switch(kind) {
+    case SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION: {
+        if(!sv_detail_waiting_has_options(task) || option_index >= task->waiting.option_count ||
+           task->waiting.completing_on_mac) return false;
+        const sv_host_waiting_option_t *option = &task->waiting.options[option_index];
         intent.waiting_id = task->waiting.waiting_id;
-        intent.choices = state->detail_interaction.checked_options;
-        if(!intent.choices) intent.choices = (uint8_t)(1u << option_index);
-        for(uint8_t i = 0; task->waiting.options[option_index].kind != SV_HOST_WAITING_OPTION_NAVIGATION_BACK &&
-            i < task->waiting.option_count; ++i) {
-            if((intent.choices & (1u << i)) && task->waiting.options[i].kind == SV_HOST_WAITING_OPTION_OTHER) {
-                if(state->detail_interaction.other_listening)
-                    return false;
-                intent.dictation_round = state->detail_interaction.adopted_dictation_round;
-                if(task->waiting.question_type && !intent.dictation_round) return false;
+        intent.option_id = option->option_id;
+        intent.option_kind = option->kind;
+        if(option->kind != SV_HOST_WAITING_OPTION_NAVIGATION_BACK) {
+            if(!sv_detail_waiting_can_submit(task, &state->detail_interaction, choices)) {
+                return false;
+            }
+            intent.choices = choices;
+            for(uint8_t i = 0; i < task->waiting.option_count; ++i) {
+                if((choices & (1U << i)) && task->waiting.options[i].kind == SV_HOST_WAITING_OPTION_OTHER) {
+                    intent.dictation_round = state->detail_interaction.adopted_dictation_round;
+                    break;
+                }
             }
         }
-        intent.option_id = task->waiting.options[option_index].option_id;
-        intent.option_kind = task->waiting.options[option_index].kind;
-    } else if(kind == SV_DASHBOARD_DETAIL_INTENT_OPEN_HOST_SESSION) {
-        if(!task->waiting.can_open_host_session) return false;
-        if(task->waiting.question_type >= 3) intent.waiting_id = task->waiting.waiting_id;
-    } else {
+        break;
+    }
+    case SV_DASHBOARD_DETAIL_INTENT_SKIP_QUESTION:
+        if(!sv_detail_waiting_can_skip(task)) return false;
+        intent.waiting_id = task->waiting.waiting_id;
+        break;
+    case SV_DASHBOARD_DETAIL_INTENT_OPEN_HOST_SESSION:
+        if(!sv_detail_waiting_can_open(task)) return false;
+        if(task->waiting.has_waiting) {
+            intent.waiting_id = task->waiting.waiting_id;
+        }
+        break;
+    default:
         return false;
     }
     state->detail_intent = intent;
-    if(kind == SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION) {
+    if(kind == SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION ||
+       kind == SV_DASHBOARD_DETAIL_INTENT_SKIP_QUESTION) {
         state->waiting_submission = (sv_dashboard_waiting_submission_t) {
             .option_kind = intent.option_kind,
             .task_id = intent.task_id,
@@ -325,13 +363,14 @@ static void reconcile_waiting_submission(
         state->waiting_submission;
     const bool same_task = task != NULL &&
                            task->task_id == submission.task_id;
-    const bool target_waiting = same_task && task_has_waiting_options(task);
-    if(target_waiting &&
-       task->waiting.waiting_id == submission.waiting_id) {
+    const bool same_waiting_id = same_task && task->waiting.has_waiting &&
+                                 task->waiting.waiting_id == submission.waiting_id &&
+                                 (task->state == SV_HOST_TASK_INPUT || task->state == SV_HOST_TASK_APPROVE);
+    if(same_waiting_id && !task->waiting.completing_on_mac) {
         return;
     }
 
-    if(target_waiting) {
+    if(!same_waiting_id && same_task && sv_detail_waiting_has_options(task)) {
         state->waiting_transition = (sv_dashboard_waiting_transition_t) {
             .kind = submission.option_kind ==
                         SV_HOST_WAITING_OPTION_NAVIGATION_BACK ?
@@ -428,8 +467,23 @@ static bool apply_snapshot(sv_dashboard_state_t *state,
         old_detail_task->waiting.waiting_id : 0U;
     uint64_t old_option_id = selected_interaction_option_id(
         old_detail_task, &state->detail_interaction);
-    bool old_was_waiting = task_has_waiting_options(old_detail_task);
+    bool old_was_waiting = sv_detail_waiting_has_options(old_detail_task);
+    /* Copy only stable answer identities before replacing the workspace below. */
+    waiting_answer_identity_t old_answers[SV_HOST_MAX_WAITING_OPTIONS] = {0};
+    if(old_was_waiting) {
+        for(uint8_t i = 0; i < old_detail_task->waiting.option_count &&
+                           i < SV_HOST_MAX_WAITING_OPTIONS; ++i) {
+            const sv_host_waiting_option_t *option = &old_detail_task->waiting.options[i];
+            old_answers[i] = (waiting_answer_identity_t) {
+                .id = option->option_id,
+                .kind = option->kind,
+            };
+        }
+    }
     sv_detail_interaction_t old_interaction = state->detail_interaction;
+    bool old_had_done_focus = old_interaction.has_done &&
+        old_interaction.waiting_focus == SV_DETAIL_WAITING_OPTIONS &&
+        old_interaction.selected_option_index == old_interaction.option_count;
     bool old_latch_header = state->detail_input_latch_header;
     state->detail_intent.kind = SV_DASHBOARD_DETAIL_INTENT_NONE;
     sv_dashboard_state_copy_workspace(state, workspace);
@@ -489,7 +543,7 @@ static bool apply_snapshot(sv_dashboard_state_t *state,
     } else if(detail_id != 0U) {
         const sv_host_task_t *new_detail_task = detail_task(state);
         reconcile_waiting_submission(state, new_detail_task);
-        bool new_is_waiting = task_has_waiting_options(new_detail_task);
+        bool new_is_waiting = sv_detail_waiting_has_options(new_detail_task);
         bool same_waiting = old_was_waiting && new_is_waiting &&
                             old_waiting_id == new_detail_task->waiting.waiting_id;
         bool same_non_waiting_context = !old_was_waiting && !new_is_waiting &&
@@ -498,10 +552,22 @@ static bool apply_snapshot(sv_dashboard_state_t *state,
         if(same_waiting || same_non_waiting_context) {
             state->detail_interaction = old_interaction;
             state->detail_interaction.is_waiting = new_is_waiting;
+            state->detail_interaction.has_done = sv_detail_waiting_has_done(new_detail_task);
             state->detail_interaction.option_count = new_is_waiting ?
                 new_detail_task->waiting.option_count : 0U;
-            state->detail_interaction.selected_option_index = new_is_waiting ?
-                waiting_option_index(new_detail_task, old_option_id) : 0U;
+            if(same_waiting) {
+                remap_waiting_choices(&state->detail_interaction, new_detail_task, old_answers);
+            }
+            if(old_had_done_focus && state->detail_interaction.has_done) {
+                state->detail_interaction.selected_option_index = state->detail_interaction.option_count;
+            } else {
+                state->detail_interaction.selected_option_index = new_is_waiting ?
+                    waiting_option_index(new_detail_task, old_option_id) : 0U;
+            }
+            if(new_detail_task->waiting.completing_on_mac) {
+                state->detail_interaction.submission_unconfirmed = false;
+                state->detail_interaction.submission_failed = false;
+            }
             if(!new_is_waiting) {
                 state->detail_interaction.waiting_focus =
                     SV_DETAIL_WAITING_QUESTION;
@@ -518,78 +584,111 @@ static bool apply_snapshot(sv_dashboard_state_t *state,
     return true;
 }
 
+static bool confirm_waiting_row(sv_dashboard_state_t *state,
+                                const sv_host_task_t *task,
+                                sv_detail_interaction_t *interaction)
+{
+    if(!interaction->is_waiting || task->waiting.completing_on_mac ||
+       interaction->page != SV_DETAIL_PAGE_MAIN ||
+       interaction->waiting_focus != SV_DETAIL_WAITING_OPTIONS ||
+       interaction->selected_option_index >= sv_detail_waiting_row_count(interaction)) {
+        return false;
+    }
+
+    uint8_t index = interaction->selected_option_index;
+    if(interaction->has_done && index == interaction->option_count) {
+        uint8_t choices = interaction->checked_options;
+        if(!choices) return false;
+        uint8_t first = 0;
+        while(!(choices & (1U << first))) ++first;
+        return issue_detail_intent(state, SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION,
+                                   task, first, choices);
+    }
+
+    const sv_host_waiting_option_t *option = &task->waiting.options[index];
+    const uint8_t bit = (uint8_t)(1U << index);
+    if(option->kind == SV_HOST_WAITING_OPTION_NAVIGATION_BACK) {
+        return issue_detail_intent(state, SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION,
+                                   task, index, 0U);
+    }
+
+    if(!interaction->has_done &&
+       (option->kind != SV_HOST_WAITING_OPTION_OTHER ||
+        sv_detail_waiting_can_submit(task, interaction, bit))) {
+        if(!issue_detail_intent(state, SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION,
+                                task, index, bit)) return false;
+        interaction->checked_options = bit;
+        return true;
+    }
+
+    if(interaction->has_done) {
+        interaction->checked_options ^= bit;
+    } else {
+        interaction->checked_options = bit;
+    }
+    bool other_checked = false;
+    for(uint8_t i = 0; i < interaction->option_count; ++i) {
+        if((interaction->checked_options & (1U << i)) &&
+           task->waiting.options[i].kind == SV_HOST_WAITING_OPTION_OTHER) {
+            other_checked = true;
+            break;
+        }
+    }
+    if(!other_checked) {
+        interaction->other_listening = false;
+        interaction->other_failed = false;
+    }
+    state->detail_intent.kind = SV_DASHBOARD_DETAIL_INTENT_NONE;
+    return true;
+}
+
 static bool reduce_detail_input(
     sv_dashboard_state_t *state,
     const sv_dashboard_detail_input_action_t *detail_input)
 {
     if(state->page != SV_DASHBOARD_CORE_PAGE_DETAIL ||
-       detail_input->input > SV_DETAIL_INPUT_RIGHT) {
+       detail_input->input > SV_DETAIL_INPUT_SKIP) {
         return false;
     }
     const sv_host_task_t *task = detail_task(state);
     if(task == NULL) return false;
-    if(state->waiting_submission.pending) {
+    if(state->waiting_submission.pending && detail_input->input != SV_DETAIL_INPUT_RIGHT) {
         return false;
     }
 
     sv_detail_interaction_t interaction = state->detail_interaction;
     sv_detail_interaction_apply_bounds(&interaction, &detail_input->bounds);
     sv_detail_page_t original_page = state->detail_interaction.page;
+    uint32_t original_sequence = state->detail_intent.sequence;
 
-    const bool back = task->waiting.can_go_back && interaction.waiting_focus == SV_DETAIL_WAITING_OPTIONS &&
-        interaction.selected_option_index < task->waiting.option_count &&
-        task->waiting.options[interaction.selected_option_index].kind == SV_HOST_WAITING_OPTION_NAVIGATION_BACK;
-    const bool choice = task_has_waiting_options(task) &&
-        (task->waiting.question_type == 1 || task->waiting.question_type == 2);
-    if(back && detail_input->input == SV_DETAIL_INPUT_ENTER) {
-        if(!issue_detail_intent(state, SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION,
-                                task, interaction.selected_option_index)) return false;
-        state->detail_intent.choices = 0;
-        state->detail_intent.dictation_round = 0;
-    } else if(choice && detail_input->input == SV_DETAIL_INPUT_ENTER) {
-        if(interaction.page != SV_DETAIL_PAGE_MAIN || interaction.waiting_focus != SV_DETAIL_WAITING_OPTIONS ||
-           interaction.selected_option_index >= task->waiting.option_count) return false;
-        uint8_t bit = (uint8_t)(1U << interaction.selected_option_index);
-        if(task->waiting.question_type == 2) interaction.checked_options ^= bit;
-        else interaction.checked_options = bit;
-        bool other_checked = false;
-        for(uint8_t i = 0; i < task->waiting.option_count; ++i) {
-            if((interaction.checked_options & (1U << i)) &&
-               task->waiting.options[i].kind == SV_HOST_WAITING_OPTION_OTHER) other_checked = true;
-        }
-        if(!other_checked) {
-            interaction.other_listening = interaction.other_failed = false;
-        }
-        state->detail_intent.kind = SV_DASHBOARD_DETAIL_INTENT_NONE;
-    } else if(choice && detail_input->input == SV_DETAIL_INPUT_RIGHT) {
-        if(!interaction.checked_options) return false;
-        uint8_t first = 0;
-        while(!(interaction.checked_options & (1u << first))) ++first;
-        if(!issue_detail_intent(state, SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION, task, first))
-            return false;
-    } else if(detail_input->input == SV_DETAIL_INPUT_RIGHT) {
-        if(!issue_detail_intent(
-               state, SV_DASHBOARD_DETAIL_INTENT_OPEN_HOST_SESSION, task, 0U)) {
-            return false;
-        }
-    } else {
+    switch(detail_input->input) {
+    case SV_DETAIL_INPUT_ENTER:
+        if(!confirm_waiting_row(state, task, &interaction)) return false;
+        break;
+    case SV_DETAIL_INPUT_RIGHT:
+        if(!issue_detail_intent(state, SV_DASHBOARD_DETAIL_INTENT_OPEN_HOST_SESSION,
+                                task, 0U, 0U)) return false;
+        break;
+    case SV_DETAIL_INPUT_SKIP:
+        if(!issue_detail_intent(state, SV_DASHBOARD_DETAIL_INTENT_SKIP_QUESTION,
+                                task, 0U, 0U)) return false;
+        break;
+    case SV_DETAIL_INPUT_UP:
+    case SV_DETAIL_INPUT_DOWN: {
         sv_detail_interaction_result_t result = sv_detail_interaction_handle(
             &interaction, detail_input->input);
-        if(result.submit_waiting_option) {
-            if(!issue_detail_intent(
-                   state,
-                   SV_DASHBOARD_DETAIL_INTENT_SUBMIT_WAITING_OPTION,
-                   task,
-                   result.selected_option_index)) {
-                return false;
-            }
-            interaction.waiting_focus = SV_DETAIL_WAITING_QUESTION;
-        } else {
-            if(!result.changed) return false;
-            state->detail_intent.kind = SV_DASHBOARD_DETAIL_INTENT_NONE;
-        }
+        if(!result.changed) return false;
+        state->detail_intent.kind = SV_DASHBOARD_DETAIL_INTENT_NONE;
+        break;
+    }
+    default:
+        return false;
     }
 
+    if(state->detail_intent.sequence != original_sequence) {
+        interaction.submission_unconfirmed = false;
+        interaction.submission_failed = false;
+    }
     state->detail_interaction = interaction;
     state->detail_input = detail_input->input;
     state->detail_input_sequence = next_sequence(state->detail_input_sequence);

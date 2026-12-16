@@ -102,6 +102,10 @@ sv_host_tasks_result_t sv_hostlink_tasks_read_detail(
         out->waiting.question_type = task->waiting.question_type;
         out->waiting.right_action = task->waiting.right_action;
         out->waiting.can_go_back = task->waiting.can_go_back;
+        out->waiting.can_skip = task->waiting.can_skip;
+        out->waiting.completing_on_mac = task->waiting.completing_on_mac;
+        out->waiting.question_index = task->waiting.question_index;
+        out->waiting.question_total = task->waiting.question_total;
         out->waiting.waiting_id = task->waiting.waiting_id;
         out->waiting.selected_option_id = task->waiting.selected_option_id;
         out->waiting.option_count = task->waiting.option_count;

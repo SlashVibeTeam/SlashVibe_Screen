@@ -36,6 +36,9 @@ static void *s_renderer_storage;
 static sv_dashboard_joystick_hold_t s_joystick_hold;
 static bool s_core_ready;
 static bool s_remote_requires_center;
+enum { WAITING_RESULT_TIMEOUT_MS = 8000 };
+static uint32_t s_submission_sequence;
+static uint32_t s_submission_started_ms;
 static sv_local_navigation_snapshot_t s_local_navigation;
 static bool s_local_requires_center;
 static uint32_t s_last_joystick_sample_key;
@@ -61,6 +64,11 @@ static void *dashboard_renderer_calloc(size_t size)
 
 static void large_dashboard_cleanup(void)
 {
+    slashvibe_hostlink_waiting_context(0, 0, 0);
+    if(s_submission_sequence) {
+        slashvibe_hostlink_cancel_selection(s_submission_sequence);
+    }
+    s_submission_sequence = 0;
     slashvibe_hostlink_other_context(0,0,0,false,0);
     slashvibe_hostlink_navigation_present(0, UINT8_MAX, 0, 0, 0, 0);
 
@@ -111,12 +119,25 @@ static sv_dashboard_core_page_t page_to_core(large_dashboard_page_t page)
     }
 }
 
-static uint8_t checked_other(const sv_host_task_t *task)
+static const sv_host_task_t *current_detail_task(void)
+{
+    if(!s_core_ready || s_state->page != SV_DASHBOARD_CORE_PAGE_DETAIL) return NULL;
+    return sv_app_workspace_task_at(&s_state->workspace, sv_dashboard_state_detail_index(s_state));
+}
+
+static bool voice_owns_keys(const sv_host_task_t *task)
+{
+    const sv_app_voice_overlay_t *voice = &s_state->workspace.voice_overlay;
+    return slashvibe_hostlink_recording_active() ||
+           (voice->present && voice->phase != SV_HOST_VOICE_NONE) ||
+           (task && task->voice_phase != SV_HOST_VOICE_NONE);
+}
+
+static uint8_t other_index(const sv_host_task_t *task)
 {
     if(task && task->waiting.has_waiting) {
         for(uint8_t i = 0; i < task->waiting.option_count && i < SV_HOST_MAX_WAITING_OPTIONS; ++i) {
-            if((s_state->detail_interaction.checked_options & (1u << i)) &&
-               task->waiting.options[i].kind == SV_HOST_WAITING_OPTION_OTHER) return i;
+            if(task->waiting.options[i].kind == SV_HOST_WAITING_OPTION_OTHER) return i;
         }
     }
     return UINT8_MAX;
@@ -141,10 +162,22 @@ static void publish_navigation_context(void)
         focus, sv_app_workspace_count(&s_state->workspace),
         sv_dashboard_ui_executor_list_scroll_y(&s_ui_executor, &s_dashboard),
         task ? task->task_id : 0, task ? task->sequence : 0);
-    uint8_t other = checked_other(task);
+    bool waiting = task && task->waiting.question_total > 0U &&
+        (task->state == SV_HOST_TASK_INPUT || task->state == SV_HOST_TASK_APPROVE);
+    slashvibe_hostlink_waiting_context(waiting ? task->task_id : 0,
+        waiting ? task->waiting.waiting_id : 0, waiting ? 0x06U : 0);
+    uint8_t other = other_index(task);
     bool focused = other != UINT8_MAX &&
         s_state->detail_interaction.waiting_focus == SV_DETAIL_WAITING_OPTIONS &&
-        s_state->detail_interaction.selected_option_index == other && !s_state->waiting_submission.pending;
+        s_state->detail_interaction.selected_option_index == other &&
+        !s_state->waiting_submission.pending && !s_dashboard.host_session_return_pending &&
+        !task->waiting.completing_on_mac;
+    /* Keep an adopted round when the cursor leaves Other. Opening a round
+     * requires focus, but the first press on a single-choice Other need not check it first. */
+    if(!focused && other != UINT8_MAX &&
+       !(s_state->detail_interaction.checked_options & (1u << other))) {
+        other = UINT8_MAX;
+    }
     slashvibe_hostlink_other_context(other != UINT8_MAX ? task->task_id : 0,
         other != UINT8_MAX ? task->waiting.waiting_id : 0,
         other != UINT8_MAX ? task->waiting.options[other].option_id : 0, focused, s_state->detail_interaction.adopted_dictation_round);
@@ -152,6 +185,11 @@ static void publish_navigation_context(void)
 
 static bool present_and_execute(void)
 {
+    /* Retire an unsent answer when a snapshot replaces its question or the user leaves. */
+    if(s_submission_sequence && !s_state->waiting_submission.pending) {
+        slashvibe_hostlink_cancel_selection(s_submission_sequence);
+        s_submission_sequence = 0;
+    }
     bool intent_rejected = false;
     bool applied = s_core_ready &&
                    sv_dashboard_core_present(s_state, s_render_state) &&
@@ -163,6 +201,7 @@ static bool present_and_execute(void)
         if(sv_dashboard_ui_executor_take_detail_intent_failure(
                &s_ui_executor, &rejected_sequence)) {
             intent_rejected = true;
+            s_state->detail_interaction.submission_failed = true;
             sv_dashboard_action_t rejection =
                 sv_dashboard_action_detail_intent_rejected(
                     rejected_sequence);
@@ -180,6 +219,13 @@ static bool present_and_execute(void)
     }
 #endif
     if(applied) {
+        const sv_dashboard_waiting_submission_t *pending = &s_state->waiting_submission;
+        if(!pending->pending) {
+            s_submission_sequence = 0;
+        } else if(pending->sequence != s_submission_sequence) {
+            s_submission_sequence = pending->sequence;
+            s_submission_started_ms = lv_tick_get();
+        }
         publish_navigation_context();
     }
     return applied && !intent_rejected;
@@ -280,7 +326,15 @@ static bool apply_action(const sv_dashboard_action_t *action)
     const bool was_holding = sv_dashboard_joystick_hold_is_active(&s_joystick_hold);
     const bool was_detail =
         s_state->page == SV_DASHBOARD_CORE_PAGE_DETAIL;
+    const uint8_t old_other = other_index(current_detail_task());
+    const uint8_t old_choices = s_state->detail_interaction.checked_options;
     if(!sv_dashboard_reduce(s_state, action)) return false;
+    if(action->kind == SV_DASHBOARD_ACTION_DETAIL_INPUT && old_other != UINT8_MAX &&
+       (old_choices & (1U << old_other)) &&
+       !(s_state->detail_interaction.checked_options & (1U << old_other))) {
+        /* A late transcript must not re-check an option the user just cleared. */
+        slashvibe_hostlink_other_context(0, 0, 0, false, 0);
+    }
     /* Even if the target is in the current window, the user's selection will be synced to the cache anchor point.
      * When new tasks are inserted or extruded, the next projection must still include this task_id. */
     if(action->kind != SV_DASHBOARD_ACTION_SNAPSHOT_CHANGED &&
@@ -317,6 +371,18 @@ static bool apply_action(const sv_dashboard_action_t *action)
             }
         }
         s_state->return_focus_task_id = 0U;
+    }
+    if(was_open && open_detail_requested() &&
+       action->kind == SV_DASHBOARD_ACTION_SNAPSHOT_CHANGED) {
+        const sv_host_task_t *task = current_detail_task();
+        /* A takeover is bound to the question on which it was requested.
+         * Do not let a delayed OPEN of the same task own the next question. */
+        const uint64_t waiting = task && task->waiting.has_waiting ? task->waiting.waiting_id : 0;
+        if(!task || s_dashboard.pending_host_session_waiting_id != waiting ||
+           task->waiting.completing_on_mac) {
+            sv_dashboard_controller_request_host_session_return(&s_dashboard);
+            s_state->detail_interaction.host_session_active = false;
+        }
     }
     const bool entering_detail = !was_detail &&
         s_state->page == SV_DASHBOARD_CORE_PAGE_DETAIL;
@@ -591,7 +657,7 @@ bool large_dashboard_rebind_snapshot_sequence(uint64_t snapshot_sequence)
 }
 
 /* Consume the latest matched result on the sole UI task, including before
- * RIGHT is interpreted when input and transcription arrive in the same tick. */
+ * KEY2 is interpreted when input and transcription arrive in the same tick. */
 static void sync_other_dictation(void)
 {
     static sv_other_update_t update;
@@ -599,10 +665,19 @@ static void sync_other_dictation(void)
        s_state->page != SV_DASHBOARD_CORE_PAGE_DETAIL) return;
     const sv_host_task_t *task = sv_app_workspace_task_at(&s_state->workspace,
         sv_dashboard_state_detail_index(s_state));
-    uint8_t index = checked_other(task);
+    uint8_t index = other_index(task);
     if(index == UINT8_MAX || task->task_id != update.task || task->waiting.waiting_id != update.waiting ||
        task->waiting.options[index].option_id != update.option) return;
     sv_detail_interaction_t *view = &s_state->detail_interaction;
+    if(update.phase != SV_OTHER_IDLE) {
+        const uint8_t bit = (uint8_t)(1U << index);
+        if(!(view->checked_options & bit)) {
+            if(view->waiting_focus != SV_DETAIL_WAITING_OPTIONS ||
+               view->selected_option_index != index || s_state->waiting_submission.pending) return;
+            view->checked_options = task->waiting.question_type == 1 ? bit :
+                                    (uint8_t)(view->checked_options | bit);
+        }
+    }
     view->other_listening = update.phase == SV_OTHER_LISTENING;
     view->other_failed = update.phase == SV_OTHER_FAILED;
     if(update.text_round) {
@@ -613,6 +688,51 @@ static void sync_other_dictation(void)
         view->other_text[0] = 0;
     }
     if(!++s_state->revision) ++s_state->revision;
+    (void)present_and_sync_detail_bounds();
+}
+
+static void check_waiting_results(uint32_t now_ms)
+{
+    /* Submitting and opening a Mac session can overlap. Check the submission deadline
+     * while the handoff is pending and while the Mac has control. */
+    if(s_submission_sequence && s_state->waiting_submission.pending &&
+       (int32_t)(now_ms - s_submission_started_ms) >= WAITING_RESULT_TIMEOUT_MS) {
+        /* A lost response is not a rejection. Never replay an uncertain decision. */
+        const uint32_t sequence = s_submission_sequence;
+        slashvibe_hostlink_cancel_selection(sequence);
+        sv_dashboard_action_t reject = sv_dashboard_action_detail_intent_rejected(sequence);
+        s_state->detail_interaction.submission_unconfirmed = true;
+        (void)apply_action(&reject);
+    }
+
+    if(!open_detail_requested()) {
+        return;
+    }
+    const uint64_t task_id = s_dashboard.pending_host_session_task_id;
+    const uint32_t sequence = s_dashboard.open_sequence;
+    const sv_host_open_status_t status = slashvibe_hostlink_open_status(task_id, sequence);
+    if(status == SV_HOST_OPEN_REJECTED) {
+        slashvibe_hostlink_cancel_open(task_id, sequence);
+        s_dashboard.host_session_return_pending = false;
+        s_state->detail_interaction.submission_failed = true;
+    } else if(status == SV_HOST_OPEN_TAKEN) {
+        if(s_state->detail_interaction.host_session_active) {
+            return;
+        }
+        s_state->detail_interaction.host_session_active = true;
+    } else if(status == SV_HOST_OPEN_UNCONFIRMED || s_state->detail_interaction.host_session_active ||
+              (int32_t)(now_ms - s_dashboard.open_started_ms) >= WAITING_RESULT_TIMEOUT_MS) {
+        /* The Mac may have taken control before a short write or flush timeout.
+         * Return control using the original operation ID. */
+        sv_dashboard_controller_request_host_session_return(&s_dashboard);
+        s_state->detail_interaction.host_session_active = false;
+        s_state->detail_interaction.submission_unconfirmed = true;
+    } else {
+        return;
+    }
+    if(!++s_state->revision) {
+        ++s_state->revision;
+    }
     (void)present_and_execute();
 }
 
@@ -620,15 +740,20 @@ void large_dashboard_tick(uint32_t now_ms)
 {
     sync_other_dictation();
     uint32_t failed;
-    bool missing_round;
-    if(s_core_ready && slashvibe_hostlink_take_selection_failure(&failed, &missing_round)) {
+    bool missing_round, unconfirmed;
+    if(s_core_ready && slashvibe_hostlink_take_selection_failure(&failed, &missing_round, &unconfirmed)) {
         if(missing_round && s_state->waiting_submission.pending && s_state->waiting_submission.sequence == failed) {
             s_state->detail_interaction.adopted_dictation_round = 0;
             s_state->detail_interaction.other_failed = true;
         }
+        if(s_state->waiting_submission.pending && s_state->waiting_submission.sequence == failed) {
+            s_state->detail_interaction.submission_failed = !missing_round && !unconfirmed;
+            s_state->detail_interaction.submission_unconfirmed = unconfirmed;
+        }
         sv_dashboard_action_t reject = sv_dashboard_action_detail_intent_rejected(failed);
         (void)apply_action(&reject);
     }
+    if(s_core_ready) check_waiting_results(now_ms);
     if(!local_vertical_allowed()) sv_dashboard_joystick_hold_stop(&s_joystick_hold);
     if(s_core_ready) {
         if(sv_dashboard_joystick_hold_is_active(&s_joystick_hold) ||
@@ -928,16 +1053,23 @@ static bool large_dashboard_handle_logical_key(uint32_t key)
     if(!s_core_ready) return false;
     if((key == LV_KEY_UP || key == LV_KEY_DOWN) && !local_vertical_allowed()) return true;
     note_user_activity(lv_tick_get());
-    if(remote_browsing_requested()) {
+    if(open_detail_requested()) {
         if(key == LV_KEY_LEFT || key == LV_KEY_ESC) {
-            /* One Back releases the Mac handoff and returns to the list. */
+            const sv_host_task_t *task = current_detail_task();
+            bool return_to_waiting = task &&
+                (task->state == SV_HOST_TASK_INPUT || task->state == SV_HOST_TASK_APPROVE);
             sv_dashboard_joystick_hold_stop(&s_joystick_hold);
             sv_dashboard_controller_request_host_session_return(&s_dashboard);
+            if(return_to_waiting) {
+                s_state->detail_interaction.host_session_active = false;
+                if(!++s_state->revision) ++s_state->revision;
+                return present_and_execute();
+            }
             sv_dashboard_action_t action =
                 sv_dashboard_action_simple(SV_DASHBOARD_ACTION_BACK);
             return apply_action(&action);
         }
-        if(key == LV_KEY_RIGHT) return true;
+        if(key == LV_KEY_RIGHT || key == LV_KEY_ENTER) return true;
     }
 
     /* Back does not depend on the identity of the content being transferred, nor does it generate commits; even if the topic is changed or
@@ -1034,17 +1166,32 @@ static bool large_dashboard_handle_logical_key(uint32_t key)
 
 bool large_dashboard_handle_send(void)
 {
-    if(!s_core_ready || s_state->page != SV_DASHBOARD_CORE_PAGE_DETAIL) return false;
-
-    /* KEY2 remains a HostLink input fact for voice sending. Only resolve a
-     * local waiting choice when no voice interaction owns the send key. */
-    const sv_app_voice_overlay_t *voice = &s_state->workspace.voice_overlay;
-    if(voice->present && voice->phase != SV_HOST_VOICE_NONE) return false;
-    const sv_host_task_t *task = sv_app_workspace_task_at(
-        &s_state->workspace, sv_dashboard_state_detail_index(s_state));
-    if(task == NULL || task->voice_phase != SV_HOST_VOICE_NONE) return false;
-
+    const sv_host_task_t *task = current_detail_task();
+    if(!task || open_detail_requested() || voice_owns_keys(task)) return false;
     return large_dashboard_handle_logical_key(LV_KEY_ENTER);
+}
+
+bool large_dashboard_handle_skip(void)
+{
+    sync_other_dictation();
+    const sv_host_task_t *task = current_detail_task();
+    if(!task || open_detail_requested() || voice_owns_keys(task) ||
+       s_state->detail_interaction.other_listening ||
+       sv_dashboard_ui_executor_detail_input_blocked(&s_ui_executor)) {
+        return false;
+    }
+    note_user_activity(lv_tick_get());
+    sv_detail_interaction_bounds_t bounds = {0};
+    (void)sv_dashboard_ui_executor_get_detail_bounds(&s_ui_executor, &s_dashboard, &bounds);
+    if((task->state == SV_HOST_TASK_APPROVE || task->state == SV_HOST_TASK_INPUT) &&
+       task->waiting.question_total > 0U && !task->waiting.can_skip &&
+       !task->waiting.completing_on_mac && !s_state->waiting_submission.pending) {
+        /* Leave a native-only prompt or approval pending. Skip never means Deny. */
+        return large_dashboard_handle_logical_key(LV_KEY_LEFT);
+    }
+    if(!sv_detail_waiting_can_skip(task)) return false;
+    sv_dashboard_action_t skip = sv_dashboard_action_detail_input(SV_DETAIL_INPUT_SKIP, bounds);
+    return apply_action(&skip);
 }
 
 bool large_dashboard_handle_key(uint32_t physical_key)

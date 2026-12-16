@@ -2,6 +2,88 @@
 
 #include <stddef.h>
 
+uint8_t sv_detail_waiting_row_count(const sv_detail_interaction_t *state)
+{
+    return state == NULL ? 0U : state->option_count + (state->has_done ? 1U : 0U);
+}
+
+static bool waiting_task(const sv_host_task_t *task)
+{
+    return task != NULL && task->waiting.has_waiting && task->waiting.waiting_id != 0U &&
+           (task->state == SV_HOST_TASK_INPUT || task->state == SV_HOST_TASK_APPROVE);
+}
+
+bool sv_detail_waiting_has_options(const sv_host_task_t *task)
+{
+    if(!waiting_task(task) || task->waiting.question[0] == '\0' ||
+       task->waiting.option_count < SV_HOST_MIN_WAITING_OPTIONS ||
+       task->waiting.option_count > SV_HOST_MAX_WAITING_ROWS) {
+        return false;
+    }
+
+    const sv_host_waiting_t *waiting = &task->waiting;
+    for(uint8_t i = 0; i < waiting->option_count; ++i) {
+        const sv_host_waiting_option_t *option = &waiting->options[i];
+        if(!option->option_id || option->label[0] == '\0') return false;
+        if(option->kind == SV_HOST_WAITING_OPTION_NAVIGATION_BACK) {
+            if(!waiting->can_go_back || i == 0 || i + 1U != waiting->option_count) {
+                return false;
+            }
+        } else if(i >= SV_HOST_MAX_WAITING_OPTIONS ||
+                  (option->kind != SV_HOST_WAITING_OPTION_NORMAL &&
+                   option->kind != SV_HOST_WAITING_OPTION_OTHER)) {
+            return false;
+        }
+        for(uint8_t j = 0; j < i; ++j) {
+            if(option->option_id == waiting->options[j].option_id) return false;
+        }
+    }
+    return true;
+}
+
+bool sv_detail_waiting_has_done(const sv_host_task_t *task)
+{
+    return sv_detail_waiting_has_options(task) && task->state == SV_HOST_TASK_INPUT &&
+           task->waiting.question_type == 2U;
+}
+
+bool sv_detail_waiting_can_open(const sv_host_task_t *task)
+{
+    return task != NULL && task->waiting.can_open_host_session;
+}
+
+bool sv_detail_waiting_can_skip(const sv_host_task_t *task)
+{
+    return waiting_task(task) && task->waiting.can_skip && !task->waiting.completing_on_mac;
+}
+
+bool sv_detail_waiting_can_submit(const sv_host_task_t *task,
+                                 const sv_detail_interaction_t *state,
+                                 uint8_t choices)
+{
+    if(!sv_detail_waiting_has_options(task) || !choices ||
+       task->waiting.completing_on_mac || state == NULL) {
+        return false;
+    }
+    for(uint8_t i = 0; i < task->waiting.option_count; ++i) {
+        uint8_t bit = (uint8_t)(1U << i);
+        if(!(choices & bit)) continue;
+        switch(task->waiting.options[i].kind) {
+        case SV_HOST_WAITING_OPTION_NORMAL:
+            break;
+        case SV_HOST_WAITING_OPTION_OTHER:
+            if(state->other_listening || !state->adopted_dictation_round || !state->other_text[0]) {
+                return false;
+            }
+            break;
+        default:
+            return false;
+        }
+        choices &= (uint8_t)~bit;
+    }
+    return choices == 0U;
+}
+
 static int32_t clamp_scroll(int32_t value, int32_t maximum)
 {
     if(maximum < 0) maximum = 0;
@@ -130,6 +212,14 @@ void sv_detail_interaction_apply_bounds(
 {
     if(state == NULL || bounds == NULL) return;
     bool was_document_enabled = state->document_enabled;
+    const uint8_t focused = state->selected_option_index;
+    const bool follow_row = was_document_enabled && state->is_waiting &&
+        state->waiting_focus == SV_DETAIL_WAITING_OPTIONS &&
+        focused < state->document_waiting_options.count &&
+        focused < bounds->document_waiting_options.count &&
+        (state->document_waiting_options.offsets[focused] != bounds->document_waiting_options.offsets[focused] ||
+         state->document_waiting_options.read_tail[focused] != bounds->document_waiting_options.read_tail[focused]);
+    const int32_t read_offset = follow_row ? state->document_scroll_y - selected_option_scroll_y(state) : 0;
     state->main_scroll_max = bounds->main_scroll_max > 0 ?
                              bounds->main_scroll_max : 0;
     state->question_scroll_max = bounds->question_scroll_max > 0 ?
@@ -159,8 +249,8 @@ void sv_detail_interaction_apply_bounds(
         bounds->document_waiting_option_step > 0 ?
             bounds->document_waiting_option_step : 0;
     state->document_waiting_options = bounds->document_waiting_options;
-    if(state->document_waiting_options.count > SV_HOST_MAX_WAITING_ROWS) {
-        state->document_waiting_options.count = SV_HOST_MAX_WAITING_ROWS;
+    if(state->document_waiting_options.count > SV_DETAIL_MAX_WAITING_ROWS) {
+        state->document_waiting_options.count = SV_DETAIL_MAX_WAITING_ROWS;
     }
     state->document_has_history = bounds->document_has_history;
     state->document_has_context = bounds->document_has_context;
@@ -168,6 +258,10 @@ void sv_detail_interaction_apply_bounds(
     if(document_mode(state)) {
         if(!was_document_enabled) {
             state->document_scroll_y = state->document_main_start;
+        } else if(follow_row) {
+            /* Keep the reading position in a long option when Other pushes later rows and Done down. */
+            state->document_scroll_y = selected_option_scroll_y(state) +
+                clamp_scroll(read_offset, state->document_waiting_options.read_tail[focused]);
         }
         state->document_scroll_y = clamp_scroll(
             state->document_scroll_y, state->document_scroll_max);
@@ -308,7 +402,7 @@ static sv_detail_interaction_result_t handle_down(sv_detail_interaction_t *state
                     return result(true);
                 }
             }
-            if(state->selected_option_index + 1U < state->option_count) {
+            if(state->selected_option_index + 1U < sv_detail_waiting_row_count(state)) {
                 state->selected_option_index++;
                 state->document_scroll_y = selected_option_scroll_y(state);
                 document_sync_legacy_positions(state);
@@ -367,7 +461,7 @@ static sv_detail_interaction_result_t handle_down(sv_detail_interaction_t *state
             }
             return result(true);
         }
-        if(state->selected_option_index + 1U < state->option_count) {
+        if(state->selected_option_index + 1U < sv_detail_waiting_row_count(state)) {
             state->selected_option_index++;
             return result(true);
         }
@@ -468,6 +562,7 @@ sv_detail_interaction_result_t sv_detail_interaction_handle(
         }
         return result(false);
     case SV_DETAIL_INPUT_RIGHT:
+    case SV_DETAIL_INPUT_SKIP:
         return result(false);
     default:
         return result(false);

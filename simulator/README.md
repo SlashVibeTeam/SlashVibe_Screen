@@ -71,6 +71,7 @@ sh tools/simulator/run_markdown_demo.sh
 | List | Up/Down moves focus. Right or Enter opens Detail. |
 | Mission Board | Up/Down moves focus. Right opens Detail. |
 | Detail | Short Up/Down presses navigate sections. Holding for more than 250 ms scrolls continuously until release. Left or Escape returns. |
+| Waiting Detail | Use Up/Down to focus a row. Enter confirms a single choice, toggles a multiple-choice answer, or activates Done or Back. Press `X` to skip when permitted. Right requests a Mac session when available. |
 | `S` | Open Diagnostics. Left, Right, or Escape returns to Mission Board. |
 | `P` and `.` | Pause or resume the simulation clock. While paused, step forward 30 ms with `.`. |
 | `R` | Reset the fixture or restart the automatic motion demo. |
@@ -80,12 +81,13 @@ sh tools/simulator/run_markdown_demo.sh
 | F1–F10 | Select empty, list, one-task, multi-task, done, working, loading, working-output, waiting, or error. |
 | `I`, `U`, `V` | Select idle, unknown, or speaking, respectively. |
 
-The `waiting` fixture moves to question two after confirming a regular
-option on question one. The first option on question two returns to
-question one. Confirming a regular option on question two moves the same
-task to Working. The fixture responds to typed core intents by publishing
-incremental snapshots. Production state does not depend on the fixture
-or on animation completion callbacks.
+The `waiting` fixture simulates a three-question request. Pick a morning
+plan, choose one or more afternoon activities and select Done, then
+confirm an evening plan. Back restores the preceding question and its
+saved answer. The afternoon question also allows skipping. The fixture
+publishes snapshots locally and moves the task to Working after the last
+answer. On a device, the Mac supplies the next snapshot and can request
+completion of skipped questions.
 
 ## Deterministic captures and motion demo
 
@@ -117,9 +119,11 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   It then captures steady focus A and A-to-B keyframes at 0, 55, 110, 165,
   and 220 ms in Waiting Detail. Check that the document track and scrollbar
   thumb stay in place. Keep only the reference frames needed for review.
-- The Waiting capture records S2 forward and back at 0, 80, 140, 200, 270,
-  and 340 ms. It records the Detail content exchange after S3 submission
-  at 0, 302, 377, 452, 552, and 652 ms.
+- The Waiting capture checks forward, Back, Skip and Done transitions,
+  an empty selection, a long Other transcript, and the open-on-Mac prompt.
+  It also injects a Mac completion snapshot and verifies that local answers
+  pause while the draft stays intact. Add `--reduced-motion` to check
+  the same flow without animation.
 - The token capture records API, 5H, and 7D at 0, 85, 170, 190, 210, and
   230 ms. It exercises four changing slots, up to eight glyph nodes,
   serialized metric updates, and final values.
