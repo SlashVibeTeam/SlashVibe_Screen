@@ -609,7 +609,7 @@ void sv_dashboard_lvgl_detail_main_host_hint(const sv_host_task_t *task,
 {
     if(out == NULL || capacity == 0U) return;
     const char *app = task != NULL && task->provider != SV_HOST_PROVIDER_UNKNOWN ?
-        sv_app_provider_name(task->provider) : "Mac";
+        sv_app_provider_name(task->provider) : "your computer";
     (void)snprintf(out, capacity, "Speak into %s · Left to return", app);
 }
 
