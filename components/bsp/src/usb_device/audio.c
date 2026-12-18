@@ -34,6 +34,8 @@ bool usb_audio_runtime_is_active(void)
 void usb_audio_runtime_reset(void)
 {
 #if CONFIG_SLASHVIBE_USB_AUDIO_ENABLE
+    /* Attach and detach both mean a new enumeration: start unmuted. */
+    uac_device_mic_set_mute(false);
     uac_device_mic_reset();
     uac_device_spk_reset();
 #endif

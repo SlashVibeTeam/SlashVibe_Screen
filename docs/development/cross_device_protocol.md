@@ -230,6 +230,16 @@ Speaker `GET_RANGE` returns both discrete rates in ascending order. Set the rate
 | Read default speaker clock | `A1 01 00 01 02 05 04 00` | `80 BB 00 00` |
 | Select 44.1 kHz | `21 01 00 01 02 05 04 00` | `44 AC 00 00` |
 | Read microphone clock | `A1 01 00 01 02 04 04 00` | `00 7D 00 00` |
+| Read microphone mute | `A1 01 00 01 02 12 01 00` | `00` unmuted, `01` muted |
+| Mute microphone | `21 01 00 01 02 12 01 00` | `01` |
+
+### Microphone mute
+
+Microphone Feature Unit `12` declares one read-write master mute (channel 0) and no volume. macOS shows it as the `SV Mic` input mute (`kAudioDevicePropertyMute`, input scope, main element). Other selectors, channels and `GET_RANGE` stall.
+
+While muted, the stream keeps running at the same clock and packet size and carries all-zero PCM. Opening and closing the stream keeps the mute. Boot, USB attach and detach, including a bus reset, clear it. Every app that records from `SV Mic`, SlashVibe dictation included, then receives silence. Whoever sets the mute must clear it. Read the state with `GET_CUR` or the `mic_muted` field of `SVDBG:HOSTLINK AUDIO_DIAGNOSTICS`.
+
+Older firmware declares no microphone controls, so macOS reports no mute. Changing the declared controls changes the configuration descriptor. macOS rereads it only on enumeration, so a running device needs a replug or reboot after the firmware update.
 
 Older V6 versions share clock `04` at 32 kHz. Plugin application PCM still reaches the Mac at 32 kHz. The Mac's USB playback follows the negotiated device format. Verify macOS enumeration, full duplex, and both speaker rates on the V6 candidate. [Descriptors](../../components/usb_device_uac/tusb_uac/uac_descriptors.h) · [Clock control and receive ring](../../components/usb_device_uac/usb_device_uac.c)
 

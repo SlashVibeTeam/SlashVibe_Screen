@@ -54,9 +54,10 @@ esp_err_t slashvibe_hostlink_command_handle(const char *arg,
         snprintf(line, sizeof(line),
                  "SVDBG:HOSTLINK AUDIO_DIAGNOSTICS streaming=%u i2s_frames=%" PRIu32
                  " underflows=%" PRIu32 " discontinuities=%" PRIu32
-                 " mic_queued_empty=%" PRIu32 " mic_rejected=%" PRIu32 " mic_complete_empty=%" PRIu32 " mic_failed=%" PRIu32 " mic_data_packets=%" PRIu32,
+                 " mic_queued_empty=%" PRIu32 " mic_rejected=%" PRIu32 " mic_complete_empty=%" PRIu32 " mic_failed=%" PRIu32 " mic_data_packets=%" PRIu32 " mic_muted=%u",
                  (unsigned)audio.streaming, audio.frames, audio.underflows, audio.discontinuities,
-                 audio.mic_queued_empty, audio.mic_rejected, audio.mic_complete_empty, audio.mic_failed, audio.mic_data_packets);
+                 audio.mic_queued_empty, audio.mic_rejected, audio.mic_complete_empty, audio.mic_failed, audio.mic_data_packets,
+                 (unsigned)audio.mic_muted);
         io->emit(line, user_ctx);
         return ESP_OK;
     }
