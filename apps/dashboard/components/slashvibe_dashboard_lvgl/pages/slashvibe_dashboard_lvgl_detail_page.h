@@ -9,6 +9,7 @@
 #include "../widgets/slashvibe_dashboard_lvgl_detail_components.h"
 #include "../widgets/slashvibe_dashboard_lvgl_detail_section_header.h"
 #include "../widgets/slashvibe_dashboard_lvgl_effects.h"
+#include "../widgets/slashvibe_dashboard_lvgl_host_focus.h"
 #include "../widgets/slashvibe_dashboard_lvgl_text_roll.h"
 #include "detail/slashvibe_dashboard_lvgl_detail_document.h"
 
@@ -86,7 +87,8 @@ typedef struct {
 
 typedef struct {
     sv_dashboard_lvgl_detail_surface_t surface;
-    bool handoff_active;
+    bool host_focus_active;
+    bool host_focus_animating;
     bool waiting_content_active;
     bool content_transition_active;
     bool presentation_active;
@@ -173,7 +175,10 @@ typedef struct {
     lv_obj_t *waiting_option_key[SV_HOST_MAX_WAITING_ROWS];
     lv_obj_t *waiting_option_checkbox[SV_HOST_MAX_WAITING_ROWS];
     lv_obj_t *waiting_option[SV_HOST_MAX_WAITING_ROWS];
-    lv_obj_t *handoff_overlay;
+    sv_dashboard_lvgl_host_focus_t host_focus;
+    bool host_session_active;
+    uint16_t host_dim_q16;
+    lv_obj_t *host_scrim;
     char header_title_text[96];
     char body_text[SV_REPLY_TEXT_MAX + 1U];
     char current_step_text[129];
@@ -202,7 +207,6 @@ typedef struct {
     uint32_t rebase_sequence_consumed;
     int32_t pending_history_rebase_delta;
     bool history_rebase_pending;
-    uint32_t handoff_started_ms;
     sv_dashboard_motion_track_t scroll_motion;
     uint16_t scroll_progress_q16;
     uint64_t waiting_selected_option_id;
@@ -227,8 +231,6 @@ typedef struct {
     sv_host_task_t pending_waiting_task;
     sv_detail_interaction_t pending_waiting_interaction;
     bool pending_waiting_voice_visible;
-    bool handoff_pending;
-    bool handoff_active;
     bool full_height_viewport;
     bool document_initialized;
     sv_dashboard_detail_content_phase_t content_phase;
@@ -299,8 +301,6 @@ bool sv_dashboard_lvgl_detail_page_bounds(
 bool sv_dashboard_lvgl_detail_page_take_history_rebase(
     sv_dashboard_lvgl_detail_page_t *page,
     int32_t *out_delta_y);
-void sv_dashboard_lvgl_detail_page_play_host_handoff(
-    sv_dashboard_lvgl_detail_page_t *page);
 bool sv_dashboard_lvgl_detail_page_inspect(
     const sv_dashboard_lvgl_detail_page_t *page,
     sv_dashboard_lvgl_detail_page_inspection_t *out_inspection);

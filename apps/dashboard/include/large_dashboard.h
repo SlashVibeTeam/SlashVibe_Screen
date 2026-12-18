@@ -77,6 +77,8 @@ bool large_dashboard_handle_key(uint32_t key);
 bool large_dashboard_handle_send(void);
 /* UI task only. Emits a bounded skip intent for a capable Waiting request. */
 bool large_dashboard_handle_skip(void);
+/* KEY4 opens the plugin switcher; end a Mac session first (RETURN). */
+bool large_dashboard_handle_source_switch(void);
 bool large_dashboard_start_joystick_hold(uint32_t physical_key);
 bool large_dashboard_start_joystick_hold_at(uint32_t physical_key, uint32_t sample_ms, bool has_time);
 void large_dashboard_stop_joystick_hold(void);

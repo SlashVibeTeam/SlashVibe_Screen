@@ -217,10 +217,3 @@ bool sv_dashboard_lvgl_adapter_detail_input_blocked(
     return sv_dashboard_lvgl_adapter_is_initialized(adapter) &&
            sv_dashboard_lvgl_detail_input_blocked(adapter->renderer);
 }
-
-void sv_dashboard_lvgl_adapter_play_host_handoff(
-    sv_dashboard_lvgl_adapter_t *adapter)
-{
-    if(!sv_dashboard_lvgl_adapter_is_initialized(adapter)) return;
-    sv_dashboard_lvgl_play_host_handoff(adapter->renderer);
-}

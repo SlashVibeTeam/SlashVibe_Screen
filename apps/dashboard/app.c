@@ -35,7 +35,11 @@ static bool handle_input(const sv_input_sample_t *sample)
     case SLASHVIBE_ACTION_INPUT_NAVIGATE_UP: key = LV_KEY_UP; break;
     case SLASHVIBE_ACTION_INPUT_NAVIGATE_DOWN: key = LV_KEY_DOWN; break;
     case SLASHVIBE_ACTION_INPUT_KEY4_DOWN:
-        /* The physical source switch must never confirm a Waiting answer. */
+        /* The physical source switch must never confirm a Waiting answer.
+         * It ends a Mac session; the switcher itself keeps its own route. */
+#if UI_USES_LARGE_DASHBOARD
+        (void)large_dashboard_handle_source_switch();
+#endif
         return false;
     case SLASHVIBE_ACTION_INPUT_KEY3_DOWN:
 #if UI_USES_LARGE_DASHBOARD

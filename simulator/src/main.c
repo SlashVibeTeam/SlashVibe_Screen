@@ -73,6 +73,10 @@ typedef struct {
     bool key_was_down[SDL_NUM_SCANCODES];
     uint8_t voice_level_index;
     bool key_pressed_pending[SDL_NUM_SCANCODES];
+    /* Host session demo: the Mac confirms OPEN after a short round trip. */
+    bool host_takeover_pending;
+    uint32_t host_takeover_due_ms;
+    uint32_t host_focus_next_ms;
 } simulator_t;
 
 enum {
@@ -212,8 +216,89 @@ static bool skip_waiting_question(simulator_t *simulator)
     return true;
 }
 
+enum {
+    SIM_HOST_TAKEOVER_MS = 250,
+    SIM_HOST_FOCUS_REPEAT_MS = 200,
+};
+
+static bool host_session_active(const simulator_t *simulator)
+{
+    return simulator != NULL &&
+           simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_DETAIL &&
+           simulator->scenario.state.detail_interaction.host_session_active;
+}
+
+static void publish_interaction(simulator_t *simulator)
+{
+    sv_dashboard_state_t *state = &simulator->scenario.state;
+    if(!++state->revision) ++state->revision;
+    (void)sv_dashboard_core_present(state, &simulator->scenario.render_state);
+    simulator->has_rendered_revision = false;
+    render_scenario(simulator);
+}
+
+/* Mirrors large_dashboard: the Mac confirms the takeover (enter) or one of
+ * the firmware exit conditions fires (Left, KEY4, question changed or
+ * answered on the Mac, disconnect, timeout or rejection). */
+static void set_host_session(simulator_t *simulator, bool active)
+{
+    if(simulator == NULL ||
+       simulator->scenario.state.page != SV_DASHBOARD_CORE_PAGE_DETAIL) return;
+    simulator->host_takeover_pending = false;
+    sv_detail_interaction_set_host_session(
+        &simulator->scenario.state.detail_interaction, active);
+    publish_interaction(simulator);
+}
+
+static void request_host_session(simulator_t *simulator)
+{
+    if(simulator == NULL ||
+       simulator->scenario.state.detail_intent.kind !=
+           SV_DASHBOARD_DETAIL_INTENT_OPEN_HOST_SESSION) return;
+    simulator->host_takeover_pending = true;
+    simulator->host_takeover_due_ms = simulator->now_ms + SIM_HOST_TAKEOVER_MS;
+}
+
+static void update_host_takeover(simulator_t *simulator)
+{
+    if(simulator == NULL || !simulator->host_takeover_pending) return;
+    if(simulator->scenario.state.page != SV_DASHBOARD_CORE_PAGE_DETAIL) {
+        simulator->host_takeover_pending = false;
+        return;
+    }
+    if((int32_t)(simulator->now_ms - simulator->host_takeover_due_ms) < 0) return;
+    set_host_session(simulator, true);
+}
+
+static bool move_host_focus(simulator_t *simulator, int8_t direction)
+{
+    if(!host_session_active(simulator) ||
+       !sv_detail_interaction_move_host_focus(
+           &simulator->scenario.state.detail_interaction, direction)) return false;
+    publish_interaction(simulator);
+    return true;
+}
+
 static void update_scroll_hold(simulator_t *simulator)
 {
+    if(host_session_active(simulator)) {
+        /* Up/Down scroll the Mac window; on the Screen only the frame moves. */
+        const Uint8 *keyboard = SDL_GetKeyboardState(NULL);
+        bool up = keyboard[SDL_SCANCODE_UP] != 0;
+        bool down = keyboard[SDL_SCANCODE_DOWN] != 0;
+        int8_t direction = up == down ? 0 : (down ? 1 : -1);
+        if(direction != simulator->scroll_hold_direction) {
+            simulator->scroll_hold_direction = direction;
+            if(direction != 0) (void)move_host_focus(simulator, direction);
+            simulator->host_focus_next_ms = simulator->now_ms + SIM_HOST_FOCUS_REPEAT_MS;
+        } else if(direction != 0 &&
+                  (int32_t)(simulator->now_ms - simulator->host_focus_next_ms) >= 0) {
+            (void)move_host_focus(simulator, direction);
+            simulator->host_focus_next_ms = simulator->now_ms + SIM_HOST_FOCUS_REPEAT_MS;
+        }
+        simulator->scroll_hold_activated = true;
+        return;
+    }
     if(simulator == NULL || simulator->scenario.state.page !=
        SV_DASHBOARD_CORE_PAGE_DETAIL) {
         simulator->scroll_hold_direction = 0;
@@ -595,7 +680,18 @@ static void update_keyboard(simulator_t *simulator)
     } else if(detail && key_pressed(simulator, keyboard, SDL_SCANCODE_X)) {
         (void)skip_waiting_question(simulator);
     }
-    if(has_input) (void)apply_semantic_input(simulator, input);
+    if(has_input && apply_semantic_input(simulator, input) &&
+       input == SV_DASHBOARD_LOCAL_INPUT_DETAIL_RIGHT) {
+        request_host_session(simulator);
+    }
+    /* K: KEY4 opens the plugin switcher. C: the question changes or is
+     * answered on the Mac. N: the Mac disconnects. Each ends the session. */
+    if(host_session_active(simulator) &&
+       (key_pressed(simulator, keyboard, SDL_SCANCODE_K) ||
+        key_pressed(simulator, keyboard, SDL_SCANCODE_C) ||
+        key_pressed(simulator, keyboard, SDL_SCANCODE_N))) {
+        set_host_session(simulator, false);
+    }
 
     int8_t navigation_direction = detail ||
         keyboard[SDL_SCANCODE_UP] == keyboard[SDL_SCANCODE_DOWN] ? 0 :
@@ -1467,6 +1563,221 @@ static bool check_waiting_answer_reorder(simulator_t *simulator)
     return publish_waiting_refresh(simulator, &workspace) &&
            view->selected_option_index == 5U && view->checked_options == 0U &&
            view->adopted_dictation_round == 0U && !view->other_listening && !view->other_text[0];
+}
+
+static bool host_focus_report(const char *name, bool ok)
+{
+    printf("HOST_FOCUS %-44s %s\n", name, ok ? "PASS" : "FAIL");
+    return ok;
+}
+
+static const sv_dashboard_lvgl_host_focus_t *host_focus_of(const simulator_t *simulator)
+{
+    return &simulator->renderer->detail.host_focus;
+}
+
+static bool host_focus_hidden_obj(const lv_obj_t *object)
+{
+    return lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN);
+}
+
+static bool host_focus_capture_at(simulator_t *simulator, const char *directory,
+                                  const char *name, uint32_t start_ms, uint32_t offset_ms)
+{
+    pump_at(simulator, start_ms + offset_ms);
+    return capture_frame(simulator, directory, name, offset_ms);
+}
+
+/* Right, then the simulated Mac confirmation. Returns the confirm time. */
+static bool host_focus_enter(simulator_t *simulator, uint32_t *out_confirm_ms)
+{
+    if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_DETAIL_RIGHT)) return false;
+    request_host_session(simulator);
+    if(!simulator->host_takeover_pending) return false;
+    pump_at(simulator, simulator->now_ms + SIM_HOST_TAKEOVER_MS);
+    update_host_takeover(simulator);
+    *out_confirm_ms = simulator->now_ms;
+    return host_session_active(simulator);
+}
+
+static bool host_focus_settled_hidden(simulator_t *simulator)
+{
+    const sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
+    return !host_session_active(simulator) &&
+           !sv_dashboard_lvgl_host_focus_is_visible(host_focus_of(simulator)) &&
+           !host_focus_hidden_obj(detail->scrollbar.root) &&
+           simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_DETAIL;
+}
+
+static bool host_focus_exit_case(simulator_t *simulator, const char *directory,
+                                 const char *name, char key)
+{
+    uint32_t t0 = 0U;
+    if(!settle_detail(simulator, SV_SIM_SCENARIO_WAITING) ||
+       !host_focus_enter(simulator, &t0)) return false;
+    pump_at(simulator, t0 + SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS + 40U);
+    const uint64_t task_id = simulator->scenario.state.detail_task_id;
+    if(key == 'L') {
+        if(!apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK)) return false;
+    } else {
+        set_host_session(simulator, false);
+    }
+    const uint32_t start = simulator->now_ms;
+    char frame[64];
+    snprintf(frame, sizeof(frame), "host-exit-%s", name);
+    if(!host_focus_capture_at(simulator, directory, frame, start, 0U) ||
+       !host_focus_capture_at(simulator, directory, frame, start, 130U) ||
+       !host_focus_capture_at(simulator, directory, frame, start,
+                              SV_DASHBOARD_MOTION_HOST_FOCUS_EXIT_MS)) return false;
+    return host_focus_settled_hidden(simulator) &&
+           simulator->scenario.state.detail_task_id == task_id;
+}
+
+static bool run_host_focus_capture(simulator_t *simulator, const char *directory)
+{
+    if(simulator == NULL || directory == NULL ||
+       !sv_sim_capture_prepare_directory(directory) ||
+       !settle_detail(simulator, SV_SIM_SCENARIO_WAITING) ||
+       !select_waiting_option(simulator, 3U)) return false;
+    pump_at(simulator, simulator->now_ms + 400U);
+    bool ok = true;
+    sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
+    const sv_dashboard_lvgl_host_focus_t *focus = host_focus_of(simulator);
+    ok &= capture_frame(simulator, directory, "host-01-before", 0);
+
+    /* 1. Nothing changes until the Mac confirms the takeover. */
+    ok &= apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_DETAIL_RIGHT);
+    request_host_session(simulator);
+    pump_at(simulator, simulator->now_ms + SIM_HOST_TAKEOVER_MS - 50U);
+    update_host_takeover(simulator);
+    ok &= host_focus_report("1 no hint before Mac confirms",
+        !host_session_active(simulator) && !sv_dashboard_lvgl_host_focus_is_visible(focus) &&
+        capture_frame(simulator, directory, "host-02-right-unconfirmed", 0));
+    pump_at(simulator, simulator->now_ms + 50U);
+    update_host_takeover(simulator);
+    const uint32_t t0 = simulator->now_ms;
+
+    /* 2. Enter order: shrink to the frame row, grow left, outline fades in. */
+    bool order = host_session_active(simulator);
+    const int32_t thumb_x = focus->origin.x;
+    const bool reduced = simulator->renderer->config.reduced_motion;
+    if(reduced) {
+        /* Reduced motion shows the settled hint at once. */
+        pump_at(simulator, t0);
+        order &= focus->phase == SV_DASHBOARD_LVGL_HOST_FOCUS_SHOWN && focus->frame.selected &&
+                 capture_frame(simulator, directory, "host-03-enter-reduced", 0);
+        ok &= host_focus_report("2 enter (reduced motion: no animation)", order);
+    } else {
+    pump_at(simulator, t0 + 80U);
+    order &= capture_frame(simulator, directory, "host-03-enter", 80U);
+    order &= !host_focus_hidden_obj(focus->morph) &&
+             lv_obj_get_width(focus->morph) == focus->origin.width &&
+             host_focus_hidden_obj(focus->lines) && !focus->frame.selected;
+    pump_at(simulator, t0 + 162U);
+    order &= capture_frame(simulator, directory, "host-03-enter", 162U);
+    order &= lv_obj_get_x(focus->morph) <= thumb_x + 1 &&
+             lv_obj_get_y(focus->morph) == focus->frame_y;
+    pump_at(simulator, t0 + 260U);
+    order &= capture_frame(simulator, directory, "host-03-enter", 260U);
+    order &= lv_obj_get_width(focus->morph) > focus->origin.width &&
+             !host_focus_hidden_obj(focus->lines) && focus->dim_q16 > 0U;
+    pump_at(simulator, t0 + SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS);
+    order &= capture_frame(simulator, directory, "host-03-enter",
+                           SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS);
+    order &= focus->phase == SV_DASHBOARD_LVGL_HOST_FOCUS_SHOWN &&
+             focus->frame.selected && host_focus_hidden_obj(focus->morph) &&
+             host_focus_hidden_obj(detail->scrollbar.root) && focus->dim_q16 == 65535U;
+    ok &= host_focus_report("2 enter order and 360 ms", order);
+    }
+
+    /* 4. Geometry and Waiting color. */
+    lv_obj_update_layout(detail->root);
+    ok &= host_focus_report("4 frame 120x72 at right edge, Waiting yellow",
+        lv_obj_get_width(focus->frame.root) == 120 && lv_obj_get_height(focus->frame.root) == 72 &&
+        lv_obj_get_x(focus->frame.root) + 120 == 797 &&
+        lv_color_eq(focus->color, lv_color_hex(SV_DASHBOARD_LVGL_COLOR_WAITING)) &&
+        lv_obj_get_width(detail->waiting_option_container[0]) == SV_DASHBOARD_LVGL_HOST_FOCUS_ROW_W &&
+        strstr(detail->waiting_hint, "Speak into ") == detail->waiting_hint &&
+        capture_frame(simulator, directory, "host-04-shown", 0));
+
+    /* 3. The joystick moves the frame on the Screen only. */
+    const int32_t bottom_y = lv_obj_get_y(focus->frame.root);
+    const int32_t track_before = lv_obj_get_y(detail->track);
+    bool moved = move_host_focus(simulator, -1) && move_host_focus(simulator, -1) &&
+                 move_host_focus(simulator, -1);
+    pump_at(simulator, simulator->now_ms + 40U);
+    moved &= lv_obj_get_y(focus->frame.root) < bottom_y &&
+             lv_obj_get_y(detail->track) == track_before &&
+             capture_frame(simulator, directory, "host-05-up3", 0);
+    moved &= move_host_focus(simulator, 1);
+    pump_at(simulator, simulator->now_ms + 40U);
+    moved &= capture_frame(simulator, directory, "host-06-down1", 0);
+    for(unsigned i = 0U; i < 20U; ++i) (void)move_host_focus(simulator, -1);
+    pump_at(simulator, simulator->now_ms + 40U);
+    moved &= lv_obj_get_y(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y &&
+             !move_host_focus(simulator, -1) &&
+             capture_frame(simulator, directory, "host-07-top", 0);
+    ok &= host_focus_report("3 joystick moves frame, page does not scroll", moved);
+
+    /* Recording does not end the session. */
+    bool recording = sv_sim_scenario_set_voice_phase(&simulator->scenario,
+                                                     SV_HOST_VOICE_RECORDING);
+    simulator->has_rendered_revision = false;
+    pump_at(simulator, simulator->now_ms + 300U);
+    recording &= host_session_active(simulator) &&
+                 focus->phase == SV_DASHBOARD_LVGL_HOST_FOCUS_SHOWN &&
+                 capture_frame(simulator, directory, "host-08-recording", 0);
+    (void)sv_sim_scenario_set_voice_phase(&simulator->scenario, SV_HOST_VOICE_NONE);
+    simulator->has_rendered_revision = false;
+    pump_at(simulator, simulator->now_ms + 300U);
+    ok &= host_focus_report("5 recording keeps the session", recording);
+
+    /* 5. Every exit returns to the same Detail. */
+    ok &= host_focus_report("5 Left exits in 260 ms",
+                            host_focus_exit_case(simulator, directory, "left", 'L'));
+    ok &= host_focus_report("5 KEY4 exits", host_focus_exit_case(simulator, directory, "key4", 'K'));
+    ok &= host_focus_report("5 question changed/answered on Mac exits",
+                            host_focus_exit_case(simulator, directory, "answered", 'C'));
+    ok &= host_focus_report("5 disconnect exits",
+                            host_focus_exit_case(simulator, directory, "disconnect", 'N'));
+
+    /* 4 + 6. Colors follow the session state; Left returns to the session. */
+    static const struct {
+        sv_sim_scenario_kind_t kind;
+        const char *name;
+        uint32_t rgb;
+    } states[] = {
+        {SV_SIM_SCENARIO_WORKING, "working", SV_DASHBOARD_LVGL_COLOR_WORKING},
+        {SV_SIM_SCENARIO_DONE, "ready", SV_DASHBOARD_LVGL_COLOR_DONE},
+        {SV_SIM_SCENARIO_IDLE, "idle", SV_DASHBOARD_LVGL_COLOR_HOST_FOCUS_IDLE},
+    };
+    for(size_t i = 0U; i < sizeof(states) / sizeof(states[0]); ++i) {
+        uint32_t confirm = 0U;
+        char frame[64];
+        snprintf(frame, sizeof(frame), "host-09-color-%s", states[i].name);
+        bool color = settle_detail(simulator, states[i].kind);
+        /* The Mac marks which sessions it can open; fixtures omit it. */
+        uint8_t index = sv_dashboard_state_detail_index(&simulator->scenario.state);
+        color &= index < simulator->scenario.state.workspace.count;
+        if(color) {
+            simulator->scenario.state.workspace.tasks[index].waiting.can_open_host_session = true;
+        }
+        color = color && host_focus_enter(simulator, &confirm);
+        pump_at(simulator, confirm + SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS + 40U);
+        color &= lv_color_eq(focus->color, lv_color_hex(states[i].rgb)) &&
+                 capture_frame(simulator, directory, frame, 0);
+        ok &= host_focus_report(frame, color);
+        const uint64_t task_id = simulator->scenario.state.detail_task_id;
+        bool back = apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK);
+        pump_at(simulator, simulator->now_ms + SV_DASHBOARD_MOTION_HOST_FOCUS_EXIT_MS + 40U);
+        snprintf(frame, sizeof(frame), "host-10-left-%s", states[i].name);
+        back &= host_focus_settled_hidden(simulator) &&
+                simulator->scenario.state.detail_task_id == task_id &&
+                capture_frame(simulator, directory, frame, 0);
+        ok &= host_focus_report(frame, back);
+    }
+    printf("HOST_FOCUS overall %s\n", ok ? "PASS" : "FAIL");
+    return ok;
 }
 
 static bool run_waiting_flow_capture(simulator_t *simulator,
@@ -2469,7 +2780,7 @@ static void usage(FILE *stream, const char *program)
             "[--capture-dir PATH] [--capture-once-dir PATH] "
             "[--capture-ota-dir PATH] "
             "[--capture-motion-reference-dir PATH] "
-            "[--capture-waiting-flow-dir PATH] "
+            "[--capture-waiting-flow-dir PATH] [--capture-host-focus-dir PATH] "
             "[--capture-token-roll-dir PATH] [--capture-voice-beam-dir PATH] [--motion-demo] [--segment1-demo] [--segment1-manual] [--capture-segment1-dir PATH] [--check-segment1] [--reduced-motion]\n",
             program);
 }
@@ -2537,6 +2848,7 @@ int main(int argc, char **argv)
     bool markdown_detail=false, plain_reply=false;
     const char *capture_motion_reference_directory = NULL;
     const char *capture_waiting_flow_directory = NULL;
+    const char *capture_host_focus_directory = NULL;
     const char *capture_token_roll_directory = NULL;
     const char *capture_voice_beam_directory = NULL;
     bool motion_demo = false;
@@ -2577,6 +2889,8 @@ int main(int argc, char **argv)
         } else if(strcmp(argv[i], "--capture-motion-reference-dir") == 0 &&
                   i + 1 < argc) {
             capture_motion_reference_directory = argv[++i];
+        } else if(strcmp(argv[i], "--capture-host-focus-dir") == 0 && i + 1 < argc) {
+            capture_host_focus_directory = argv[++i];
         } else if(strcmp(argv[i], "--capture-waiting-flow-dir") == 0 &&
                   i + 1 < argc) {
             capture_waiting_flow_directory = argv[++i];
@@ -2609,6 +2923,7 @@ int main(int argc, char **argv)
         (capture_ota_directory != NULL) +
         (capture_motion_reference_directory != NULL) +
         (capture_waiting_flow_directory != NULL) +
+        (capture_host_focus_directory != NULL) +
         (capture_token_roll_directory != NULL) + (capture_voice_beam_directory != NULL);
     if(capture_mode_count > 1U || (motion_demo && capture_mode_count > 0U) ||
        ((segment1_manual || segment1_demo || segment1_check || segment1_capture != NULL) && (motion_demo || capture_mode_count > 0U)) ||
@@ -2845,7 +3160,7 @@ int main(int argc, char **argv)
     if(capture_directory != NULL || capture_once_directory != NULL ||
        capture_ota_directory != NULL ||
        capture_motion_reference_directory != NULL ||
-       capture_waiting_flow_directory != NULL ||
+       capture_waiting_flow_directory != NULL || capture_host_focus_directory != NULL ||
        capture_token_roll_directory != NULL || capture_voice_beam_directory != NULL) {
         bool captured = capture_ota_directory != NULL ?
             sv_sim_capture_prepare_directory(capture_ota_directory) &&
@@ -2853,6 +3168,8 @@ int main(int argc, char **argv)
             capture_voice_beam_directory != NULL ?
             sv_sim_capture_prepare_directory(capture_voice_beam_directory) &&
                 run_voice_capture_suite(&simulator, capture_voice_beam_directory) :
+            capture_host_focus_directory != NULL ?
+            run_host_focus_capture(&simulator, capture_host_focus_directory) :
             capture_waiting_flow_directory != NULL ?
             run_waiting_flow_capture(
                 &simulator, capture_waiting_flow_directory) :
@@ -2883,6 +3200,7 @@ int main(int argc, char **argv)
         last_wall_ms = wall_ms;
         update_keyboard(&simulator);
         update_motion_demo(&simulator);
+        update_host_takeover(&simulator);
         update_scroll_hold(&simulator);
         sv_dashboard_action_t tick = {
             .kind = SV_DASHBOARD_ACTION_TICK,

@@ -568,3 +568,29 @@ sv_detail_interaction_result_t sv_detail_interaction_handle(
         return result(false);
     }
 }
+
+void sv_detail_interaction_set_host_session(sv_detail_interaction_t *state,
+                                            bool active)
+{
+    if(state == NULL) return;
+    if(active && !state->host_session_active) {
+        state->host_focus_step = SV_DETAIL_HOST_FOCUS_STEP_COUNT;
+    }
+    state->host_session_active = active;
+}
+
+bool sv_detail_interaction_move_host_focus(sv_detail_interaction_t *state,
+                                           int8_t direction)
+{
+    if(state == NULL || !state->host_session_active || direction == 0) {
+        return false;
+    }
+    if(direction < 0) {
+        if(state->host_focus_step == 0U) return false;
+        --state->host_focus_step;
+    } else {
+        if(state->host_focus_step >= SV_DETAIL_HOST_FOCUS_STEP_COUNT) return false;
+        ++state->host_focus_step;
+    }
+    return true;
+}

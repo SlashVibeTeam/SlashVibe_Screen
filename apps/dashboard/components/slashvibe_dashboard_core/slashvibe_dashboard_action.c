@@ -924,6 +924,13 @@ static bool reduce_action(sv_dashboard_state_t *state,
         if(sv_dashboard_state_focused_task(state) == NULL) return false;
         return set_page(state, SV_DASHBOARD_CORE_PAGE_DETAIL);
     case SV_DASHBOARD_ACTION_BACK:
+        if(state->page == SV_DASHBOARD_CORE_PAGE_DETAIL &&
+           state->detail_interaction.host_session_active) {
+            /* Left from a Mac session always returns to the same Detail. */
+            sv_detail_interaction_set_host_session(
+                &state->detail_interaction, false);
+            return true;
+        }
         if(state->page == SV_DASHBOARD_CORE_PAGE_DETAIL) {
             return set_page(state, SV_DASHBOARD_CORE_PAGE_LIST);
         }

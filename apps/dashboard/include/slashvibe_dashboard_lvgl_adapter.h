@@ -90,8 +90,6 @@ bool sv_dashboard_lvgl_adapter_detail_history_active_index(
     int8_t *out_active_index);
 bool sv_dashboard_lvgl_adapter_detail_input_blocked(
     const sv_dashboard_lvgl_adapter_t *adapter);
-void sv_dashboard_lvgl_adapter_play_host_handoff(
-    sv_dashboard_lvgl_adapter_t *adapter);
 
 #ifdef __cplusplus
 }
