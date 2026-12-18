@@ -9,7 +9,7 @@ const char *sv_app_connection_status_text(sv_app_connection_t connection)
         return "No agent cards";
     case SV_APP_CONNECTION_DISCONNECTED:
     default:
-        return "Waiting for Mac Host";
+        return "Open SlashVibe on your computer";
     }
 }
 

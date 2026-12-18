@@ -135,6 +135,9 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   Waiting, Working, Ready, and Idle, and Left returning to the same Detail.
   It prints one `HOST_FOCUS` line per check. The outline is a static demo
   fixture and does not reflect the Mac window.
+- The copy capture (`--capture-copy-dir PATH`) checks Screen copy that no
+  longer names the Mac: the disconnected List text and both Detail
+  placeholders, and prints the measured width of the List text.
 - The token capture records API, 5H, and 7D at 0, 85, 170, 190, 210, and
   230 ms. It exercises four changing slots, up to eight glyph nodes,
   serialized metric updates, and final values.

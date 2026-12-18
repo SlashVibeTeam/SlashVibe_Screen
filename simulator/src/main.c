@@ -1780,6 +1780,84 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
     return ok;
 }
 
+/* 30.8: Screen copy that no longer names the Mac. */
+static bool copy_label_fits(lv_obj_t *label)
+{
+    lv_obj_update_layout(label);
+    lv_point_t size;
+    lv_text_get_size(&size, lv_label_get_text(label), lv_obj_get_style_text_font(label, 0),
+                     lv_obj_get_style_text_letter_space(label, 0),
+                     lv_obj_get_style_text_line_space(label, 0), LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    printf("COPY \"%s\" text_w=%d label_w=%d\n", lv_label_get_text(label), (int)size.x,
+           (int)lv_obj_get_width(label));
+    return size.x <= lv_obj_get_content_width(label);
+}
+
+static bool capture_placeholder(simulator_t *simulator, const char *directory,
+                                sv_sim_scenario_kind_t kind, const char *name,
+                                const char *expected)
+{
+    if(!settle_detail(simulator, kind)) return false;
+    sv_dashboard_state_t *state = &simulator->scenario.state;
+    uint8_t index = sv_dashboard_state_detail_index(state);
+    if(index >= state->workspace.count) return false;
+    sv_app_workspace_t workspace = state->workspace;
+    ++workspace.sequence;
+    ++workspace.last_update_ms;
+    sv_host_task_t *task = &workspace.tasks[index];
+    task->sequence = workspace.sequence;
+    task->progress_text[0] = '\0';
+    task->reply_text[0] = '\0';
+    task->prompt_text[0] = '\0';
+    sv_dashboard_action_t snapshot = sv_dashboard_action_snapshot(&workspace);
+    if(!sv_dashboard_reduce(state, &snapshot) ||
+       !sv_dashboard_core_present(state, &simulator->scenario.render_state)) return false;
+    simulator->has_rendered_revision = false;
+    for(unsigned step = 0; step < 20U; ++step) pump_at(simulator, simulator->now_ms + 40U);
+    sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
+    char rendered[256] = {0};
+    if(detail->markdown_body != NULL &&
+       !lv_obj_has_flag(sv_md_view_object(detail->markdown_body), LV_OBJ_FLAG_HIDDEN)) {
+        snprintf(rendered, sizeof(rendered), "%s", detail->body_text);
+    } else {
+        snprintf(rendered, sizeof(rendered), "%s", lv_label_get_text(detail->body));
+    }
+    bool ok = strstr(rendered, expected) != NULL && strstr(rendered, "Mac") == NULL;
+    printf("COPY %-12s body=\"%s\" %s\n", name, rendered, ok ? "PASS" : "FAIL");
+    return capture_frame(simulator, directory, name, 0) && ok;
+}
+
+static bool run_copy_capture(simulator_t *simulator, const char *directory)
+{
+    if(simulator == NULL || directory == NULL ||
+       !sv_sim_capture_prepare_directory(directory)) return false;
+    reset_simulator(simulator, SV_SIM_SCENARIO_EMPTY);
+    pump_at(simulator, simulator->now_ms + 1200U);
+    sv_app_workspace_t workspace = simulator->scenario.state.workspace;
+    workspace.connection = SV_APP_CONNECTION_DISCONNECTED;
+    ++workspace.sequence;
+    sv_dashboard_action_t disconnected = sv_dashboard_action_snapshot(&workspace);
+    if(!sv_dashboard_reduce(&simulator->scenario.state, &disconnected) ||
+       !sv_dashboard_core_present(&simulator->scenario.state,
+                                  &simulator->scenario.render_state)) return false;
+    simulator->has_rendered_revision = false;
+    pump_at(simulator, simulator->now_ms + 400U);
+    lv_obj_t *empty = simulator->renderer->mission_board.empty_label;
+    bool ok = !lv_obj_has_flag(empty, LV_OBJ_FLAG_HIDDEN) &&
+              strcmp(lv_label_get_text(empty), "Open SlashVibe on your computer") == 0 &&
+              copy_label_fits(empty);
+    printf("COPY %-12s text=\"%s\" hidden=%d %s\n", "disconnected", lv_label_get_text(empty),
+           lv_obj_has_flag(empty, LV_OBJ_FLAG_HIDDEN), ok ? "PASS" : "FAIL");
+    ok &= capture_frame(simulator, directory, "copy-disconnected", 0);
+    ok &= capture_placeholder(simulator, directory, SV_SIM_SCENARIO_IDLE,
+                              "copy-live-placeholder", "Live task details are projected by SlashVibe.");
+    ok &= capture_placeholder(simulator, directory, SV_SIM_SCENARIO_UNKNOWN,
+                              "copy-unknown-placeholder",
+                              "SlashVibe has not provided a reliable state for this task.");
+    printf("COPY overall %s\n", ok ? "PASS" : "FAIL");
+    return ok;
+}
+
 static bool run_waiting_flow_capture(simulator_t *simulator,
                                      const char *directory)
 {
@@ -2780,7 +2858,7 @@ static void usage(FILE *stream, const char *program)
             "[--capture-dir PATH] [--capture-once-dir PATH] "
             "[--capture-ota-dir PATH] "
             "[--capture-motion-reference-dir PATH] "
-            "[--capture-waiting-flow-dir PATH] [--capture-host-focus-dir PATH] "
+            "[--capture-waiting-flow-dir PATH]  [--capture-host-focus-dir PATH] [--capture-copy-dir PATH] "
             "[--capture-token-roll-dir PATH] [--capture-voice-beam-dir PATH] [--motion-demo] [--segment1-demo] [--segment1-manual] [--capture-segment1-dir PATH] [--check-segment1] [--reduced-motion]\n",
             program);
 }
@@ -2849,6 +2927,7 @@ int main(int argc, char **argv)
     const char *capture_motion_reference_directory = NULL;
     const char *capture_waiting_flow_directory = NULL;
     const char *capture_host_focus_directory = NULL;
+    const char *capture_copy_directory = NULL;
     const char *capture_token_roll_directory = NULL;
     const char *capture_voice_beam_directory = NULL;
     bool motion_demo = false;
@@ -2889,6 +2968,8 @@ int main(int argc, char **argv)
         } else if(strcmp(argv[i], "--capture-motion-reference-dir") == 0 &&
                   i + 1 < argc) {
             capture_motion_reference_directory = argv[++i];
+        } else if(strcmp(argv[i], "--capture-copy-dir") == 0 && i + 1 < argc) {
+            capture_copy_directory = argv[++i];
         } else if(strcmp(argv[i], "--capture-host-focus-dir") == 0 && i + 1 < argc) {
             capture_host_focus_directory = argv[++i];
         } else if(strcmp(argv[i], "--capture-waiting-flow-dir") == 0 &&
@@ -2923,7 +3004,7 @@ int main(int argc, char **argv)
         (capture_ota_directory != NULL) +
         (capture_motion_reference_directory != NULL) +
         (capture_waiting_flow_directory != NULL) +
-        (capture_host_focus_directory != NULL) +
+        (capture_host_focus_directory != NULL) + (capture_copy_directory != NULL) +
         (capture_token_roll_directory != NULL) + (capture_voice_beam_directory != NULL);
     if(capture_mode_count > 1U || (motion_demo && capture_mode_count > 0U) ||
        ((segment1_manual || segment1_demo || segment1_check || segment1_capture != NULL) && (motion_demo || capture_mode_count > 0U)) ||
@@ -3160,7 +3241,7 @@ int main(int argc, char **argv)
     if(capture_directory != NULL || capture_once_directory != NULL ||
        capture_ota_directory != NULL ||
        capture_motion_reference_directory != NULL ||
-       capture_waiting_flow_directory != NULL || capture_host_focus_directory != NULL ||
+       capture_waiting_flow_directory != NULL || capture_host_focus_directory != NULL || capture_copy_directory != NULL ||
        capture_token_roll_directory != NULL || capture_voice_beam_directory != NULL) {
         bool captured = capture_ota_directory != NULL ?
             sv_sim_capture_prepare_directory(capture_ota_directory) &&
@@ -3168,6 +3249,8 @@ int main(int argc, char **argv)
             capture_voice_beam_directory != NULL ?
             sv_sim_capture_prepare_directory(capture_voice_beam_directory) &&
                 run_voice_capture_suite(&simulator, capture_voice_beam_directory) :
+            capture_copy_directory != NULL ?
+            run_copy_capture(&simulator, capture_copy_directory) :
             capture_host_focus_directory != NULL ?
             run_host_focus_capture(&simulator, capture_host_focus_directory) :
             capture_waiting_flow_directory != NULL ?

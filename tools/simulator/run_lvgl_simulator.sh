@@ -14,6 +14,7 @@ capture_waiting_flow_dir=
 capture_voice_beam_dir=
 capture_token_roll_dir=
 capture_host_focus_dir=
+capture_copy_dir=
 motion_demo=0
 segment1_demo=0
 segment1_manual=0
@@ -25,7 +26,7 @@ usage() {
 Usage: $0 [--scenario empty|list|one-task|multi-task|done|working|loading|working-output|waiting|error|idle|unknown|speaking|onboarding|motion-reference]
           [--build-dir PATH] [--capture-dir PATH] [--capture-once-dir PATH]
           [--capture-motion-reference-dir PATH] [--capture-waiting-flow-dir PATH]
-          [--capture-host-focus-dir PATH]
+          [--capture-host-focus-dir PATH] [--capture-copy-dir PATH]
           [--capture-token-roll-dir PATH] [--capture-voice-beam-dir PATH] [--lvgl-root PATH]
           [--motion-demo] [--segment1-demo] [--segment1-manual] [--reduced-motion]
 
@@ -66,6 +67,11 @@ while [ "$#" -gt 0 ]; do
         --capture-waiting-flow-dir)
             [ "$#" -ge 2 ] || { usage; exit 2; }
             capture_waiting_flow_dir=$2
+            shift 2
+            ;;
+        --capture-copy-dir)
+            [ "$#" -ge 2 ] || { usage; exit 2; }
+            capture_copy_dir=$2
             shift 2
             ;;
         --capture-host-focus-dir)
@@ -126,6 +132,7 @@ capture_mode_count=0
 [ -n "$capture_waiting_flow_dir" ] && capture_mode_count=$((capture_mode_count + 1))
 [ -n "$capture_token_roll_dir" ] && capture_mode_count=$((capture_mode_count + 1))
 [ -n "$capture_host_focus_dir" ] && capture_mode_count=$((capture_mode_count + 1))
+[ -n "$capture_copy_dir" ] && capture_mode_count=$((capture_mode_count + 1))
 if { [ "$segment1_manual" = 1 ] && { [ "$capture_mode_count" -gt 0 ] || [ "$motion_demo" = 1 ] || [ "$segment1_demo" = 1 ]; }; } ||
    { [ "$segment1_demo" = 1 ] && { [ "$capture_mode_count" -gt 0 ] || [ "$motion_demo" = 1 ]; }; } ||
    [ "$capture_mode_count" -gt 1 ] ||
@@ -160,6 +167,8 @@ elif [ -n "$capture_voice_beam_dir" ]; then
 elif [ -n "$capture_waiting_flow_dir" ]; then
     exec "${build_dir}/slashvibe_screen_simulator" "$@" \
         --capture-waiting-flow-dir "$capture_waiting_flow_dir"
+elif [ -n "$capture_copy_dir" ]; then
+    exec "${build_dir}/slashvibe_screen_simulator" "$@" --capture-copy-dir "$capture_copy_dir"
 elif [ -n "$capture_host_focus_dir" ]; then
     exec "${build_dir}/slashvibe_screen_simulator" "$@" \
         --capture-host-focus-dir "$capture_host_focus_dir"
