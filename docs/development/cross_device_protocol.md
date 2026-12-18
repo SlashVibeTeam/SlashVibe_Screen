@@ -47,9 +47,31 @@ The business session opens independently of CTL1. Mac sends a nonzero session ID
 | `28` | Mac → P4 | Original action u8, operation ID u32, task ID u64, result u8 (0 failure, 1 opened, 2 stale Other dictation turn) |
 | `29` | Mac → P4 | Task, question and Other-option IDs u64, candidate ID u32, status u8. 2 confirms opening and 0 reports failure without text. After 1, include 1–1024 B of UTF-8 |
 | `2A` | Mac → P4 | Version u8 (1), stage u8 (1 start, 2 stop), nonzero dictation turn u32 |
+| `2B` | Mac → P4 | Version u8 (1), platform u8 (1 macOS, 2 Windows), two reserved zero bytes. See [Host platform](#host-platform) |
 | `33` | Mac → P4 | Version u8 (1), state u8 (0 off, 1 on), two reserved zero bytes. Send absolute state after binding and then on change |
 
 For input reports, the low flag bits encode change (0), baseline (1) or invalidation (2). Bit 2 marks a known page and bit 3 an Other candidate. The physical byte carries KEY1–KEY4 in its low four bits and joystick center, left, right, up or down (0–4) in bits 4–6. The press byte has newly pressed keys in the low nibble and targeted keys in the high nibble. Scroll is 0 for none, 1 for up and 2 for down. The fixed payload is 9 B. Append the key target and then a separate scroll target as needed, each with task and snapshot IDs u64. For Other, append question and option IDs u64 and a nonzero candidate ID u32. Baselines and invalidations produce no new presses. Set reserved bits to zero.
+
+### Host platform
+
+`2B` host-platform-v1 tells Screen which operating system the bound host runs, so Screen copy can name it. The payload is exactly 5 B including the type.
+
+| Offset | Field | Value |
+| --- | --- | --- |
+| 0 | Type u8 | `2B` |
+| 1 | Version u8 | 1 |
+| 2 | Platform u8 | 1 macOS, 2 Windows. Other values are reserved |
+| 3 | Reserved u16 | 0 |
+
+Example for Windows: `2B 01 02 00 00`.
+
+- Send it once after Screen replies `02` to the current `01` bind, and again after every new bind. The value is absolute and idempotent; repeat it freely. Screen ignores it before binding.
+- Screen keeps the platform for the bound session only. A new connection, session reset or disconnect returns to the default.
+- Screen ignores frames with a different size or version, nonzero reserved bytes or a reserved platform value. There is no ACK.
+- Without a valid `2B`, Screen names the Mac. This keeps older hosts unchanged.
+- Screen uses it for the Waiting hints `Right to open on …`, `Completing on …` and `Check on …` and the `Open on …` title. Text sent by the host is not rewritten; the host sends its own platform wording.
+
+Compatibility: firmware without this message, including the App-pinned `ccd1565e` and main `713f3dc`, drops unknown address-1 types in `slashvibe_hostlink_device_frame` without a reply, so the host can send `2B` unconditionally. Do not append the platform to `01`; older firmware accepts only a 9 B bind. Host-side sending is pending in the SlashVibe APP repository. [HostLink receiver](../../components/sv_hostlink/src/session/slashvibe_hostlink.c)
 
 ### Interaction actions and results
 

@@ -27,6 +27,16 @@ typedef struct {
 
 bool slashvibe_hostlink_get_host_display_state(slashvibe_host_display_state_snapshot_t *out);
 
+/* Operating system of the bound host, from 0x2B host-platform-v1. */
+typedef enum {
+    SLASHVIBE_HOST_PLATFORM_UNSPECIFIED = 0,
+    SLASHVIBE_HOST_PLATFORM_MACOS = 1,
+    SLASHVIBE_HOST_PLATFORM_WINDOWS = 2,
+} slashvibe_host_platform_t;
+
+/* UNSPECIFIED until the current session reports its platform. */
+slashvibe_host_platform_t slashvibe_hostlink_host_platform(void);
+
 void slashvibe_hostlink_init(sv_hostlink_app_config_t config);
 void slashvibe_hostlink_cdc_disconnected(void);
 void slashvibe_hostlink_cdc_timed_out(void);

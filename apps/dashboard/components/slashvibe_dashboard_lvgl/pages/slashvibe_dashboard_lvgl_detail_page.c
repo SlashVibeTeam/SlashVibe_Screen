@@ -1643,6 +1643,7 @@ void sv_dashboard_lvgl_detail_page_render(
          page->content_phase == SV_DASHBOARD_DETAIL_CONTENT_FADE_IN ||
          page->content_transition_swapped);
     page->host_session_active = state->detail_interaction.host_session_active;
+    page->host_platform = state->host_platform;
     if(render_main) {
         sv_dashboard_lvgl_detail_main_render(
             page, task, &state->detail_interaction);

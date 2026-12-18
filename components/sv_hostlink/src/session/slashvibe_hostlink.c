@@ -110,6 +110,9 @@ static sv_local_navigation_snapshot_t s_local_navigation;
 static slashvibe_host_display_state_snapshot_t s_host_display_state = {
     .state = SLASHVIBE_HOST_DISPLAY_UNKNOWN,
 };
+static slashvibe_host_platform_t s_host_platform;
+static uint64_t s_host_platform_session_id;
+static uint32_t s_host_platform_generation;
 static const sv_hostlink_receiver_t *s_receiver;
 static const sv_hostlink_task_store_ops_t *s_store;
 /* Set by the selected application once at startup, before CDC dispatch. */
@@ -945,6 +948,34 @@ static void receive_snapshot(const uint8_t *data, size_t size, uint32_t generati
     if(length) note_tx_result(sv_usb_frame_write(SV_USB_DEVICE, reply, length, generation, HOSTLINK_TX_TIMEOUT_MS));
 }
 
+/* host-platform-v1: version 1, platform, two reserved zero bytes. Values
+ * other than macOS and Windows are ignored; the Screen then keeps Mac copy. */
+static void receive_host_platform(const uint8_t *body, size_t size)
+{
+    if(size != 5 || body[1] != 1 || body[3] || body[4]) return;
+    if(body[2] != SLASHVIBE_HOST_PLATFORM_MACOS && body[2] != SLASHVIBE_HOST_PLATFORM_WINDOWS) return;
+    taskENTER_CRITICAL(&s_session_mux);
+    if(port_available_locked()) {
+        s_host_platform = (slashvibe_host_platform_t)body[2];
+        s_host_platform_session_id = s_session_id;
+        s_host_platform_generation = s_session_generation;
+    }
+    taskEXIT_CRITICAL(&s_session_mux);
+}
+
+slashvibe_host_platform_t slashvibe_hostlink_host_platform(void)
+{
+    taskENTER_CRITICAL(&s_session_mux);
+    const bool current = s_protocol_ready && !s_protocol_reset_pending &&
+        (s_pending_cdc_transitions & HOSTLINK_PENDING_CDC_DISCONNECTED) == 0U &&
+        s_host_platform_session_id == s_session_id &&
+        s_host_platform_generation == s_session_generation;
+    const slashvibe_host_platform_t platform =
+        current ? s_host_platform : SLASHVIBE_HOST_PLATFORM_UNSPECIFIED;
+    taskEXIT_CRITICAL(&s_session_mux);
+    return platform;
+}
+
 /* File I/O and its transaction state belong exclusively to the CDC reader. */
 static void receive_host_display_state(const uint8_t *body, size_t size)
 {
@@ -996,6 +1027,8 @@ void slashvibe_hostlink_device_frame(const uint8_t *body, size_t size)
         receive_host_display_state(body, size);
     } else if(body[0] == SLASHVIBE_HOSTLINK_OPCODE_RECORDING_STATE) {
         receive_recording_state(body, size);
+    } else if(body[0] == SLASHVIBE_HOSTLINK_OPCODE_HOST_PLATFORM) {
+        receive_host_platform(body, size);
     } else if(body[0] == 0x29) {
         taskENTER_CRITICAL(&s_session_mux);
         if(port_available_locked()) sv_input_reports_other_result(&s_reports, body, size);

@@ -686,6 +686,14 @@ static void update_keyboard(simulator_t *simulator)
     }
     /* K: KEY4 opens the plugin switcher. C: the question changes or is
      * answered on the Mac. N: the Mac disconnects. Each ends the session. */
+    /* W: the host reports Windows (toggle back to Mac). */
+    if(key_pressed(simulator, keyboard, SDL_SCANCODE_W)) {
+        sv_dashboard_state_t *state = &simulator->scenario.state;
+        (void)sv_dashboard_state_set_host_platform(state,
+            state->host_platform == SV_APP_HOST_PLATFORM_WINDOWS ?
+            SV_APP_HOST_PLATFORM_MAC : SV_APP_HOST_PLATFORM_WINDOWS);
+        publish_interaction(simulator);
+    }
     if(host_session_active(simulator) &&
        (key_pressed(simulator, keyboard, SDL_SCANCODE_K) ||
         key_pressed(simulator, keyboard, SDL_SCANCODE_C) ||
@@ -1827,6 +1835,114 @@ static bool capture_placeholder(simulator_t *simulator, const char *directory,
     return capture_frame(simulator, directory, name, 0) && ok;
 }
 
+/* Publish a Waiting change for the platform copy checks. */
+static bool copy_publish_waiting(simulator_t *simulator, void (*edit)(sv_host_task_t *task))
+{
+    sv_dashboard_state_t *state = &simulator->scenario.state;
+    uint8_t index = sv_dashboard_state_detail_index(state);
+    if(index >= state->workspace.count) return false;
+    sv_app_workspace_t workspace = state->workspace;
+    ++workspace.sequence;
+    ++workspace.last_update_ms;
+    sv_host_task_t *task = &workspace.tasks[index];
+    task->sequence = workspace.sequence;
+    edit(task);
+    sv_dashboard_action_t snapshot = sv_dashboard_action_snapshot(&workspace);
+    if(!sv_dashboard_reduce(state, &snapshot) ||
+       !sv_dashboard_core_present(state, &simulator->scenario.render_state)) return false;
+    simulator->has_rendered_revision = false;
+    for(unsigned step = 0; step < 20U; ++step) pump_at(simulator, simulator->now_ms + 40U);
+    return true;
+}
+
+static void copy_mark_completing(sv_host_task_t *task)
+{
+    task->waiting.completing_on_mac = true;
+}
+
+static void copy_make_open_question(sv_host_task_t *task)
+{
+    task->state = SV_HOST_TASK_APPROVE;
+    task->waiting = (sv_host_waiting_t) {
+        .has_waiting = true,
+        .can_open_host_session = true,
+        .waiting_id = 2501U,
+        .question_type = 4,
+        .right_action = 4,
+        .question = "Review the plan in its original session before continuing.",
+    };
+}
+
+static bool copy_check_hint(simulator_t *simulator, const char *directory,
+                            const char *name, const char *expected)
+{
+    sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
+    lv_obj_t *meta = detail->working_section_header.meta;
+    lv_obj_update_layout(meta);
+    lv_point_t size;
+    lv_text_get_size(&size, lv_label_get_text(meta), lv_obj_get_style_text_font(meta, 0),
+                     lv_obj_get_style_text_letter_space(meta, 0),
+                     lv_obj_get_style_text_line_space(meta, 0), LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    bool ok = strcmp(lv_label_get_text(meta), expected) == 0 &&
+              size.x <= lv_obj_get_width(meta);
+    printf("COPY %-26s \"%s\" text_w=%d label_w=%d %s\n", name, lv_label_get_text(meta),
+           (int)size.x, (int)lv_obj_get_width(meta), ok ? "PASS" : "FAIL");
+    return capture_frame(simulator, directory, name, 0) && ok;
+}
+
+static bool run_platform_copy_capture(simulator_t *simulator, const char *directory)
+{
+    bool ok = true;
+    for(int windows = 0; windows <= 1; ++windows) {
+        const char *computer = windows ? "Windows" : "Mac";
+        char expected[64], name[64];
+        ok &= settle_detail(simulator, SV_SIM_SCENARIO_WAITING);
+        (void)sv_dashboard_state_set_host_platform(&simulator->scenario.state,
+            windows ? SV_APP_HOST_PLATFORM_WINDOWS : SV_APP_HOST_PLATFORM_MAC);
+        publish_interaction(simulator);
+        pump_at(simulator, simulator->now_ms + 400U);
+        simulator->scenario.state.detail_interaction.submission_unconfirmed = true;
+        publish_interaction(simulator);
+        pump_at(simulator, simulator->now_ms + 400U);
+        snprintf(expected, sizeof(expected), "Check on %s", computer);
+        snprintf(name, sizeof(name), "platform-%s-check", windows ? "windows" : "mac");
+        ok &= copy_check_hint(simulator, directory, name, expected);
+
+        ok &= copy_publish_waiting(simulator, copy_mark_completing);
+        snprintf(expected, sizeof(expected), "Completing on %s", computer);
+        snprintf(name, sizeof(name), "platform-%s-completing", windows ? "windows" : "mac");
+        ok &= copy_check_hint(simulator, directory, name, expected);
+
+        ok &= copy_publish_waiting(simulator, copy_make_open_question);
+        sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
+        snprintf(expected, sizeof(expected), "Open on %s", computer);
+        bool title = strcmp(lv_label_get_text(detail->current_step), expected) == 0;
+        lv_point_t size;
+        lv_text_get_size(&size, expected, lv_obj_get_style_text_font(detail->current_step, 0),
+                         0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        title &= size.x <= lv_obj_get_width(detail->current_step);
+        snprintf(name, sizeof(name), "platform-%s-open-title", windows ? "windows" : "mac");
+        printf("COPY %-26s \"%s\" text_w=%d label_w=%d %s\n", name,
+               lv_label_get_text(detail->current_step), (int)size.x,
+               (int)lv_obj_get_width(detail->current_step), title ? "PASS" : "FAIL");
+        ok &= capture_frame(simulator, directory, name, 0) && title;
+        snprintf(expected, sizeof(expected), "Right to open on %s", computer);
+        snprintf(name, sizeof(name), "platform-%s-right-to-open", windows ? "windows" : "mac");
+        ok &= copy_check_hint(simulator, directory, name, expected);
+
+        /* The 30.6 hint names the session's app, not the platform. */
+        ok &= settle_detail(simulator, SV_SIM_SCENARIO_WAITING);
+        (void)sv_dashboard_state_set_host_platform(&simulator->scenario.state,
+            windows ? SV_APP_HOST_PLATFORM_WINDOWS : SV_APP_HOST_PLATFORM_MAC);
+        uint32_t confirm = 0U;
+        ok &= host_focus_enter(simulator, &confirm);
+        pump_at(simulator, confirm + SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS + 40U);
+        snprintf(name, sizeof(name), "platform-%s-speak-into", windows ? "windows" : "mac");
+        ok &= copy_check_hint(simulator, directory, name, "Speak into Codex CLI · Left to return");
+    }
+    return ok;
+}
+
 static bool run_copy_capture(simulator_t *simulator, const char *directory)
 {
     if(simulator == NULL || directory == NULL ||
@@ -1854,6 +1970,7 @@ static bool run_copy_capture(simulator_t *simulator, const char *directory)
     ok &= capture_placeholder(simulator, directory, SV_SIM_SCENARIO_UNKNOWN,
                               "copy-unknown-placeholder",
                               "SlashVibe has not provided a reliable state for this task.");
+    ok &= run_platform_copy_capture(simulator, directory);
     printf("COPY overall %s\n", ok ? "PASS" : "FAIL");
     return ok;
 }

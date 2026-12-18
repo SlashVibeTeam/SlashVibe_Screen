@@ -174,15 +174,23 @@ static void render_waiting_header(sv_dashboard_lvgl_detail_page_t *page,
         return;
     }
 
-    const char *hint = sv_detail_waiting_can_open(task) ? "Right to open on Mac" : "Up/down to browse";
+    /* Copy naming the computer follows the platform the host reported. */
+    const char *computer = sv_app_host_platform_name(page->host_platform);
+    char right_to_open[sizeof(page->waiting_hint)];
+    char completing[sizeof(page->waiting_hint)];
+    char check[sizeof(page->waiting_hint)];
+    snprintf(right_to_open, sizeof(right_to_open), "Right to open on %s", computer);
+    snprintf(completing, sizeof(completing), "Completing on %s", computer);
+    snprintf(check, sizeof(check), "Check on %s", computer);
+    const char *hint = sv_detail_waiting_can_open(task) ? right_to_open : "Up/down to browse";
     char host_hint[sizeof(page->waiting_hint)];
     if(interaction && interaction->host_session_active) {
         sv_dashboard_lvgl_detail_main_host_hint(task, host_hint, sizeof(host_hint));
         hint = host_hint;
     } else if(task->waiting.completing_on_mac) {
-        hint = "Completing on Mac";
+        hint = completing;
     } else if(interaction != NULL && interaction->submission_unconfirmed) {
-        hint = "Check on Mac";
+        hint = check;
     } else if(interaction != NULL && interaction->submission_failed) {
         hint = "Not sent · press again";
     } else if(interaction && interaction->is_waiting) {
@@ -448,8 +456,11 @@ void sv_dashboard_lvgl_detail_main_render(sv_dashboard_lvgl_detail_page_t *page,
                          SV_DASHBOARD_LVGL_DETAIL_INNER_W, LV_TEXT_FLAG_NONE);
         int32_t content_height = body_y + measured.y + 24;
         if(content_height < page->viewport_height) content_height = page->viewport_height;
+        snprintf(page->open_on_host_text, sizeof(page->open_on_host_text), "Open on %s",
+                 sv_app_host_platform_name(page->host_platform));
         render_detail_output_layout(page, task->waiting.can_open_host_session ?
-                                    "Open on Mac" : "Answer in the original app", task->waiting.question,
+                                    page->open_on_host_text : "Answer in the original app",
+                                    task->waiting.question,
                                     content_height, body_y, true);
         return;
     }

@@ -1,5 +1,6 @@
 #include "large_dashboard.h"
 #include "slashvibe_hostlink_navigation.h"
+#include "slashvibe_hostlink.h"
 #include "hostlink/input_report.h"
 #include "slashvibe_hostlink_interaction_action.h"
 #include "slashvibe_hostlink_local_navigation.h"
@@ -736,9 +737,21 @@ static void check_waiting_results(uint32_t now_ms)
     (void)present_and_execute();
 }
 
+/* 0x2B host platform: name Windows when the host reports it, else Mac. */
+static void sync_host_platform(void)
+{
+    const sv_app_host_platform_t platform =
+        slashvibe_hostlink_host_platform() == SLASHVIBE_HOST_PLATFORM_WINDOWS ?
+        SV_APP_HOST_PLATFORM_WINDOWS : SV_APP_HOST_PLATFORM_MAC;
+    if(!sv_dashboard_state_set_host_platform(s_state, platform)) return;
+    if(!++s_state->revision) ++s_state->revision;
+    (void)present_and_execute();
+}
+
 void large_dashboard_tick(uint32_t now_ms)
 {
     sync_other_dictation();
+    if(s_core_ready) sync_host_platform();
     uint32_t failed;
     bool missing_round, unconfirmed;
     if(s_core_ready && slashvibe_hostlink_take_selection_failure(&failed, &missing_round, &unconfirmed)) {

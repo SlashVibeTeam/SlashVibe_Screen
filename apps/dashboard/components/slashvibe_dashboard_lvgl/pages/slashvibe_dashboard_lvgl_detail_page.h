@@ -178,6 +178,8 @@ typedef struct {
     sv_dashboard_lvgl_host_focus_t host_focus;
     bool host_session_active;
     uint16_t host_dim_q16;
+    sv_app_host_platform_t host_platform;
+    char open_on_host_text[32];
     lv_obj_t *host_scrim;
     char header_title_text[96];
     char body_text[SV_REPLY_TEXT_MAX + 1U];

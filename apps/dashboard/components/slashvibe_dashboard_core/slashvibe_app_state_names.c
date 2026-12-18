@@ -13,6 +13,11 @@ const char *sv_app_connection_status_text(sv_app_connection_t connection)
     }
 }
 
+const char *sv_app_host_platform_name(sv_app_host_platform_t platform)
+{
+    return platform == SV_APP_HOST_PLATFORM_WINDOWS ? "Windows" : "Mac";
+}
+
 const char *sv_app_provider_name(sv_host_provider_t provider)
 {
     return slashvibe_provider_name(provider);
