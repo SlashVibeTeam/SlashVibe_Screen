@@ -7,6 +7,7 @@ cd "$sdk_root"
 sh tests/host/dashboard_commands/run.sh
 sh tests/host/recording_cues/run.sh
 sh tests/host/settings/run.sh
+sh tests/host/controller_dock/run.sh
 python3 tests/host/cdc_reconnect/run.py
 python3 tests/host/waiting_protocol/run.py
 audio_test_dir=$(mktemp -d)

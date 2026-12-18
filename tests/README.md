@@ -35,6 +35,9 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
 - Run `sh tests/host/settings/run.sh` to verify settings serialization, boot
   defaults, storage errors, revision conflicts, hardware rollback, and
   background retry.
+- Run `sh tests/host/controller_dock/run.sh` to verify the controller dock
+  state (unknown during POGO power faults and enumeration grace) and the
+  `TX/status.dock.*` read and event bodies.
 
 ## Maintainer checks
 

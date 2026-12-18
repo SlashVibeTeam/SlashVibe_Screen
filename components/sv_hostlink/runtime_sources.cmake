@@ -20,6 +20,7 @@ set(SV_HOSTLINK_RUNTIME_SOURCES
     src/transport/usb_cdc_dispatcher.c
     src/control/runtime/ctl1_cdc.c
     src/control/runtime/ctl1_capture.c
+    src/control/runtime/ctl1_dock.c
     src/control/runtime/ctl1_mic.c
     src/control/runtime/ctl1_queries.c
     src/control/runtime/ctl1_settings.c

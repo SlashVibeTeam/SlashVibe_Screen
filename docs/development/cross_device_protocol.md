@@ -144,6 +144,7 @@ Increment nonzero IDs across targets and methods within the connection. Replies 
 | `diag.firmware.read` | Version, ESP-IDF and ELF SHA-256 |
 | `maint.ota.inspect` | `app`, `version`, `running`, `configured`, `health`, `pending_verify`, `recovered`, `last_invalid` |
 | `TX/status.battery.read` / `status.hall.read` | Battery or Hall status from the RX link. Battery updates can arrive as `status.battery.changed` |
+| `TX/status.dock.read` | Empty object. Whether the controller sits on the dock, see below. Changes arrive as `status.dock.changed` |
 
 The firmware bounds display mode changes at 1500 ms and settings writes at 3000 ms. [Registered queries](../../components/sv_hostlink/src/control/runtime/ctl1_queries.c)
 
@@ -167,6 +168,25 @@ Negative and fractional values cause `sys.frame.reject` / `bad_frame`. Strings, 
 NVS stores the new gain and revision in `sv_settings/volume_v1`. Startup reads it separately from `sv_settings/config` and uses the newer valid revision. The old slot can still read `config`. Missing records report `unset`. Detectable record or storage errors report `unavailable` and retain the record. NVS may surface some corruption as `ESP_ERR_NVS_NOT_FOUND`.
 
 A compatible Mac uses host gain when both volume fields are absent. A single missing or invalid field is an unknown value. Simulator also keeps host-side gain. On the first `unset` result with `persistence=stored`, a compatible Mac can migrate its prior slider gain using `round(clamp(position, 0, 1)^2 * 10000)`. 25% maps to 625 and 0% to 0. Once the matching CDC and UAC2 device reports its stored gain, the Mac sends plugin PCM at original amplitude. Screen applies gain before I²S to Agent Monitor cues and Streaming playback. The macOS system volume and mute for `SV Speaker` apply to USB audio input to Screen. [Settings handler](../../components/sv_hostlink/src/control/runtime/ctl1_settings.c) · [NVS storage](../../components/sv_settings/src/slashvibe_settings_storage.c) · [Speaker playback](../../components/bsp/src/speaker/speaker_playback.c)
+
+### Controller dock
+
+Target `TX`. Both the read and the event carry the same object:
+
+```json
+{"docked":true,"at_ms":523410}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `docked` | `true` when a USB device has enumerated on the dock's POGO USB. `false` when the bus is empty with healthy POGO power. `null` when Screen cannot tell |
+| `at_ms` | Screen monotonic milliseconds (u32, since boot, wraps) when `docked` last changed. `0` means unchanged since boot. Compare only with values from the same boot |
+
+`docked` is `null` while POGO power is off, faulted, in its fault cooldown or settling, and for 1500 ms after power becomes ready while the bus is still empty. Builds without the TX USB runtime always report `null`. A controller that sits on the dock but fails to enumerate reads as `false`. Screen never reports `false` because of a power problem.
+
+After each hello, read `TX/status.dock.read` for the initial value. Screen also sends `status.dock.changed` once on every new binding with the current value, including `null`, then only when `docked` changes. It checks every 100 ms, so a pickup reaches the host within about 200 ms. Events are best effort. A busy link retries on later checks, and `at_ms` still names the change time. Events pause during OTA because TX reboots then. After OTA, Screen sends the current value if it differs from the last one sent.
+
+The source is the passive device count the USB host worker already keeps. It does not activate the TX maintenance runtime or send TX heartbeats. Older firmware lists neither name in `sys.protocol.list`. Treat the state as unknown there. [Dock tracker](../../components/bsp/private/mic_tx_usb_dock.h) · [CTL1 handler](../../components/sv_hostlink/src/control/runtime/ctl1_dock.c) · [Host test](../../tests/host/controller_dock/dock_test.c)
 
 ## Address 5 maintenance
 
