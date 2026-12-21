@@ -1,7 +1,10 @@
 #include "recording_state.h"
 #include "host_platform_frame.h"
+#include "plugin_store.h"
+#include "plugin_switcher_frame.h"
 #include "interaction_queue.h"
 #include "slashvibe_hostlink.h"
+#include "slashvibe_hostlink_plugins.h"
 #include "hostlink/ctl1_cdc.h"
 #include "hostlink/usb_frame_tx.h"
 #include "hostlink/input_report.h"
@@ -112,6 +115,14 @@ static slashvibe_host_display_state_snapshot_t s_host_display_state = {
     .state = SLASHVIBE_HOST_DISPLAY_UNKNOWN,
 };
 static slashvibe_host_platform_t s_host_platform;
+/* 0x2E events waiting for the HostLink worker, oldest first. */
+#define HOSTLINK_PLUGIN_EVENT_CAPACITY 4U
+typedef struct {
+    uint8_t bytes[SLASHVIBE_PLUGIN_SWITCHER_EVENT_SIZE];
+    uint32_t generation;
+} hostlink_plugin_event_t;
+static hostlink_plugin_event_t s_plugin_events[HOSTLINK_PLUGIN_EVENT_CAPACITY];
+static uint8_t s_plugin_event_count;
 static uint64_t s_host_platform_session_id;
 static uint32_t s_host_platform_generation;
 static const sv_hostlink_receiver_t *s_receiver;
@@ -646,6 +657,7 @@ static void reset_protocol_session_data_locked(void)
     s_navigation.dirty = true;
     s_session_id = 0U;
     s_protocol_ready = false;
+    s_plugin_event_count = 0U;
     sv_input_reports_bind(&s_reports, false);
     s_business_baseline_stale = s_store != NULL && s_store->pool_ready();
     s_preserve_projection_on_next_hello = false;
@@ -977,6 +989,101 @@ slashvibe_host_platform_t slashvibe_hostlink_get_host_platform(void)
     return platform;
 }
 
+/* Locked. Key of the bound session, false when none is bound. */
+static bool plugin_store_key_locked(sv_plugin_store_key_t *out)
+{
+    if(!port_available_locked()) return false;
+    *out = (sv_plugin_store_key_t){.session_id = s_session_id,
+                                   .generation = s_session_generation};
+    return true;
+}
+
+static bool plugin_store_key(sv_plugin_store_key_t *out)
+{
+    taskENTER_CRITICAL(&s_session_mux);
+    const bool bound = plugin_store_key_locked(out);
+    taskEXIT_CRITICAL(&s_session_mux);
+    return bound;
+}
+
+/* CDC reader: plugin-switcher-v1 catalog (0x2C) and thumbnails (0x2D). */
+static void receive_plugin_frame(const uint8_t *body, size_t size)
+{
+    sv_plugin_store_key_t key;
+    if(!plugin_store_key(&key)) return;
+    uint32_t revision = 0U;
+    if(body[0] == SLASHVIBE_HOSTLINK_OPCODE_PLUGIN_CATALOG) {
+        /* Acknowledge at once, also while a stream holds the UI: from now on
+         * the host leaves KEY4 to the Screen. */
+        if(sv_plugin_store_receive_catalog(body, size, key, hostlink_now_ms(), &revision)) {
+            (void)slashvibe_hostlink_plugin_switcher_event(0U, revision, 0U);
+        }
+    } else {
+        sv_plugin_store_receive_thumbnail(body, size, key);
+    }
+}
+
+bool slashvibe_hostlink_plugin_catalog_read(slashvibe_hostlink_plugin_catalog_t *out)
+{
+    sv_plugin_store_key_t key;
+    return out != NULL && plugin_store_key(&key) &&
+           sv_plugin_store_read_catalog(out, key, hostlink_now_ms());
+}
+
+bool slashvibe_hostlink_plugin_thumbnail_copy(uint32_t id, uint32_t *inout_serial,
+                                              uint8_t *dst, size_t stride)
+{
+    sv_plugin_store_key_t key;
+    return plugin_store_key(&key) &&
+           sv_plugin_store_copy_thumbnail(id, inout_serial, dst, stride, key);
+}
+
+bool slashvibe_hostlink_plugin_switcher_event(uint8_t event, uint32_t catalog_revision,
+                                              uint32_t id)
+{
+    const uint32_t generation = usb_cdc_runtime_connection_generation();
+    taskENTER_CRITICAL(&s_session_mux);
+    const bool queued = port_available_locked() &&
+        s_plugin_event_count < HOSTLINK_PLUGIN_EVENT_CAPACITY;
+    if(queued) {
+        hostlink_plugin_event_t *item = &s_plugin_events[s_plugin_event_count++];
+        slashvibe_plugin_switcher_event_encode(item->bytes, event, catalog_revision, id);
+        item->generation = generation;
+    }
+    taskEXIT_CRITICAL(&s_session_mux);
+    if(queued && s_maintenance_task) xTaskNotifyGive(s_maintenance_task);
+    return queued;
+}
+
+/* HostLink worker. Each event is sent once; a failed write drops it. */
+static void send_pending_plugin_events(void)
+{
+    for(unsigned i = 0U; i < HOSTLINK_PLUGIN_EVENT_CAPACITY; ++i) {
+        taskENTER_CRITICAL(&s_session_mux);
+        const bool pending = port_available_locked() && s_plugin_event_count > 0U;
+        taskEXIT_CRITICAL(&s_session_mux);
+        if(!pending || !take_snapshot_transaction_mutex(HOSTLINK_SNAPSHOT_TRANSACTION_TIMEOUT_MS)) {
+            return;
+        }
+        hostlink_plugin_event_t item;
+        taskENTER_CRITICAL(&s_session_mux);
+        const bool send = port_available_locked() && s_plugin_event_count > 0U;
+        if(send) {
+            item = s_plugin_events[0];
+            --s_plugin_event_count;
+            memmove(&s_plugin_events[0], &s_plugin_events[1],
+                    s_plugin_event_count * sizeof(s_plugin_events[0]));
+        }
+        taskEXIT_CRITICAL(&s_session_mux);
+        if(send) {
+            note_tx_result(sv_usb_frame_write(SV_USB_DEVICE, item.bytes, sizeof(item.bytes),
+                                              item.generation, HOSTLINK_TX_TIMEOUT_MS));
+        }
+        (void)xSemaphoreGive(s_snapshot_transaction_mutex);
+        if(!send) return;
+    }
+}
+
 /* File I/O and its transaction state belong exclusively to the CDC reader. */
 static void receive_host_display_state(const uint8_t *body, size_t size)
 {
@@ -1030,6 +1137,9 @@ void slashvibe_hostlink_device_frame(const uint8_t *body, size_t size)
         receive_recording_state(body, size);
     } else if(body[0] == SLASHVIBE_HOSTLINK_OPCODE_HOST_PLATFORM) {
         receive_host_platform(body, size);
+    } else if(body[0] == SLASHVIBE_HOSTLINK_OPCODE_PLUGIN_CATALOG ||
+              body[0] == SLASHVIBE_HOSTLINK_OPCODE_PLUGIN_THUMBNAIL) {
+        receive_plugin_frame(body, size);
     } else if(body[0] == 0x29) {
         taskENTER_CRITICAL(&s_session_mux);
         if(port_available_locked()) sv_input_reports_other_result(&s_reports, body, size);
@@ -1058,6 +1168,7 @@ static void hostlink_maintenance_task(void *arg)
         if(ready) {
             retry_pending_navigation();
             send_pending_interaction();
+            send_pending_plugin_events();
         }
     }
 }
@@ -1119,6 +1230,7 @@ void slashvibe_hostlink_init(sv_hostlink_app_config_t config)
             ESP_LOGE(TAG, "Failed to create HostLink snapshot transaction mutex");
         }
     }
+    if(!sv_plugin_store_init()) ESP_LOGE(TAG, "Failed to create the plugin store lock");
     reset_stats();
     slashvibe_hostlink_freshness_init(&s_freshness);
     reset_protocol_session(false);

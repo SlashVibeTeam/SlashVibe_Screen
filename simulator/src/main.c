@@ -27,6 +27,7 @@
 #include "slashvibe_sim_scenarios.h"
 #include "slashvibe_voice_aurora_runtime.h"
 #include "slashvibe_ui_fonts.h"
+#include "plugin_switcher_sim.h"
 
 LV_FONT_DECLARE(space_grotesk_500_20);
 LV_FONT_DECLARE(space_grotesk_500_24);
@@ -76,7 +77,9 @@ typedef struct {
     /* Host session demo: the Mac confirms OPEN after a short round trip. */
     bool host_takeover_pending;
     uint32_t host_takeover_due_ms;
-    uint32_t host_focus_next_ms;
+    /* Plugin switcher and the simulated host that feeds it. */
+    sv_sim_plugin_switcher_t plugin_switcher;
+    sv_sim_plugin_set_t plugin_set;
 } simulator_t;
 
 enum {
@@ -141,6 +144,10 @@ static void render_scenario(simulator_t *simulator)
     const sv_dashboard_render_state_t *state =
         sv_sim_scenario_render_state(&simulator->scenario);
     if(state == NULL) return;
+    sv_sim_plugin_switcher_tick(&simulator->plugin_switcher,
+                                &simulator->scenario.state.workspace,
+                                simulator->scenario.state.focus_task_id,
+                                simulator->now_ms);
     if(simulator->has_rendered_revision &&
        simulator->rendered_revision == state->revision) {
         sv_dashboard_lvgl_tick(simulator->renderer, simulator->now_ms);
@@ -218,7 +225,6 @@ static bool skip_waiting_question(simulator_t *simulator)
 
 enum {
     SIM_HOST_TAKEOVER_MS = 250,
-    SIM_HOST_FOCUS_REPEAT_MS = 200,
 };
 
 static bool host_session_active(const simulator_t *simulator)
@@ -270,11 +276,11 @@ static void update_host_takeover(simulator_t *simulator)
     set_host_session(simulator, true);
 }
 
-static bool move_host_focus(simulator_t *simulator, int8_t direction)
+static bool move_host_focus(simulator_t *simulator, int32_t delta_px)
 {
     if(!host_session_active(simulator) ||
        !sv_detail_interaction_move_host_focus(
-           &simulator->scenario.state.detail_interaction, direction)) return false;
+           &simulator->scenario.state.detail_interaction, delta_px)) return false;
     publish_interaction(simulator);
     return true;
 }
@@ -282,19 +288,28 @@ static bool move_host_focus(simulator_t *simulator, int8_t direction)
 static void update_scroll_hold(simulator_t *simulator)
 {
     if(host_session_active(simulator)) {
-        /* Up/Down scroll the Mac window; on the Screen only the frame moves. */
+        /* Up/Down scroll the Mac window; on the Screen the frame slides for
+         * as long as the key is held, as on the device. */
         const Uint8 *keyboard = SDL_GetKeyboardState(NULL);
         bool up = keyboard[SDL_SCANCODE_UP] != 0;
         bool down = keyboard[SDL_SCANCODE_DOWN] != 0;
         int8_t direction = up == down ? 0 : (down ? 1 : -1);
+        uint32_t elapsed = simulator->now_ms - simulator->scroll_hold_last_ms;
+        simulator->scroll_hold_last_ms = simulator->now_ms;
         if(direction != simulator->scroll_hold_direction) {
             simulator->scroll_hold_direction = direction;
-            if(direction != 0) (void)move_host_focus(simulator, direction);
-            simulator->host_focus_next_ms = simulator->now_ms + SIM_HOST_FOCUS_REPEAT_MS;
-        } else if(direction != 0 &&
-                  (int32_t)(simulator->now_ms - simulator->host_focus_next_ms) >= 0) {
-            (void)move_host_focus(simulator, direction);
-            simulator->host_focus_next_ms = simulator->now_ms + SIM_HOST_FOCUS_REPEAT_MS;
+            simulator->scroll_hold_remainder_ms = 0U;
+            elapsed = 0U;
+        }
+        if(direction != 0) {
+            if(elapsed > SV_DASHBOARD_DETAIL_SCROLL_MAX_FRAME_MS) {
+                elapsed = SV_DASHBOARD_DETAIL_SCROLL_MAX_FRAME_MS;
+            }
+            const uint32_t scaled = elapsed * SV_DETAIL_HOST_FOCUS_SPEED_PX_PER_SEC +
+                                    simulator->scroll_hold_remainder_ms;
+            simulator->scroll_hold_remainder_ms = scaled % 1000U;
+            const int32_t delta = (int32_t)(scaled / 1000U);
+            if(delta != 0) (void)move_host_focus(simulator, direction * delta);
         }
         simulator->scroll_hold_activated = true;
         return;
@@ -576,10 +591,65 @@ static bool key_pressed(const simulator_t *simulator,
         (keyboard[key] != 0 && !simulator->key_was_down[key]);
 }
 
+static void finish_keyboard(simulator_t *simulator, const Uint8 *keyboard)
+{
+    for(size_t index = 0U; index < SDL_NUM_SCANCODES; ++index) {
+        simulator->key_was_down[index] = keyboard[index] != 0;
+        simulator->key_pressed_pending[index] = false;
+    }
+}
+
+/* KEY4 (K or 4) opens the plugin switcher; while it is open, or a plugin
+ * covers the Dashboard, the arrows, Enter (KEY2) and 3 (KEY3) go to it.
+ * O cycles the simulated host's plugin set. Returns true when the keys were
+ * the switcher's. */
+static bool plugin_press(simulator_t *simulator, sv_plugin_switcher_input_t input);
+
+static bool update_plugin_switcher_keyboard(simulator_t *simulator, const Uint8 *keyboard)
+{
+    sv_sim_plugin_switcher_t *plugins = &simulator->plugin_switcher;
+    if(key_pressed(simulator, keyboard, SDL_SCANCODE_O)) {
+        simulator->plugin_set = (sv_sim_plugin_set_t)((simulator->plugin_set + 1) %
+                                                      (SV_SIM_PLUGIN_SET_TWENTY + 1));
+        sv_sim_plugin_switcher_set_plugins(plugins, simulator->plugin_set, simulator->now_ms);
+        return true;
+    }
+    static const struct {
+        SDL_Scancode key;
+        sv_plugin_switcher_input_t input;
+    } keys[] = {
+        {SDL_SCANCODE_K, SV_PLUGIN_SWITCHER_INPUT_KEY4},
+        {SDL_SCANCODE_4, SV_PLUGIN_SWITCHER_INPUT_KEY4},
+        {SDL_SCANCODE_LEFT, SV_PLUGIN_SWITCHER_INPUT_LEFT},
+        {SDL_SCANCODE_RIGHT, SV_PLUGIN_SWITCHER_INPUT_RIGHT},
+        {SDL_SCANCODE_UP, SV_PLUGIN_SWITCHER_INPUT_UP},
+        {SDL_SCANCODE_DOWN, SV_PLUGIN_SWITCHER_INPUT_DOWN},
+        {SDL_SCANCODE_RETURN, SV_PLUGIN_SWITCHER_INPUT_KEY2},
+        {SDL_SCANCODE_3, SV_PLUGIN_SWITCHER_INPUT_KEY3},
+    };
+    const bool covering = plugins->streaming ||
+        sv_dashboard_lvgl_plugin_switcher_flow_covers_screen(&plugins->flow);
+    for(size_t i = 0U; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        if(!key_pressed(simulator, keyboard, keys[i].key)) continue;
+        const bool key4 = keys[i].input == SV_PLUGIN_SWITCHER_INPUT_KEY4;
+        if(!key4 && !covering) continue;
+        if(key4 && !sv_dashboard_lvgl_plugin_switcher_flow_available(&plugins->flow)) {
+            return false;
+        }
+        (void)plugin_press(simulator, keys[i].input);
+        return true;
+    }
+    return covering;
+}
+
 static void update_keyboard(simulator_t *simulator)
 {
     if(simulator == NULL) return;
     const Uint8 *keyboard = SDL_GetKeyboardState(NULL);
+    if(update_plugin_switcher_keyboard(simulator, keyboard)) {
+        finish_keyboard(simulator, keyboard);
+        return;
+    }
     if(key_pressed(simulator, keyboard, SDL_SCANCODE_P)) {
         simulator->paused = !simulator->paused;
     } else if(key_pressed(simulator, keyboard, SDL_SCANCODE_PERIOD) &&
@@ -727,10 +797,7 @@ static void update_keyboard(simulator_t *simulator)
                                         SV_DASHBOARD_NAV_HOLD_REPEAT_MS;
     }
 
-    for(size_t index = 0U; index < SDL_NUM_SCANCODES; ++index) {
-        simulator->key_was_down[index] = keyboard[index] != 0;
-        simulator->key_pressed_pending[index] = false;
-    }
+    finish_keyboard(simulator, keyboard);
 }
 
 static void pump_at(simulator_t *simulator, uint32_t now_ms)
@@ -1722,26 +1789,25 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
     /* 4. The joystick moves the frame on the Screen only. */
     const int32_t bottom_y = lv_obj_get_y(focus->frame.root);
     const int32_t track_before = lv_obj_get_y(detail->track);
-    bool moved = move_host_focus(simulator, -1) && move_host_focus(simulator, -1) &&
-                 move_host_focus(simulator, -1);
+    /* About 0.1 s of hold at the slide speed. */
+    const int32_t step_px = 26;
+    bool moved = move_host_focus(simulator, -3 * step_px);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= lv_obj_get_y(focus->frame.root) < bottom_y &&
              lv_obj_get_y(detail->track) == track_before &&
              capture_frame(simulator, directory, "host-05-up3", 0);
-    moved &= move_host_focus(simulator, 1);
+    moved &= move_host_focus(simulator, step_px);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= capture_frame(simulator, directory, "host-06-down1", 0);
     const sv_detail_interaction_t *interaction =
         &simulator->scenario.state.detail_interaction;
-    while(interaction->host_focus_step > 0U && move_host_focus(simulator, -1)) {}
+    moved &= move_host_focus(simulator, -(int32_t)interaction->host_focus_y);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= lv_obj_get_y(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y &&
              focus->lines_offset == 0 &&
              capture_frame(simulator, directory, "host-07-top", 0);
-    /* Past the top, Up scrolls the outline down one frame step at a time. */
-    const int32_t step_px =
-        SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL / SV_DETAIL_HOST_FOCUS_STEP_COUNT;
-    moved &= move_host_focus(simulator, -1) && move_host_focus(simulator, -1);
+    /* Past the top, Up scrolls the outline down instead. */
+    moved &= move_host_focus(simulator, -2 * step_px);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= lv_obj_get_y(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y &&
              focus->lines_offset == 2 * step_px &&
@@ -1753,12 +1819,12 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
              lv_obj_get_y(detail->track) == track_before &&
              capture_frame(simulator, directory, "host-07-top-scroll", 0);
     /* Down moves the frame back to the bottom, then scrolls to the latest. */
-    moved &= move_host_focus(simulator, 1);
+    moved &= move_host_focus(simulator, step_px);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= lv_obj_get_y(focus->frame.root) ==
                  SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y + step_px &&
              focus->lines_offset == 2 * step_px;
-    for(unsigned i = 0U; i < 20U; ++i) (void)move_host_focus(simulator, 1);
+    moved &= move_host_focus(simulator, SV_DETAIL_HOST_FOCUS_TRAVEL_PX + 4 * step_px);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= lv_obj_get_y(focus->frame.root) == bottom_y && focus->lines_offset == 0 &&
              !move_host_focus(simulator, 1);
@@ -3031,6 +3097,370 @@ static bool check_all_page_motion(simulator_t *simulator, const char *directory)
     return true;
 }
 
+/* ---- plugin switcher capture ------------------------------------------- */
+
+static bool plugin_report(const char *name, bool ok)
+{
+    printf("PLUGIN_SWITCHER %-48s %s\n", name, ok ? "PASS" : "FAIL");
+    return ok;
+}
+
+static bool plugin_press(simulator_t *simulator, sv_plugin_switcher_input_t input)
+{
+    sv_sim_plugin_switcher_t *plugins = &simulator->plugin_switcher;
+    /* KEY4 ends a Mac session first, as RETURN does on a device. */
+    if(input == SV_PLUGIN_SWITCHER_INPUT_KEY4 && host_session_active(simulator) &&
+       sv_dashboard_lvgl_plugin_switcher_flow_available(&plugins->flow)) {
+        set_host_session(simulator, false);
+    }
+    const bool consumed = sv_sim_plugin_switcher_input(plugins, input, simulator->now_ms);
+    if(plugins->session_list_requested) {
+        plugins->session_list_requested = false;
+        if(simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_DETAIL) {
+            (void)apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK);
+        }
+    }
+    return consumed;
+}
+
+static bool plugin_capture(simulator_t *simulator, const char *directory, const char *name,
+                           uint32_t offset_ms)
+{
+    return capture_frame(simulator, directory, name, offset_ms);
+}
+
+static sv_dashboard_lvgl_plugin_switcher_phase_t plugin_phase(const simulator_t *simulator)
+{
+    return sv_dashboard_lvgl_plugin_switcher_phase(&simulator->plugin_switcher.flow.view);
+}
+
+static const sv_plugin_switcher_t *plugin_model(const simulator_t *simulator)
+{
+    return &simulator->plugin_switcher.flow.model;
+}
+
+static bool plugin_focus_is(const simulator_t *simulator, uint32_t id)
+{
+    const sv_plugin_switcher_item_t *item = sv_plugin_switcher_focused(plugin_model(simulator));
+    return item != NULL && item->id == id;
+}
+
+static bool plugin_object_visible(const lv_obj_t *object)
+{
+    return object != NULL && !lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* Settles motion and waits out the simulated host. */
+static void plugin_settle(simulator_t *simulator, uint32_t ms)
+{
+    pump_at(simulator, simulator->now_ms + ms);
+    pump_at(simulator, simulator->now_ms + 1U);
+}
+
+static bool run_plugin_switcher_capture(simulator_t *simulator, const char *directory,
+                                        bool reduced_motion)
+{
+    if(directory == NULL || !sv_sim_capture_prepare_directory(directory)) return false;
+    sv_sim_plugin_switcher_t *plugins = &simulator->plugin_switcher;
+    const sv_dashboard_lvgl_plugin_switcher_t *view = &plugins->flow.view;
+    const uint32_t morph_ms = reduced_motion ? 0U : SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH_MS;
+    bool ok = true;
+
+    reset_simulator(simulator, SV_SIM_SCENARIO_MULTI_TASK);
+    sv_sim_plugin_switcher_set_plugins(plugins, SV_SIM_PLUGIN_SET_NONE, simulator->now_ms);
+    plugin_settle(simulator, 400U);
+    ok &= plugin_report("1 no catalog: KEY4 keeps the old route",
+        !plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4) &&
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN);
+
+    sv_sim_plugin_switcher_set_plugins(plugins, SV_SIM_PLUGIN_SET_FOUR, simulator->now_ms);
+    ok &= plugin_report("2 a catalog makes the switcher available",
+        sv_dashboard_lvgl_plugin_switcher_flow_available(&plugins->flow));
+    /* Cards: Agent Monitor, Lyrics (cannot start), Meeting, Music Player, To-do. */
+    const uint32_t lyrics = sv_sim_plugin_switcher_id_of(plugins, "Lyrics");
+    const uint32_t meeting = sv_sim_plugin_switcher_id_of(plugins, "Meeting");
+    const uint32_t todo = sv_sim_plugin_switcher_id_of(plugins, "To-do");
+
+    /* Open over Agent Monitor: focus on its card in the middle. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_settle(simulator, 20U);
+    ok &= plugin_report("3 KEY4 opens the row on Agent Monitor (event 1, 0)",
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW &&
+        plugin_focus_is(simulator, 0U) &&
+        lv_obj_get_x(view->cards[0].frame) == SV_PLUGIN_SWITCHER_ROW_CENTER_X &&
+        lv_obj_get_width(view->cards[0].frame) == SV_PLUGIN_SWITCHER_ROW_CARD &&
+        plugin_object_visible(view->ring) &&
+        sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_OPENED, 0U));
+    ok &= plugin_report("3b cards are outlined; the focus ring replaces the outline",
+        lv_obj_get_style_border_width(view->cards[2].frame, 0) == 2 &&
+        lv_color_to_u32(lv_obj_get_style_border_color(view->cards[2].frame, 0)) ==
+            lv_color_to_u32(lv_color_hex(SV_DASHBOARD_LVGL_COLOR_MARKER_INACTIVE)) &&
+        lv_obj_get_style_border_width(view->cards[0].frame, 0) == 0);
+    /* The face is the whole 224 x 224 thumbnail, scaled to the card without
+     * cropping more than the last sub-pixel. */
+    lv_point_t pivot = {-1, -1};
+    lv_image_get_pivot(view->cards[2].image, &pivot);
+    const int32_t face_w = (int32_t)lv_image_get_scale(view->cards[2].image) *
+                           (int32_t)SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE / 256;
+    ok &= plugin_report("3c the thumbnail fills the card at scale, not cropped",
+        view->cards[2].serial != 0U && !view->cards[2].name_face &&
+        lv_image_get_inner_align(view->cards[2].image) == LV_IMAGE_ALIGN_TOP_LEFT &&
+        pivot.x == 0 && pivot.y == 0 &&
+        face_w >= SV_PLUGIN_SWITCHER_ROW_CARD && face_w <= SV_PLUGIN_SWITCHER_ROW_CARD + 1);
+    ok &= plugin_capture(simulator, directory, "01-row-open", 0U);
+
+    /* Row slide right, then wrap left past Agent Monitor to the last card. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    const uint32_t slide_t0 = simulator->now_ms;
+    pump_at(simulator, slide_t0 + SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS / 2U);
+    const bool sliding = reduced_motion || view->slide_px != 0;
+    ok &= plugin_capture(simulator, directory, "02-row-slide", SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS / 2U);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    ok &= plugin_report("4 joystick right slides the row to the next card",
+        sliding && view->slide_px == 0 && plugin_focus_is(simulator, lyrics) &&
+        lv_obj_get_x(view->cards[1].frame) == SV_PLUGIN_SWITCHER_ROW_CENTER_X);
+    ok &= plugin_capture(simulator, directory, "02-row-slide", SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    ok &= plugin_report("5 row wraps from the first card to the last",
+        plugin_focus_is(simulator, todo) &&
+        lv_obj_get_x(view->cards[0].frame) ==
+            SV_PLUGIN_SWITCHER_ROW_CENTER_X + SV_PLUGIN_SWITCHER_ROW_PITCH);
+    ok &= plugin_capture(simulator, directory, "03-row-wrap", 0U);
+    ok &= plugin_report("6 Up and Down do nothing in the row",
+        plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_UP) &&
+        plugin_focus_is(simulator, todo));
+
+    /* A plugin that cannot start: red name, dim face, Can't start beside it. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    ok &= plugin_report("7 Can't start beside the focused Lyrics card",
+        plugin_focus_is(simulator, lyrics) && plugin_object_visible(view->status) &&
+        view->cards[1].dimmed && view->cards[1].name_face &&
+        strcmp(lv_label_get_text(view->status), "Can\xE2\x80\x99t start") == 0);
+    ok &= plugin_capture(simulator, directory, "04-row-cannot-start", 0U);
+
+    /* KEY4: morph into the overview, focus unchanged. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    const uint32_t morph_t0 = simulator->now_ms;
+    bool morph = true;
+    if(!reduced_motion) {
+        pump_at(simulator, morph_t0 + morph_ms / 2U);
+        morph = plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH &&
+                !plugin_object_visible(view->cards[1].label) &&
+                lv_obj_get_width(view->cards[1].frame) < SV_PLUGIN_SWITCHER_ROW_CARD &&
+                lv_obj_get_width(view->cards[1].frame) > SV_PLUGIN_SWITCHER_GRID_CARD;
+        ok &= plugin_capture(simulator, directory, "05-morph", morph_ms / 2U);
+        morph &= !plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT) ||
+                 plugin_focus_is(simulator, lyrics);
+    }
+    pump_at(simulator, morph_t0 + morph_ms);
+    morph &= plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_GRID &&
+             plugin_focus_is(simulator, lyrics) &&
+             lv_obj_get_width(view->cards[1].frame) == SV_PLUGIN_SWITCHER_GRID_CARD &&
+             lv_obj_get_x(view->cards[1].frame) ==
+                 SV_PLUGIN_SWITCHER_GRID_X + 1 * SV_PLUGIN_SWITCHER_GRID_PITCH_X &&
+             plugin_object_visible(view->cards[1].label) &&
+             (int32_t)lv_image_get_scale(view->cards[2].image) *
+                 (int32_t)SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE / 256 ==
+                 SV_PLUGIN_SWITCHER_GRID_CARD &&
+             lv_obj_get_style_clip_corner(view->cards[2].frame, 0) &&
+             !plugin_object_visible(view->track) &&
+             sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_OPENED, 0U);
+    ok &= plugin_report(reduced_motion ? "8 KEY4 enters the overview (no motion)" :
+                                         "8 KEY4 morphs into the overview, focus kept", morph);
+    ok &= plugin_capture(simulator, directory, "05-morph", morph_ms);
+
+    /* Overview edges do not wrap. */
+    for(unsigned i = 0U; i < 4U; ++i) plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    const bool right_edge = plugin_focus_is(simulator, todo);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_DOWN);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_UP);
+    ok &= plugin_report("9 overview stops at the edges",
+        right_edge && plugin_focus_is(simulator, todo));
+    ok &= plugin_report("9b overview: Lyrics keeps a dimmed outline, To-do a ring",
+        lv_obj_get_style_border_width(view->cards[1].frame, 0) == 2 &&
+        view->cards[1].dimmed &&
+        lv_color_to_u32(lv_obj_get_style_border_color(view->cards[1].frame, 0)) !=
+            lv_color_to_u32(lv_obj_get_style_border_color(view->cards[2].frame, 0)) &&
+        lv_obj_get_style_border_width(view->cards[4].frame, 0) == 0);
+    plugin_settle(simulator, 20U);
+    ok &= plugin_capture(simulator, directory, "06-grid", 0U);
+
+    /* KEY4 back to the row, focus kept; KEY3 closes to Agent Monitor. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_settle(simulator, morph_ms + 20U);
+    ok &= plugin_report("10 KEY4 returns to the row, focus kept",
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW &&
+        plugin_focus_is(simulator, todo) &&
+        lv_obj_get_x(view->cards[4].frame) == SV_PLUGIN_SWITCHER_ROW_CENTER_X);
+    ok &= plugin_capture(simulator, directory, "07-row-back", 0U);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY3);
+    plugin_settle(simulator, 20U);
+    ok &= plugin_report("11 KEY3 closes to the page it opened on (event 2, 0)",
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN &&
+        !plugins->streaming &&
+        simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_LIST &&
+        sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_CLOSED, 0U));
+    ok &= plugin_capture(simulator, directory, "08-closed", 0U);
+
+    /* KEY2 enters a plugin: the switcher holds until the host streams. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY2);
+    plugin_settle(simulator, 20U);
+    const bool held = plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HOLD &&
+        sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_SELECTED,
+                                          meeting);
+    plugin_settle(simulator, SV_SIM_PLUGIN_STREAM_DELAY_MS);
+    ok &= plugin_report("12 KEY2 enters Meeting (event 3); its stream replaces the hold",
+        held && plugins->streaming && plugins->streaming_id == meeting &&
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN);
+    ok &= plugin_capture(simulator, directory, "09-enter-plugin", 0U);
+
+    /* KEY4 over the streamed plugin opens on its card; KEY3 goes back to it. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_settle(simulator, 20U);
+    ok &= plugin_report("13 KEY4 over a plugin opens on its card (event 1)",
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW &&
+        plugin_focus_is(simulator, meeting) && !plugins->streaming &&
+        sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_OPENED,
+                                          meeting));
+    ok &= plugin_capture(simulator, directory, "10-open-over-plugin", 0U);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY3);
+    const bool closed_to_plugin =
+        sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_CLOSED, meeting) &&
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HOLD;
+    plugin_settle(simulator, SV_SIM_PLUGIN_STREAM_DELAY_MS + 20U);
+    ok &= plugin_report("14 KEY3 returns to the plugin it opened over (event 2)",
+        plugins->streaming && plugins->streaming_id == meeting &&
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN &&
+        closed_to_plugin);
+
+    /* KEY2 on a plugin that cannot start shows its page. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY2);
+    plugin_settle(simulator, SV_SIM_PLUGIN_STREAM_DELAY_MS + 20U);
+    ok &= plugin_report("15 KEY2 on Lyrics shows its Can't start page",
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_PAGE &&
+        plugin_object_visible(view->page) && !plugins->streaming &&
+        strcmp(lv_label_get_text(view->page_title), "Lyrics") == 0 &&
+        sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_SELECTED, lyrics));
+    ok &= plugin_capture(simulator, directory, "11-cannot-start-page", 0U);
+
+    /* From the page, KEY4 opens on Lyrics; KEY2 on Agent Monitor shows the list. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    const bool from_page = plugin_focus_is(simulator, lyrics) &&
+        sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_OPENED, lyrics);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    const bool on_agent = plugin_focus_is(simulator, 0U);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY2);
+    plugin_settle(simulator, 400U);
+    ok &= plugin_report("16 KEY2 on Agent Monitor returns to the session list",
+        from_page && on_agent &&
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN &&
+        simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_LIST &&
+        sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_SELECTED, 0U));
+    ok &= plugin_capture(simulator, directory, "12-agent-monitor", 0U);
+
+    /* KEY4 from a Mac session ends the session and opens the row. */
+    if(apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_OPEN_DETAIL)) {
+        set_host_session(simulator, true);
+        plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+        ok &= plugin_report("17 KEY4 during Mac control ends it and opens the row",
+            !host_session_active(simulator) &&
+            plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW);
+        plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY3);
+        plugin_settle(simulator, 400U);
+        ok &= plugin_report("18 KEY3 then shows the same Detail",
+            simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_DETAIL &&
+            plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN);
+        (void)apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK);
+        plugin_settle(simulator, 600U);
+    } else {
+        ok &= plugin_report("17 open Detail for the Mac session check", false);
+    }
+
+    /* One plugin: two cards, no wrap. */
+    sv_sim_plugin_switcher_set_plugins(plugins, SV_SIM_PLUGIN_SET_ONE, simulator->now_ms);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    ok &= plugin_report("19 one plugin: two cards, the row does not wrap",
+        plugin_model(simulator)->count == 2U && plugin_focus_is(simulator, 0U));
+    ok &= plugin_capture(simulator, directory, "13-row-one-plugin", 0U);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY3);
+
+    /* Twenty plugins: the overview scrolls a row past the third. */
+    sv_sim_plugin_switcher_set_plugins(plugins, SV_SIM_PLUGIN_SET_TWENTY, simulator->now_ms);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_settle(simulator, 20U);
+    ok &= plugin_capture(simulator, directory, "14-row-twenty", 0U);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_settle(simulator, morph_ms + 20U);
+    const bool bar = plugin_object_visible(view->track) &&
+        lv_obj_get_y(view->thumb) == 0;
+    ok &= plugin_capture(simulator, directory, "15-grid-twenty", 0U);
+    for(unsigned i = 0U; i < 3U; ++i) plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_DOWN);
+    plugin_settle(simulator, 20U);
+    ok &= plugin_report("20 >15 cards: scrollbar; Down on row 3 scrolls a row",
+        bar && plugin_model(simulator)->first_row == 1U && plugin_model(simulator)->focus == 15U &&
+        lv_obj_get_y(view->thumb) > 0 &&
+        lv_obj_get_y(view->cards[15].frame) ==
+            SV_PLUGIN_SWITCHER_GRID_Y + 2 * SV_PLUGIN_SWITCHER_GRID_PITCH_Y);
+    ok &= plugin_capture(simulator, directory, "16-grid-scrolled", 0U);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY3);
+    plugin_settle(simulator, 20U);
+
+    /* The host never streams: back to Agent Monitor after the wait. */
+    sv_sim_plugin_switcher_set_plugins(plugins, SV_SIM_PLUGIN_SET_FOUR, simulator->now_ms);
+    plugins->host_streams = false;
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY2);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_STREAM_WAIT_MS - 100U);
+    const bool still_held = plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HOLD;
+    plugin_settle(simulator, 200U);
+    ok &= plugin_report("21 no stream within 1500 ms: Agent Monitor shows",
+        still_held && plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN);
+    plugins->host_streams = true;
+
+    /* The page's plugin is disabled: Agent Monitor shows. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY2);
+    const bool page = plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_PAGE;
+    sv_sim_plugin_switcher_remove(plugins, lyrics, simulator->now_ms);
+    plugin_settle(simulator, 20U);
+    ok &= plugin_report("22 the page's plugin leaves the catalog: Agent Monitor",
+        page && plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN);
+
+    /* Disconnect while open closes everything; KEY4 then keeps the old route. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    sv_sim_plugin_switcher_set_plugins(plugins, SV_SIM_PLUGIN_SET_NONE, simulator->now_ms);
+    plugin_settle(simulator, 20U);
+    ok &= plugin_report("23 catalog withdrawn while open: switcher closes",
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN &&
+        !plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4));
+    sv_sim_plugin_switcher_set_plugins(plugins, SV_SIM_PLUGIN_SET_FOUR, simulator->now_ms);
+    printf("PLUGIN_SWITCHER result %s\n", ok ? "PASS" : "FAIL");
+    return ok;
+}
+
 static void usage(FILE *stream, const char *program)
 {
     fprintf(stream,
@@ -3040,6 +3470,7 @@ static void usage(FILE *stream, const char *program)
             "[--capture-motion-reference-dir PATH] "
             "[--capture-waiting-flow-dir PATH] "
             "[--capture-host-focus-dir PATH] "
+            "[--capture-plugin-switcher-dir PATH] "
             "[--capture-copy-dir PATH] "
             "[--capture-token-roll-dir PATH] [--capture-voice-beam-dir PATH] [--motion-demo] [--segment1-demo] [--segment1-manual] [--capture-segment1-dir PATH] [--check-segment1] [--reduced-motion]\n",
             program);
@@ -3109,6 +3540,7 @@ int main(int argc, char **argv)
     const char *capture_motion_reference_directory = NULL;
     const char *capture_waiting_flow_directory = NULL;
     const char *capture_host_focus_directory = NULL;
+    const char *capture_plugin_switcher_directory = NULL;
     const char *capture_copy_directory = NULL;
     const char *capture_token_roll_directory = NULL;
     const char *capture_voice_beam_directory = NULL;
@@ -3154,6 +3586,8 @@ int main(int argc, char **argv)
             capture_copy_directory = argv[++i];
         } else if(strcmp(argv[i], "--capture-host-focus-dir") == 0 && i + 1 < argc) {
             capture_host_focus_directory = argv[++i];
+        } else if(strcmp(argv[i], "--capture-plugin-switcher-dir") == 0 && i + 1 < argc) {
+            capture_plugin_switcher_directory = argv[++i];
         } else if(strcmp(argv[i], "--capture-waiting-flow-dir") == 0 &&
                   i + 1 < argc) {
             capture_waiting_flow_directory = argv[++i];
@@ -3187,6 +3621,7 @@ int main(int argc, char **argv)
         (capture_motion_reference_directory != NULL) +
         (capture_waiting_flow_directory != NULL) +
         (capture_host_focus_directory != NULL) + (capture_copy_directory != NULL) +
+        (capture_plugin_switcher_directory != NULL) +
         (capture_token_roll_directory != NULL) + (capture_voice_beam_directory != NULL);
     if(capture_mode_count > 1U || (motion_demo && capture_mode_count > 0U) ||
        ((segment1_manual || segment1_demo || segment1_check || segment1_capture != NULL) && (motion_demo || capture_mode_count > 0U)) ||
@@ -3249,6 +3684,11 @@ int main(int argc, char **argv)
                                renderer_storage_size,
                                lv_screen_active(),
                                &config)) return 1;
+    if(!sv_sim_plugin_switcher_create(&simulator.plugin_switcher, lv_screen_active(),
+                                      reduced_motion)) return 1;
+    simulator.plugin_set = SV_SIM_PLUGIN_SET_FOUR;
+    sv_sim_plugin_switcher_set_plugins(&simulator.plugin_switcher, simulator.plugin_set,
+                                       simulator.now_ms);
     slashvibe_voice_aurora_runtime_prepare(simulator.now_ms);
     const sv_system_boot_config_t boot_config = {.reduced_motion = reduced_motion};
     if(!sv_system_boot_init(&simulator.boot,
@@ -3425,6 +3865,7 @@ int main(int argc, char **argv)
        capture_motion_reference_directory != NULL ||
        capture_waiting_flow_directory != NULL ||
        capture_host_focus_directory != NULL ||
+       capture_plugin_switcher_directory != NULL ||
        capture_copy_directory != NULL ||
        capture_token_roll_directory != NULL || capture_voice_beam_directory != NULL) {
         bool captured = capture_ota_directory != NULL ?
@@ -3437,6 +3878,9 @@ int main(int argc, char **argv)
             run_copy_capture(&simulator, capture_copy_directory) :
             capture_host_focus_directory != NULL ?
             run_host_focus_capture(&simulator, capture_host_focus_directory) :
+            capture_plugin_switcher_directory != NULL ?
+            run_plugin_switcher_capture(&simulator, capture_plugin_switcher_directory,
+                                        reduced_motion) :
             capture_waiting_flow_directory != NULL ?
             run_waiting_flow_capture(
                 &simulator, capture_waiting_flow_directory) :

@@ -574,36 +574,38 @@ void sv_detail_interaction_set_host_session(sv_detail_interaction_t *state,
 {
     if(state == NULL) return;
     if(active && !state->host_session_active) {
-        state->host_focus_step = SV_DETAIL_HOST_FOCUS_STEP_COUNT;
+        state->host_focus_y = SV_DETAIL_HOST_FOCUS_TRAVEL_PX;
         state->host_focus_scroll = 0U;
     }
     state->host_session_active = active;
 }
 
 bool sv_detail_interaction_move_host_focus(sv_detail_interaction_t *state,
-                                           int8_t direction)
+                                           int32_t delta_px)
 {
-    if(state == NULL || !state->host_session_active || direction == 0) {
+    if(state == NULL || !state->host_session_active || delta_px == 0) {
         return false;
     }
-    /* The frame moves first. At the top, Up scrolls older content into the
-     * outline; at the bottom, Down scrolls back to the latest content. */
-    if(direction < 0) {
-        if(state->host_focus_step > 0U) {
-            --state->host_focus_step;
-        } else if(state->host_focus_scroll < UINT16_MAX) {
-            ++state->host_focus_scroll;
-        } else {
-            return false;
-        }
+    int32_t y = state->host_focus_y;
+    int32_t scroll = state->host_focus_scroll;
+    if(delta_px < 0) {
+        /* The frame rises first; what is left scrolls older lines in. */
+        int32_t rest = -delta_px;
+        const int32_t frame = rest < y ? rest : y;
+        y -= frame;
+        rest -= frame;
+        scroll = scroll + rest > UINT16_MAX ? UINT16_MAX : scroll + rest;
     } else {
-        if(state->host_focus_step < SV_DETAIL_HOST_FOCUS_STEP_COUNT) {
-            ++state->host_focus_step;
-        } else if(state->host_focus_scroll > 0U) {
-            --state->host_focus_scroll;
-        } else {
-            return false;
-        }
+        /* The frame returns to the bottom first, then scrolls to the latest. */
+        int32_t rest = delta_px;
+        const int32_t room = SV_DETAIL_HOST_FOCUS_TRAVEL_PX - y;
+        const int32_t frame = rest < room ? rest : room;
+        y += frame;
+        rest -= frame;
+        scroll = rest < scroll ? scroll - rest : 0;
     }
+    if(y == state->host_focus_y && scroll == state->host_focus_scroll) return false;
+    state->host_focus_y = (uint16_t)y;
+    state->host_focus_scroll = (uint16_t)scroll;
     return true;
 }

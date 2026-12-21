@@ -1391,6 +1391,10 @@ static void sync_scrollbar_with_host_focus(sv_dashboard_lvgl_detail_page_t *page
     }
 }
 
+_Static_assert((int)SV_DETAIL_HOST_FOCUS_TRAVEL_PX ==
+               (int)SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL,
+               "Host focus travel differs between the interaction and the widget");
+
 static void step_host_focus(sv_dashboard_lvgl_detail_page_t *page,
                             uint32_t now_ms)
 {
@@ -1409,9 +1413,8 @@ static void sync_host_focus(sv_dashboard_lvgl_detail_page_t *page,
     sv_dashboard_lvgl_host_focus_t *focus = &page->host_focus;
     sv_dashboard_lvgl_host_focus_set_color(
         focus, lv_color_hex(sv_dashboard_lvgl_host_focus_color_rgb(task->state)));
-    sv_dashboard_lvgl_host_focus_set_step(
-        focus, interaction->host_focus_step, SV_DETAIL_HOST_FOCUS_STEP_COUNT,
-        interaction->host_focus_scroll);
+    sv_dashboard_lvgl_host_focus_set_position(
+        focus, interaction->host_focus_y, interaction->host_focus_scroll);
     if(interaction->host_session_active !=
        sv_dashboard_lvgl_host_focus_is_active(focus)) {
         lv_obj_update_layout(page->scrollbar.thumb);

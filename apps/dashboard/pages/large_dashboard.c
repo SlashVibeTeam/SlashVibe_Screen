@@ -38,11 +38,9 @@ static sv_dashboard_joystick_hold_t s_joystick_hold;
 static bool s_core_ready;
 static bool s_remote_requires_center;
 enum { WAITING_RESULT_TIMEOUT_MS = 8000 };
-/* A held direction moves the Host focus frame at this rate once the local
- * hold delay has passed, so a short push moves it one step. */
-enum { HOST_FOCUS_REPEAT_MS = 200 };
-static uint32_t s_host_focus_moved_ms;
-static uint32_t s_host_focus_pushed_ms;
+/* Time integration for the Host focus slide while a direction is held. */
+static uint32_t s_host_focus_last_ms;
+static uint32_t s_host_focus_remainder;
 static uint32_t s_submission_sequence;
 static uint32_t s_submission_started_ms;
 static sv_local_navigation_snapshot_t s_local_navigation;
@@ -755,36 +753,38 @@ static void sync_host_platform(void)
     (void)present_and_execute();
 }
 
-/* Demo-only: while the Mac scrolls its window, the frame follows the
- * joystick on the Screen. No Mac scroll position is read. */
-static bool move_host_focus(int8_t direction, bool edge)
+/* Demo-only: while the Mac scrolls its window, a held Up or Down slides the
+ * frame at a constant speed. The joystick reports edges only, so the tick
+ * integrates the time a vertical direction stays held. No Mac scroll
+ * position is read. */
+static void slide_host_focus(void)
 {
-    if(!s_core_ready || !open_detail_requested() ||
-       !s_state->detail_interaction.host_session_active) return false;
     const uint32_t now = lv_tick_get();
-    if(edge) s_host_focus_pushed_ms = now;
-    if(!edge && (now - s_host_focus_moved_ms) < HOST_FOCUS_REPEAT_MS) return false;
-    if(!sv_detail_interaction_move_host_focus(&s_state->detail_interaction, direction)) {
-        return false;
+    uint32_t held = 0U;
+    if(s_core_ready && s_last_joystick_sample_key != 0U && !s_remote_requires_center &&
+       s_state->detail_interaction.host_session_active && remote_browsing_requested()) {
+        held = sv_dashboard_input_map_key(&s_dashboard.joystick_mapping,
+                                          s_last_joystick_sample_key);
     }
-    s_host_focus_moved_ms = now;
+    uint32_t elapsed = now - s_host_focus_last_ms;
+    s_host_focus_last_ms = now;
+    if(held != LV_KEY_UP && held != LV_KEY_DOWN) {
+        s_host_focus_remainder = 0U;
+        return;
+    }
+    if(elapsed > SV_DASHBOARD_DETAIL_SCROLL_MAX_FRAME_MS) {
+        elapsed = SV_DASHBOARD_DETAIL_SCROLL_MAX_FRAME_MS;
+    }
+    const uint32_t scaled = elapsed * SV_DETAIL_HOST_FOCUS_SPEED_PX_PER_SEC +
+                            s_host_focus_remainder;
+    s_host_focus_remainder = scaled % 1000U;
+    const int32_t delta = (int32_t)(scaled / 1000U);
+    if(delta == 0 || !sv_detail_interaction_move_host_focus(
+           &s_state->detail_interaction, held == LV_KEY_UP ? -delta : delta)) {
+        return;
+    }
     if(!++s_state->revision) ++s_state->revision;
-    return present_and_execute();
-}
-
-/* The joystick reports edges only. While the Mac owns it, keep moving the
- * frame for as long as a vertical direction stays held. */
-static void repeat_host_focus(void)
-{
-    const uint32_t now_ms = lv_tick_get();
-    if(!remote_browsing_requested() || s_remote_requires_center ||
-       s_last_joystick_sample_key == 0U ||
-       (now_ms - s_host_focus_pushed_ms) < SV_DASHBOARD_NAV_HOLD_DELAY_MS) return;
-    const uint32_t held = sv_dashboard_input_map_key(
-        &s_dashboard.joystick_mapping, s_last_joystick_sample_key);
-    if(held == LV_KEY_UP || held == LV_KEY_DOWN) {
-        (void)move_host_focus(held == LV_KEY_UP ? -1 : 1, false);
-    }
+    (void)present_and_execute();
 }
 
 void large_dashboard_tick(uint32_t now_ms)
@@ -819,7 +819,7 @@ void large_dashboard_tick(uint32_t now_ms)
         (void)apply_action(&tick);
     }
     if(remote_browsing_requested() && !local_vertical_allowed()) sv_dashboard_joystick_hold_stop(&s_joystick_hold);
-    repeat_host_focus();
+    slide_host_focus();
 #if CONFIG_SLASHVIBE_VOICE_AURORA_ENABLE
     slashvibe_voice_aurora_runtime_tick(now_ms);
 #endif
@@ -882,6 +882,15 @@ void large_dashboard_stop_animations(void)
 
     sv_dashboard_joystick_hold_stop(&s_joystick_hold);
     sv_dashboard_ui_executor_stop_animations(&s_ui_executor);
+}
+
+bool large_dashboard_get_workspace(const sv_app_workspace_t **out_workspace,
+                                   uint64_t *out_focus_task_id)
+{
+    if(!s_core_ready || out_workspace == NULL || out_focus_task_id == NULL) return false;
+    *out_workspace = &s_state->workspace;
+    *out_focus_task_id = s_state->focus_task_id;
+    return true;
 }
 
 void large_dashboard_set_page(large_dashboard_page_t page)
@@ -1121,10 +1130,7 @@ static bool large_dashboard_handle_logical_key(uint32_t key)
 {
     sync_other_dictation();
     if(!s_core_ready) return false;
-    if((key == LV_KEY_UP || key == LV_KEY_DOWN) && !local_vertical_allowed()) {
-        (void)move_host_focus(key == LV_KEY_UP ? -1 : 1, true);
-        return true;
-    }
+    if((key == LV_KEY_UP || key == LV_KEY_DOWN) && !local_vertical_allowed()) return true;
     note_user_activity(lv_tick_get());
     if(open_detail_requested()) {
         if(key == LV_KEY_LEFT || key == LV_KEY_ESC) {
@@ -1282,10 +1288,6 @@ bool large_dashboard_start_joystick_hold_at(uint32_t physical_key, uint32_t samp
      * an edge. Replaying RIGHT would issue OpenHostSession every 200 ms. */
     if(same_direction && logical_key != LV_KEY_UP && logical_key != LV_KEY_DOWN)
         return true;
-    if(remote_browsing_requested() &&
-       (logical_key == LV_KEY_UP || logical_key == LV_KEY_DOWN)) {
-        (void)move_host_focus(logical_key == LV_KEY_UP ? -1 : 1, !same_direction);
-    }
     if(remote_browsing_requested()) {
         if(!local_allowed) sv_dashboard_joystick_hold_stop(&s_joystick_hold);
         if(logical_key == LV_KEY_UP || logical_key == LV_KEY_DOWN) {

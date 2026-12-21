@@ -60,6 +60,7 @@ set(app_sources
     "${CMAKE_CURRENT_LIST_DIR}/commands/slashvibe_ui_command_input.c"
     "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_voice_aurora_runtime.c"
     "${CMAKE_CURRENT_LIST_DIR}/pages/large_dashboard.c"
+    "${CMAKE_CURRENT_LIST_DIR}/pages/slashvibe_plugin_switcher_runtime.c"
     "${CMAKE_CURRENT_LIST_DIR}/assets/generated/slashvibe_img_check_24.c"
     "${CMAKE_CURRENT_LIST_DIR}/assets/generated/slashvibe_img_icon_hook.c"
     "${CMAKE_CURRENT_LIST_DIR}/assets/generated/slashvibe_img_icon_mic.c"

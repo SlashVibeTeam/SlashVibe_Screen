@@ -42,6 +42,9 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
 - Run `sh tests/host/controller_dock/run.sh` to verify the controller dock
   state (unknown during POGO power faults and enumeration grace) and the
   `TX/status.dock.*` read and event bodies.
+- Run `sh tests/host/plugin_switcher/run.sh` to verify plugin-switcher-v1:
+  the 0x2C catalog and its rejections, 0x2D thumbnail assembly and
+  abandonment, the 0x2E event bytes, and the row and overview model.
 
 ## Maintainer checks
 
