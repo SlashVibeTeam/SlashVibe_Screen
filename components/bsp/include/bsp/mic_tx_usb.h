@@ -180,6 +180,24 @@ void slashvibe_tx_usb_runtime_set_ota_status_callback(
 void slashvibe_tx_usb_runtime_get_status(
     slashvibe_tx_usb_runtime_status_t *status);
 
+/* Whether the controller (TX) sits on the dock, judged from the passive USB
+ * host device count. UNKNOWN while POGO power is off, faulted, cooling down
+ * or settling, before the first enumeration grace has passed, and on builds
+ * without the TX USB runtime. A docked TX that fails to enumerate reads as
+ * UNDOCKED. Never activates the TX maintenance runtime. */
+typedef enum {
+    SLASHVIBE_TX_USB_DOCK_UNKNOWN = 0,
+    SLASHVIBE_TX_USB_DOCK_UNDOCKED,
+    SLASHVIBE_TX_USB_DOCK_DOCKED,
+} slashvibe_tx_usb_dock_state_t;
+
+typedef struct {
+    slashvibe_tx_usb_dock_state_t state;
+    uint32_t changed_ms; /* esp_timer ms when state last changed; 0 = since boot */
+} slashvibe_tx_usb_dock_t;
+
+void slashvibe_tx_usb_runtime_get_dock(slashvibe_tx_usb_dock_t *out);
+
 #ifdef __cplusplus
 }
 #endif

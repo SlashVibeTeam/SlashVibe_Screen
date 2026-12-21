@@ -1,4 +1,5 @@
 #include "bsp/mic_tx_usb.h"
+#include "mic_tx_usb_dock.h"
 #include "slashvibe_mic_ota_timeouts.h"
 
 #include <stdatomic.h>
@@ -118,6 +119,7 @@ static atomic_bool s_close_pending;
 static atomic_bool s_activated;
 static atomic_bool s_stop_requested;
 static uint32_t s_power_ready_since_ms;
+static slashvibe_tx_usb_dock_tracker_t s_dock;
 static bool s_logical_disconnect_applied;
 static slashvibe_tx_usb_ota_status_cb_t s_ota_status_callback;
 static void *s_ota_status_context;
@@ -704,6 +706,8 @@ static void worker(void *context)
             power.fault_active || power.fault_latched);
         s_status.session = s_session.status;
         const bool has_device = s_cdc != NULL;
+        (void)slashvibe_tx_usb_dock_update(&s_dock, ready,
+            s_status.usb_device_present, now_ms);
         portEXIT_CRITICAL(&s_lock);
         if (!ready && has_device) {
             request_close();
@@ -1307,6 +1311,14 @@ void slashvibe_tx_usb_runtime_get_status(
     portEXIT_CRITICAL(&s_lock);
 }
 
+void slashvibe_tx_usb_runtime_get_dock(slashvibe_tx_usb_dock_t *out)
+{
+    if (out == NULL) return;
+    portENTER_CRITICAL(&s_lock);
+    *out = s_dock.dock;
+    portEXIT_CRITICAL(&s_lock);
+}
+
 void slashvibe_tx_usb_runtime_get_diag(slashvibe_tx_usb_diag_summary_t *out)
 {
     if (out == NULL) return;
@@ -1468,6 +1480,12 @@ void slashvibe_tx_usb_runtime_get_status(
     memset(status, 0, sizeof(*status));
     status->usb_device_speed = UINT8_MAX;
     status->session.state = SLASHVIBE_TX_USB_STATE_DISABLED;
+}
+
+void slashvibe_tx_usb_runtime_get_dock(slashvibe_tx_usb_dock_t *out)
+{
+    if (out == NULL) return;
+    *out = (slashvibe_tx_usb_dock_t){.state = SLASHVIBE_TX_USB_DOCK_UNKNOWN};
 }
 
 #endif

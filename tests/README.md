@@ -38,6 +38,9 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
 - Run `sh tests/host/host_platform/run.sh` to verify that 0x2B
   host-platform-v1 accepts macOS and Windows frames and rejects wrong
   lengths, versions, reserved bytes, and platform values.
+- Run `sh tests/host/controller_dock/run.sh` to verify the controller dock
+  state (unknown during POGO power faults and enumeration grace) and the
+  `TX/status.dock.*` read and event bodies.
 
 ## Maintainer checks
 
