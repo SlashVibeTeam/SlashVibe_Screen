@@ -28,7 +28,8 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
 - The host suite compiles and runs the [USB speaker ring test](../components/usb_device_uac/tests/speaker_ring_test.c)
   for overflow, wraparound and partial reads. With the ESP-IDF Python
   environment active, run `python components/usb_device_uac/tests/v6_audio_descriptors.py .build/idf-v5.5.4-real-v6/lvgl_demo_v9.elf`
-  to validate the linked full-speed and high-speed USB audio descriptors.
+  to validate the linked full-speed and high-speed USB audio descriptors,
+  including the SV Mic Feature Unit master mute control.
 - Run `sh tests/host/recording_cues/run.sh` to verify dictation-round
   deduplication on address 1 and PCM worker behavior during microphone
   activity, output contention, OTA, and generation changes.

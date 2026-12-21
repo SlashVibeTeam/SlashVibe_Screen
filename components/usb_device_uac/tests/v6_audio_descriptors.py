@@ -48,6 +48,12 @@ def check_configuration(raw, high_speed):
     terminals = {d[3]: d[7 if d[2] == 2 else 8] for d in ac if d[2] in (2, 3)}
     assert terminals == {0x01: 0x05, 0x03: 0x05, 0x11: 0x04, 0x13: 0x04}
 
+    # The mic Feature Unit declares a read-write master mute and no channel controls.
+    mic_unit, = [d for d in ac if d[2] == 0x06 and d[3] == 0x12]
+    controls = mic_unit[5:-1]
+    assert len(controls) >= 8 and len(controls) % 4 == 0
+    assert controls[:4] == bytes((0x03, 0x00, 0x00, 0x00)) and not any(controls[4:])
+
     def check_stream(interface, terminal, endpoints):
         assert interfaces[(interface, 0)] == []
         stream = interfaces[(interface, 1)]
@@ -68,4 +74,5 @@ if __name__ == "__main__":
         elf = ELFFile(firmware)
         check_configuration(symbol_bytes(elf, "usb_fs_configuration_descriptor"), False)
         check_configuration(symbol_bytes(elf, "usb_hs_configuration_descriptor"), True)
-    print("V6 UAC2: FS and HS clock routing, PCM formats and endpoint limits passed")
+    print("V6 UAC2: FS and HS clock routing, mic mute control, PCM formats and "
+          "endpoint limits passed")

@@ -449,7 +449,8 @@ static bool mic_feature_unit_get_request(uint8_t rhport, audio_control_request_t
     TU_VERIFY(request->bChannelNumber == 0 && request->bControlSelector == AUDIO_FU_CTRL_MUTE &&
               request->bRequest == AUDIO_CS_REQ_CUR);
     audio_control_cur_1_t mute = {.bCur = uac_device_mic_muted() ? 1 : 0};
-    return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request,
+    return tud_audio_buffer_and_schedule_control_xfer(rhport,
+                                                      (tusb_control_request_t const *)request,
                                                       &mute, sizeof(mute));
 }
 
@@ -533,7 +534,6 @@ static bool tud_audio_feature_unit_set_request(uint8_t rhport, audio_control_req
         return false;
     }
 }
-
 #endif
 
 //--------------------------------------------------------------------+
@@ -559,10 +559,9 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
         return mic_feature_unit_get_request(rhport, request);
     }
 #endif
-    {
-        TU_LOG1("Get request not handled, entity = %d, selector = %d, request = %d\r\n",
-                request->bEntityID, request->bControlSelector, request->bRequest);
-    }
+    TU_LOG1("Get request not handled, entity = %d, selector = %d, request = %d\r\n",
+            request->bEntityID, request->bControlSelector, request->bRequest);
+
     return false;
 }
 
