@@ -71,7 +71,7 @@ Example for Windows: `2B 01 02 00 00`.
 - Without a valid `2B`, Screen names the Mac. This keeps older hosts unchanged.
 - Screen uses it for the Waiting hints `Right to open on …`, `Completing on …` and `Check on …` and the `Open on …` title. Text sent by the host is not rewritten; the host sends its own platform wording.
 
-Compatibility: firmware without this message, including the App-pinned `ccd1565e` and main `713f3dc`, drops unknown address-1 types in `slashvibe_hostlink_device_frame` without a reply, so the host can send `2B` unconditionally. Do not append the platform to `01`; older firmware accepts only a 9 B bind. Host-side sending is pending in the SlashVibe APP repository. [HostLink receiver](../../components/sv_hostlink/src/session/slashvibe_hostlink.c)
+Compatibility: firmware without this message, including `ccd1565e` and main `713f3dc`, drops unknown address-1 types in `slashvibe_hostlink_device_frame` without a reply, so the host can send `2B` unconditionally. Do not append the platform to `01`; older firmware accepts only a 9 B bind. [HostLink receiver](../../components/sv_hostlink/src/session/slashvibe_hostlink.c)
 
 ### Interaction actions and results
 
@@ -141,7 +141,7 @@ When either field changes, send both in the delta. To clear an extended question
 
 - KEY2 confirms a single choice or a supported approval. For multiple choice it toggles answers and submits on Done. Other requires valid text and a finished dictation turn. Done and Back occupy no answer bits.
 - KEY3 sends Skip only when `can_skip` is set. If answers are missing at the end of a request, the Mac opens the completion view with confirmed answers filled in and sets `completing_on_mac`. Screen pauses local answering while the Mac completes the request.
-- Moving right with `can_open` set opens the original Mac session without sending the local draft. KEY4 switches display sources on the Mac.
+- Moving right with `can_open` set opens the original Mac session without sending the local draft. KEY4 switches display sources on the Mac. While the Mac holds joystick control after Open, KEY4 also ends that control: Screen sends Return (action 3) and still reports KEY4 in `0x19`, so the Mac sees both.
 - For a local Waiting question with field 9, `0x19` retains the full physical state and marks new KEY2 and KEY3 presses with target bits `0x20` and `0x40`. Both share a single task target. Marking continues during Mac completion. Recording, remote control and streaming use their own input routes. Only KEY1 can carry an Other candidate.
 - The Mac consumes targeted KEY2 and KEY3 presses and their releases before applying generic shortcuts. It acts on `0x1D` for the decision. This prevents a local answer from also triggering Return, stop or undo.
 
