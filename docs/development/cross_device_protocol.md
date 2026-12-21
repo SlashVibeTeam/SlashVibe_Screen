@@ -233,15 +233,15 @@ Speaker `GET_RANGE` returns both discrete rates in ascending order. Set the rate
 | Read microphone mute | `A1 01 00 01 02 12 01 00` | `00` unmuted, `01` muted |
 | Mute microphone | `21 01 00 01 02 12 01 00` | `01` |
 
+Older V6 versions share clock `04` at 32 kHz. Plugin application PCM still reaches the Mac at 32 kHz. The Mac's USB playback follows the negotiated device format. Verify macOS enumeration, full duplex, and both speaker rates on the V6 candidate. [Descriptors](../../components/usb_device_uac/tusb_uac/uac_descriptors.h) · [Clock control and receive ring](../../components/usb_device_uac/usb_device_uac.c)
+
 ### Microphone mute
 
-Microphone Feature Unit `12` declares one read-write master mute (channel 0) and no volume. macOS shows it as the `SV Mic` input mute (`kAudioDevicePropertyMute`, input scope, main element). Other selectors, channels and `GET_RANGE` stall.
+Microphone Feature Unit `12` (`02` in a microphone-only build) declares one read-write master mute (channel 0) and no volume. macOS shows it as the `SV Mic` input mute (`kAudioDevicePropertyMute`, input scope, main element). Other selectors, channels and `GET_RANGE` stall.
 
 While muted, the stream keeps running at the same clock and packet size and carries all-zero PCM. Opening and closing the stream keeps the mute. Boot, USB attach and detach, including a bus reset, clear it. Every app that records from `SV Mic` then receives silence. SlashVibe dictation needs nonzero audio within 2 s of starting: a dictation forced onto the device microphone by a Screen key fails with no signal, and any other dictation falls back to the system microphone. Whoever sets the mute must clear it. Read the state with `GET_CUR` or the `mic_muted` field of `SVDBG:HOSTLINK AUDIO_DIAGNOSTICS`.
 
 Older firmware declares no microphone controls, so macOS reports no mute. Changing the declared controls changes the configuration descriptor. macOS rereads it only on enumeration, so a running device needs a replug or reboot after the firmware update.
-
-Older V6 versions share clock `04` at 32 kHz. Plugin application PCM still reaches the Mac at 32 kHz. The Mac's USB playback follows the negotiated device format. Verify macOS enumeration, full duplex, and both speaker rates on the V6 candidate. [Descriptors](../../components/usb_device_uac/tusb_uac/uac_descriptors.h) · [Clock control and receive ring](../../components/usb_device_uac/usb_device_uac.c)
 
 ## RX and TX
 
