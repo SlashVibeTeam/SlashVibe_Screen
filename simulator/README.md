@@ -155,8 +155,10 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   one-row scroll; the 1500 ms stream wait; a page whose plugin leaves; and a
   withdrawn catalog. It prints one `PLUGIN_SWITCHER` line per check. Add
   `--reduced-motion` for the same flow without motion. The simulated host
-  renders plugin frames on black, as a device frame is; cards then show no
-  edge against the black screen.
+  renders plugin frames on black, as a device frame is; every card keeps a
+  2 px gray outline so it stands out from the black screen, the focus ring
+  takes its place on the focused card, and it dims with a card that cannot
+  start.
 - The copy capture (`--capture-copy-dir PATH`) checks platform-neutral
   Screen copy: the disconnected List text and both Detail placeholders,
   neither of which names the Mac. For Mac and Windows it then checks

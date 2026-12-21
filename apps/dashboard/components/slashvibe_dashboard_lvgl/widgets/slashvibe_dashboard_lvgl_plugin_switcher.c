@@ -22,6 +22,8 @@ enum {
     RING_SHADOW = 16,
     RING_SHADOW_OPA = 140,
     DIM_FACE_OPA = 102,
+    /* Card outline: the firmware's 2 px stroke in the inactive marker gray. */
+    CARD_BORDER_W = 2,
     ROW_LABEL_W = 236,
     ROW_LABEL_GAP = 12,
     ROW_STATUS_GAP = 10,
@@ -124,6 +126,10 @@ static bool create_cards(sv_dashboard_lvgl_plugin_switcher_t *switcher)
         lv_obj_set_style_clip_corner(image, true, 0);
         lv_obj_set_style_bg_color(image, lv_color_hex(SV_DASHBOARD_LVGL_COLOR_ROW), 0);
         lv_obj_set_style_bg_opa(image, LV_OPA_COVER, 0);
+        /* Drawn over the face, so a black plugin frame still shows its card. */
+        lv_obj_set_style_border_color(image,
+            lv_color_hex(SV_DASHBOARD_LVGL_COLOR_MARKER_INACTIVE), 0);
+        lv_obj_set_style_border_post(image, true, 0);
         lv_obj_add_flag(image, LV_OBJ_FLAG_HIDDEN);
         switcher->cards[i].image = image;
     }
@@ -539,8 +545,11 @@ static void layout(sv_dashboard_lvgl_plugin_switcher_t *switcher)
         lv_image_set_scale(card->image,
                            (uint32_t)((geometry.size * 256 + SIDE - 1) / SIDE));
         lv_obj_set_style_opa(card->image, geometry.opa, 0);
-        lv_obj_set_style_image_opa(card->image,
-                                   view->items[i].cannot_start ? DIM_FACE_OPA : LV_OPA_COVER, 0);
+        const lv_opa_t face_opa = view->items[i].cannot_start ? DIM_FACE_OPA : LV_OPA_COVER;
+        lv_obj_set_style_image_opa(card->image, face_opa, 0);
+        /* The outline dims with the face; the focus ring replaces it. */
+        lv_obj_set_style_border_opa(card->image, face_opa, 0);
+        lv_obj_set_style_border_width(card->image, i == view->focus ? 0 : CARD_BORDER_W, 0);
         set_hidden(card->image, false);
         if(i == view->focus) focus_geometry = geometry;
         if(still) place_label(switcher, i, &geometry, row);

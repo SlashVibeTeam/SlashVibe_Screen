@@ -3190,6 +3190,11 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
         lv_obj_get_width(view->cards[0].image) == SV_PLUGIN_SWITCHER_ROW_CARD &&
         plugin_object_visible(view->ring) &&
         sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_OPENED, 0U));
+    ok &= plugin_report("3b cards are outlined; the focus ring replaces the outline",
+        lv_obj_get_style_border_width(view->cards[1].image, 0) == 2 &&
+        lv_color_to_u32(lv_obj_get_style_border_color(view->cards[1].image, 0)) ==
+            lv_color_to_u32(lv_color_hex(SV_DASHBOARD_LVGL_COLOR_MARKER_INACTIVE)) &&
+        lv_obj_get_style_border_width(view->cards[0].image, 0) == 0);
     ok &= plugin_capture(simulator, directory, "01-row-open", 0U);
 
     /* Row slide right, then wrap left past Agent Monitor to the last card. */
@@ -3222,6 +3227,8 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     ok &= plugin_report("7 Can't start beside the focused Lyrics card",
         plugin_focus_is(simulator, lyrics) && plugin_object_visible(view->status) &&
         lv_obj_get_style_image_opa(view->cards[3].image, 0) < LV_OPA_COVER &&
+        lv_obj_get_style_border_opa(view->cards[3].image, 0) ==
+            lv_obj_get_style_image_opa(view->cards[3].image, 0) &&
         strcmp(lv_label_get_text(view->status), "Can\xE2\x80\x99t start") == 0);
     ok &= plugin_capture(simulator, directory, "04-row-cannot-start", 0U);
 
@@ -3260,6 +3267,10 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_UP);
     ok &= plugin_report("9 overview stops at the edges",
         right_edge && plugin_focus_is(simulator, weather));
+    ok &= plugin_report("9b overview: Lyrics keeps a dimmed outline, Weather a ring",
+        lv_obj_get_style_border_width(view->cards[3].image, 0) == 2 &&
+        lv_obj_get_style_border_opa(view->cards[3].image, 0) < LV_OPA_COVER &&
+        lv_obj_get_style_border_width(view->cards[4].image, 0) == 0);
     plugin_settle(simulator, 20U);
     ok &= plugin_capture(simulator, directory, "06-grid", 0U);
 
