@@ -893,6 +893,21 @@ bool sv_sim_scenario_set_voice_phase(sv_sim_scenario_t *scenario,
                                      &scenario->render_state);
 }
 
+bool sv_sim_scenario_set_task_title(sv_sim_scenario_t *scenario, uint8_t index,
+                                    const char *title)
+{
+    if(scenario == NULL || title == NULL || index >= scenario->state.workspace.count) {
+        return false;
+    }
+    sv_app_workspace_t workspace = scenario->state.workspace;
+    copy_text(workspace.tasks[index].title, sizeof(workspace.tasks[index].title), title);
+    workspace.sequence++;
+    workspace.last_update_ms++;
+    sv_dashboard_action_t action = sv_dashboard_action_snapshot(&workspace);
+    if(!sv_dashboard_reduce(&scenario->state, &action)) return false;
+    return sv_dashboard_core_present(&scenario->state, &scenario->render_state);
+}
+
 bool sv_sim_scenario_cycle_task_state(sv_sim_scenario_t *scenario)
 {
     if(scenario == NULL || scenario->state.workspace.count == 0U) return false;

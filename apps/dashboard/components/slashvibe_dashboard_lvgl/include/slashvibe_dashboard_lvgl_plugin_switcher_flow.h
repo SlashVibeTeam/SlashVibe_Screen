@@ -95,8 +95,7 @@ bool sv_dashboard_lvgl_plugin_switcher_flow_tick(
     uint32_t now_ms);
 void sv_dashboard_lvgl_plugin_switcher_flow_set_status(
     sv_dashboard_lvgl_plugin_switcher_flow_t *flow,
-    const sv_dashboard_lvgl_plugin_switcher_status_t *status,
-    const sv_dashboard_lvgl_plugin_switcher_agent_face_t *face);
+    const sv_dashboard_lvgl_plugin_switcher_status_t *status);
 void sv_dashboard_lvgl_plugin_switcher_flow_refresh_faces(
     sv_dashboard_lvgl_plugin_switcher_flow_t *flow,
     sv_dashboard_lvgl_plugin_switcher_face_source_t source,

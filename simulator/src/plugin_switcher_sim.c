@@ -1,6 +1,7 @@
 #include "plugin_switcher_sim.h"
 
 #include "slashvibe_sim_plugin_previews.h"
+#include "slashvibe_ui_fonts.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 
 #include <stdio.h>
@@ -36,7 +37,7 @@ static const char *const k_twenty[] = {
     "Air quality", "Battery", "Calendar", "Clipboard", "Countdown",
     "Desktop widget", "Inbox", "Lyrics", "Meeting", "Music Player",
     "Notes", "Podcasts", "Pomodoro", "Pull requests", "Slashlink",
-    "Timer", "To-do", "Translate", "Weather", "Wiki",
+    "Timer", "To-do", "Translate", "Weather", "\xE4\xBC\x9A\xE8\xAE\xAE\xE7\xBA\xAA\xE8\xA6\x81",
 };
 
 static void *alloc_pixels(size_t size)
@@ -196,27 +197,9 @@ static bool render_frame(sv_sim_plugin_switcher_t *sim, const char *name)
 /* As the host does: the left 480 x 480 of the frame, box-scaled to 224. */
 static void make_thumbnail(const sv_sim_plugin_switcher_t *sim, uint8_t *thumbnail)
 {
-    const uint32_t stride = sim->stream_buffer.header.stride;
-    for(uint32_t y = 0U; y < THUMB; ++y) {
-        for(uint32_t x = 0U; x < THUMB; ++x) {
-            const uint32_t x0 = x * FRAME_H / THUMB, x1 = (x + 1U) * FRAME_H / THUMB;
-            const uint32_t y0 = y * FRAME_H / THUMB, y1 = (y + 1U) * FRAME_H / THUMB;
-            uint32_t r = 0U, g = 0U, b = 0U, n = 0U;
-            for(uint32_t sy = y0; sy < y1; ++sy) {
-                const uint8_t *row = sim->stream_pixels + sy * stride;
-                for(uint32_t sx = x0; sx < x1; ++sx) {
-                    const uint16_t p = (uint16_t)(row[sx * 2U] | (row[sx * 2U + 1U] << 8));
-                    r += p >> 11;
-                    g += (p >> 5) & 0x3FU;
-                    b += p & 0x1FU;
-                    ++n;
-                }
-            }
-            const uint16_t p = (uint16_t)(((r / n) << 11) | ((g / n) << 5) | (b / n));
-            thumbnail[(y * THUMB + x) * 2U] = (uint8_t)p;
-            thumbnail[(y * THUMB + x) * 2U + 1U] = (uint8_t)(p >> 8);
-        }
-    }
+    sv_dashboard_lvgl_plugin_switcher_scale_face(sim->stream_pixels,
+                                                 sim->stream_buffer.header.stride,
+                                                 thumbnail, THUMB * 2U);
 }
 
 static bool face_source(uint32_t id, uint32_t *inout_serial, uint8_t *dst, size_t stride,
@@ -285,13 +268,13 @@ bool sv_sim_plugin_switcher_create(sv_sim_plugin_switcher_t *sim,
     const sv_dashboard_lvgl_plugin_switcher_config_t config = {
         .bar = &space_grotesk_400_24,
         .bar_strong = &space_grotesk_500_24,
-        .label = &space_grotesk_400_24,
-        .label_focus = &space_grotesk_700_24,
-        .grid_label = &space_grotesk_400_18,
-        .grid_label_focus = &space_grotesk_700_18,
-        .face_title = &space_grotesk_400_18,
-        .face_name = &space_grotesk_700_24,
-        .page_title = &space_grotesk_700_44,
+        /* As on a device: plugin names may be Chinese. */
+        .label = sv_ui_font_with_cjk_fallback(&space_grotesk_400_24),
+        .label_focus = sv_ui_font_with_cjk_fallback(&space_grotesk_700_24),
+        .grid_label = sv_ui_font_with_cjk_fallback(&space_grotesk_400_18),
+        .grid_label_focus = sv_ui_font_with_cjk_fallback(&space_grotesk_700_18),
+        .face_name = sv_ui_font_with_cjk_fallback(&space_grotesk_700_24),
+        .page_title = sv_ui_font_with_cjk_fallback(&space_grotesk_700_44),
         .page_caption = &space_grotesk_400_24,
         .reduced_motion = reduced_motion,
         .alloc_pixels = alloc_pixels,
@@ -391,7 +374,6 @@ bool sv_sim_plugin_switcher_input(sv_sim_plugin_switcher_t *sim,
 
 void sv_sim_plugin_switcher_tick(sv_sim_plugin_switcher_t *sim,
                                  const sv_app_workspace_t *workspace,
-                                 uint64_t focus_task_id,
                                  uint32_t now_ms)
 {
     if(sim == NULL) return;
@@ -406,10 +388,8 @@ void sv_sim_plugin_switcher_tick(sv_sim_plugin_switcher_t *sim,
         .clock_valid = true,
         .clock_minutes = 14U * 60U + 30U,
     };
-    sv_dashboard_lvgl_plugin_switcher_agent_face_t face;
-    sv_dashboard_lvgl_plugin_switcher_describe_workspace(workspace, focus_task_id, &status,
-                                                         &face);
-    sv_dashboard_lvgl_plugin_switcher_flow_set_status(&sim->flow, &status, &face);
+    sv_dashboard_lvgl_plugin_switcher_describe_workspace(workspace, &status);
+    sv_dashboard_lvgl_plugin_switcher_flow_set_status(&sim->flow, &status);
     sv_dashboard_lvgl_plugin_switcher_flow_refresh_faces(&sim->flow, face_source, sim);
     (void)sv_dashboard_lvgl_plugin_switcher_flow_tick(&sim->flow, now_ms);
 }

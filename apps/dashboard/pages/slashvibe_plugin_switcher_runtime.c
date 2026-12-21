@@ -5,6 +5,7 @@
 #include "large_dashboard.h"
 #include "slashvibe_dashboard_lvgl_plugin_switcher_flow.h"
 #include "slashvibe_hostlink_plugins.h"
+#include "slashvibe_ui_fonts.h"
 #include "slashvibe_ui_theme.h"
 #include "sv_mic/sv_mic_power.h"
 
@@ -87,14 +88,10 @@ static void sync_status(uint32_t now_ms, bool force)
     if(!force && (uint32_t)(now_ms - s_status_ms) < STATUS_PERIOD_MS) return;
     s_status_ms = now_ms;
     sv_dashboard_lvgl_plugin_switcher_status_t status = {0};
-    sv_dashboard_lvgl_plugin_switcher_agent_face_t face;
     const sv_app_workspace_t *workspace = NULL;
     uint64_t focus_task_id = 0U;
     if(large_dashboard_get_workspace(&workspace, &focus_task_id)) {
-        sv_dashboard_lvgl_plugin_switcher_describe_workspace(workspace, focus_task_id,
-                                                             &status, &face);
-    } else {
-        memset(&face, 0, sizeof(face));
+        sv_dashboard_lvgl_plugin_switcher_describe_workspace(workspace, &status);
     }
     sv_mic_tx_battery_t battery;
     if(sv_mic_tx_battery_read(&battery) == ESP_OK && battery.valid && battery.percent <= 100U) {
@@ -105,7 +102,7 @@ static void sync_status(uint32_t now_ms, bool force)
         status.clock_valid = true;
         status.clock_minutes = s_catalog.clock_minutes;
     }
-    sv_dashboard_lvgl_plugin_switcher_flow_set_status(&s_flow, &status, &face);
+    sv_dashboard_lvgl_plugin_switcher_flow_set_status(&s_flow, &status);
 }
 
 static void sync_faces(uint32_t now_ms, bool force)
@@ -117,16 +114,16 @@ static void sync_faces(uint32_t now_ms, bool force)
 
 bool sv_plugin_switcher_runtime_create(lv_obj_t *parent)
 {
+    /* Plugin names may be Chinese: the same CJK fallback as the session list. */
     const sv_dashboard_lvgl_plugin_switcher_config_t config = {
         .bar = &space_grotesk_400_24,
         .bar_strong = &space_grotesk_500_24,
-        .label = &space_grotesk_400_24,
-        .label_focus = &space_grotesk_700_24,
-        .grid_label = &space_grotesk_400_18,
-        .grid_label_focus = &space_grotesk_700_18,
-        .face_title = &space_grotesk_400_18,
-        .face_name = &space_grotesk_700_24,
-        .page_title = &space_grotesk_700_44,
+        .label = sv_ui_font_with_cjk_fallback(&space_grotesk_400_24),
+        .label_focus = sv_ui_font_with_cjk_fallback(&space_grotesk_700_24),
+        .grid_label = sv_ui_font_with_cjk_fallback(&space_grotesk_400_18),
+        .grid_label_focus = sv_ui_font_with_cjk_fallback(&space_grotesk_700_18),
+        .face_name = sv_ui_font_with_cjk_fallback(&space_grotesk_700_24),
+        .page_title = sv_ui_font_with_cjk_fallback(&space_grotesk_700_44),
         .page_caption = &space_grotesk_400_24,
         .reduced_motion = false,
         .alloc_pixels = alloc_pixels,

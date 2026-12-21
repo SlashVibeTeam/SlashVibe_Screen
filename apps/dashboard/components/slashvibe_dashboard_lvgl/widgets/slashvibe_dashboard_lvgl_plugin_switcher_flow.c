@@ -219,12 +219,11 @@ bool sv_dashboard_lvgl_plugin_switcher_flow_tick(
 
 void sv_dashboard_lvgl_plugin_switcher_flow_set_status(
     sv_dashboard_lvgl_plugin_switcher_flow_t *flow,
-    const sv_dashboard_lvgl_plugin_switcher_status_t *status,
-    const sv_dashboard_lvgl_plugin_switcher_agent_face_t *face)
+    const sv_dashboard_lvgl_plugin_switcher_status_t *status)
 {
-    if(flow == NULL) return;
-    if(status != NULL) sv_dashboard_lvgl_plugin_switcher_set_status(&flow->view, status);
-    if(face != NULL) sv_dashboard_lvgl_plugin_switcher_set_agent_face(&flow->view, face);
+    if(flow != NULL && status != NULL) {
+        sv_dashboard_lvgl_plugin_switcher_set_status(&flow->view, status);
+    }
 }
 
 void sv_dashboard_lvgl_plugin_switcher_flow_refresh_faces(

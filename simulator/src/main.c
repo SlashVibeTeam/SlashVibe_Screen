@@ -146,7 +146,6 @@ static void render_scenario(simulator_t *simulator)
     if(state == NULL) return;
     sv_sim_plugin_switcher_tick(&simulator->plugin_switcher,
                                 &simulator->scenario.state.workspace,
-                                simulator->scenario.state.focus_task_id,
                                 simulator->now_ms);
     if(simulator->has_rendered_revision &&
        simulator->rendered_revision == state->revision) {
@@ -3156,6 +3155,22 @@ static void plugin_settle(simulator_t *simulator, uint32_t ms)
     pump_at(simulator, simulator->now_ms + 1U);
 }
 
+/* True when font, with its fallbacks, has a glyph for every character. */
+static bool plugin_glyphs_present(const lv_font_t *font, const char *text)
+{
+    const unsigned char *p = (const unsigned char *)text;
+    while(*p != 0U) {
+        uint32_t letter = *p;
+        size_t extra = letter >= 0xF0U ? 3U : letter >= 0xE0U ? 2U : letter >= 0xC0U ? 1U : 0U;
+        letter &= extra == 3U ? 0x07U : extra == 2U ? 0x0FU : extra == 1U ? 0x1FU : 0x7FU;
+        ++p;
+        for(; extra > 0U && *p != 0U; --extra, ++p) letter = (letter << 6) | (*p & 0x3FU);
+        lv_font_glyph_dsc_t glyph;
+        if(letter > 0x20U && !lv_font_get_glyph_dsc(font, &glyph, letter, 0U)) return false;
+    }
+    return true;
+}
+
 static bool run_plugin_switcher_capture(simulator_t *simulator, const char *directory,
                                         bool reduced_motion)
 {
@@ -3179,6 +3194,26 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     const uint32_t lyrics = sv_sim_plugin_switcher_id_of(plugins, "Lyrics");
     const uint32_t meeting = sv_sim_plugin_switcher_id_of(plugins, "Meeting");
     const uint32_t todo = sv_sim_plugin_switcher_id_of(plugins, "To-do");
+
+    /* Chinese session titles: the list draws them with its CJK fallback, and
+     * the Agent Monitor face shows only counts, so neither shows a box. */
+    static const char k_title_a[] = "\xE4\xBF\xAE\xE5\xA4\x8D\xE7\x99\xBB\xE5\xBD\x95"
+        "\xE9\xA1\xB5\xE7\x9A\x84\xE4\xB8\xAD\xE6\x96\x87\xE6\x98\xBE\xE7\xA4\xBA";
+    static const char k_title_b[] = "\xE6\x95\xB4\xE7\x90\x86\xE5\x8D\x81\xE4\xBA\x8C"
+        "\xE6\x9C\x88\xE5\x8F\x91\xE5\xB8\x83\xE8\xAF\xB4\xE6\x98\x8E";
+    const bool renamed = sv_sim_scenario_set_task_title(&simulator->scenario, 0U, k_title_a) &&
+                         sv_sim_scenario_set_task_title(&simulator->scenario, 1U, k_title_b);
+    plugin_settle(simulator, 1000U);
+    ok &= plugin_capture(simulator, directory, "00-session-list", 0U);
+    const lv_font_t *title_font =
+        sv_ui_font_with_mission_cjk_fallback(&slashvibe_font_space_grotesk_28);
+    const lv_font_t *title_bold =
+        sv_ui_font_with_mission_cjk_bold_fallback(&space_grotesk_700_28);
+    ok &= plugin_report("2b Chinese session titles have glyphs in the list fonts",
+        renamed && plugin_glyphs_present(title_font, k_title_a) &&
+        plugin_glyphs_present(title_font, k_title_b) &&
+        plugin_glyphs_present(title_bold, k_title_a) &&
+        plugin_glyphs_present(title_bold, k_title_b));
 
     /* Open over Agent Monitor: focus on its card in the middle. */
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
@@ -3206,6 +3241,10 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
         lv_image_get_inner_align(view->cards[2].image) == LV_IMAGE_ALIGN_TOP_LEFT &&
         pivot.x == 0 && pivot.y == 0 &&
         face_w >= SV_PLUGIN_SWITCHER_ROW_CARD && face_w <= SV_PLUGIN_SWITCHER_ROW_CARD + 1);
+    ok &= plugin_report("3d Agent Monitor face: name and session counts, no titles",
+        view->agent_face_drawn && !view->cards[0].name_face &&
+        view->status_values.waiting + view->status_values.working +
+            view->status_values.ready + view->status_values.idle > 0U);
     ok &= plugin_capture(simulator, directory, "01-row-open", 0U);
 
     /* Row slide right, then wrap left past Agent Monitor to the last card. */
@@ -3410,6 +3449,12 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     plugin_settle(simulator, morph_ms + 20U);
     const bool bar = plugin_object_visible(view->track) &&
         lv_obj_get_y(view->thumb) == 0;
+    ok &= plugin_report("20b a Chinese plugin name has glyphs in the label fonts",
+        plugin_glyphs_present(view->config.grid_label,
+                              plugin_model(simulator)->items[20].name) &&
+        plugin_glyphs_present(view->config.grid_label_focus,
+                              plugin_model(simulator)->items[20].name) &&
+        plugin_glyphs_present(view->config.label, plugin_model(simulator)->items[20].name));
     ok &= plugin_capture(simulator, directory, "15-grid-twenty", 0U);
     for(unsigned i = 0U; i < 3U; ++i) plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_DOWN);
     plugin_settle(simulator, 20U);
@@ -3419,6 +3464,13 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
         lv_obj_get_y(view->cards[15].frame) ==
             SV_PLUGIN_SWITCHER_GRID_Y + 2 * SV_PLUGIN_SWITCHER_GRID_PITCH_Y);
     ok &= plugin_capture(simulator, directory, "16-grid-scrolled", 0U);
+    /* The last row holds a Chinese plugin name. */
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_DOWN);
+    plugin_settle(simulator, 20U);
+    ok &= plugin_report("20c the last row shows the Chinese plugin name",
+        plugin_model(simulator)->focus == 20U && plugin_model(simulator)->first_row == 2U &&
+        plugin_object_visible(view->cards[20].label));
+    ok &= plugin_capture(simulator, directory, "17-grid-chinese-name", 0U);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY3);
     plugin_settle(simulator, 20U);
 
@@ -3654,8 +3706,9 @@ int main(int argc, char **argv)
             .token_value_medium = &space_grotesk_700_52,
             .token_value_small = &space_grotesk_700_44,
             .status = &space_grotesk_700_24,
-            .title = &slashvibe_font_space_grotesk_28,
-            .title_selected = &space_grotesk_700_28,
+            /* As on a device, so Chinese session titles render. */
+            .title = sv_ui_font_with_mission_cjk_fallback(&slashvibe_font_space_grotesk_28),
+            .title_selected = sv_ui_font_with_mission_cjk_bold_fallback(&space_grotesk_700_28),
             .detail_title = &space_grotesk_700_32,
             /* Keep simulator detail header typography identical to P4. */
             .detail_header = &space_grotesk_500_24,
