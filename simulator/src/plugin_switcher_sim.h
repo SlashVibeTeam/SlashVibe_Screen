@@ -73,10 +73,9 @@ void sv_sim_plugin_switcher_remove(sv_sim_plugin_switcher_t *sim, uint32_t id, u
 bool sv_sim_plugin_switcher_input(sv_sim_plugin_switcher_t *sim,
                                   sv_plugin_switcher_input_t input,
                                   uint32_t now_ms);
-/* Advances motion, the simulated host and the top bar. */
+/* Advances motion, the simulated host, the top bar and the Agent Monitor face. */
 void sv_sim_plugin_switcher_tick(sv_sim_plugin_switcher_t *sim,
                                  const sv_app_workspace_t *workspace,
-                                 uint64_t focus_task_id,
                                  uint32_t now_ms);
 uint32_t sv_sim_plugin_switcher_id_of(const sv_sim_plugin_switcher_t *sim, const char *name);
 bool sv_sim_plugin_switcher_last_event(const sv_sim_plugin_switcher_t *sim,

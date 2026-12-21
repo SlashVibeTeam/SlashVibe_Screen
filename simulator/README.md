@@ -160,7 +160,10 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   thumbnail as the Mac does: the left 480 x 480 of the frame, scaled to
   224 x 224. The card shows that whole thumbnail scaled to 220 px in the row
   and 108 px in the overview. Other plugins have no frame yet and show their
-  names. Every card keeps a 2 px gray outline so it stands out from a black
+  names. The Agent Monitor card shows its name and the session counts by
+  state, not the list. The capture renames two sessions to Chinese titles and
+  lists a plugin with a Chinese name, and checks that the list and label
+  fonts, which fall back to the CJK font as on a device, have every glyph. Every card keeps a 2 px gray outline so it stands out from a black
   screen; the focus ring takes its place on the focused card, and a card
   that cannot start is drawn at 40 %.
 - The copy capture (`--capture-copy-dir PATH`) checks platform-neutral

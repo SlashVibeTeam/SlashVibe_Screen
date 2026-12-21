@@ -35,17 +35,15 @@ enum {
     GRID_LABEL_GAP = 6,
     PAGE_PAD = 30,
     PAGE_GAP = 12,
-    FACE_ROW_Y = 14,
-    FACE_ROW_PITCH = 52,
-    FACE_ROW_H = 44,
-    FACE_ROW_X = 8,
-    FACE_ROW_RADIUS = 6,
-    FACE_DOT = 12,
     FACE_NAME_PAD = 14,
+    FACE_COUNT_Y = 64,
+    FACE_COUNT_PITCH = 38,
+    FACE_DOT = 12,
+    /* A plugin face is the left square of an 800 x 480 frame. */
+    SOURCE_SIDE = 480,
 };
 
 #define COLOR_LABEL 0x8E8E8E
-#define COLOR_FACE_TITLE 0xE7E7E7
 /* SV_DASHBOARD_LVGL_COLOR_MARKER_INACTIVE at 40 % over the dimmed face. */
 #define COLOR_CARD_BORDER_DIM 0x1C1C1C
 #define CANNOT_START_TEXT "Can\xE2\x80\x99t start"
@@ -316,69 +314,6 @@ static int32_t text_width(const char *value, const lv_font_t *font)
     return size.x;
 }
 
-/* One line: cut whole UTF-8 characters and end with an ellipsis. */
-static void fit_line(char *out, size_t capacity, const char *value, const lv_font_t *font,
-                     int32_t max_width)
-{
-    snprintf(out, capacity, "%s", value);
-    if(font == NULL || text_width(out, font) <= max_width) return;
-    size_t length = strlen(out);
-    while(length > 0U) {
-        do {
-            --length;
-        } while(length > 0U && ((unsigned char)out[length] & 0xC0U) == 0x80U);
-        if(length + 4U > capacity) continue;
-        memcpy(out + length, "\xE2\x80\xA6", 4U);
-        if(text_width(out, font) <= max_width) return;
-    }
-    out[0] = '\0';
-}
-
-static void draw_agent_face(sv_dashboard_lvgl_plugin_switcher_t *switcher)
-{
-    sv_dashboard_lvgl_plugin_switcher_card_t *card = &switcher->cards[0];
-    if(!ensure_pixels(switcher, card)) return;
-    const sv_dashboard_lvgl_plugin_switcher_agent_face_t *face = &switcher->agent_face;
-    /* Label text must live until the layer finishes. */
-    char titles[SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_ROWS]
-               [SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_TITLE_MAX + 4U];
-    lv_canvas_set_draw_buf(switcher->canvas, &card->buffer);
-    lv_layer_t layer;
-    lv_canvas_init_layer(switcher->canvas, &layer);
-    fill(&layer, 0, 0, SIDE - 1, SIDE - 1, SV_DASHBOARD_LVGL_COLOR_SCREEN, 0);
-    if(face->count == 0U) {
-        text(&layer, "No sessions", switcher->config.face_title, COLOR_LABEL,
-             FACE_NAME_PAD, FACE_ROW_Y + 12, SIDE - FACE_NAME_PAD, SIDE - 1);
-    }
-    for(uint8_t i = 0U; i < face->count && i < SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_ROWS; ++i) {
-        const sv_dashboard_lvgl_plugin_switcher_face_row_t *row = &face->rows[i];
-        const int32_t y = FACE_ROW_Y + i * FACE_ROW_PITCH;
-        if(row->focused) {
-            fill(&layer, FACE_ROW_X - 2, y - 2, SIDE - FACE_ROW_X + 1, y + FACE_ROW_H + 1,
-                 SV_DASHBOARD_LVGL_COLOR_SELECTION, FACE_ROW_RADIUS + 2);
-        }
-        fill(&layer, FACE_ROW_X, y, SIDE - FACE_ROW_X - 1, y + FACE_ROW_H - 1,
-             SV_DASHBOARD_LVGL_COLOR_ROW, FACE_ROW_RADIUS);
-        fill(&layer, FACE_ROW_X, y, FACE_ROW_X + 36, y + FACE_ROW_H - 1,
-             SV_DASHBOARD_LVGL_COLOR_STATUS_PANEL, FACE_ROW_RADIUS);
-        const int32_t dot_x = FACE_ROW_X + (36 - FACE_DOT) / 2;
-        const int32_t dot_y = y + (FACE_ROW_H - FACE_DOT) / 2;
-        fill(&layer, dot_x, dot_y, dot_x + FACE_DOT - 1, dot_y + FACE_DOT - 1,
-             row->color_rgb, FACE_DOT / 2);
-        const int32_t line_h = switcher->config.face_title != NULL ?
-            lv_font_get_line_height(switcher->config.face_title) : 0;
-        const int32_t title_x = FACE_ROW_X + 48;
-        const int32_t title_right = SIDE - FACE_ROW_X - 8;
-        fit_line(titles[i], sizeof(titles[i]), row->title, switcher->config.face_title,
-                 title_right - title_x);
-        text(&layer, titles[i], switcher->config.face_title, COLOR_FACE_TITLE,
-             title_x, y + (FACE_ROW_H - line_h) / 2, title_right, y + (FACE_ROW_H + line_h) / 2);
-    }
-    lv_canvas_finish_layer(switcher->canvas, &layer);
-    face_changed(card);
-    switcher->agent_face_drawn = true;
-}
-
 static void draw_name_face(sv_dashboard_lvgl_plugin_switcher_t *switcher, size_t index)
 {
     sv_dashboard_lvgl_plugin_switcher_card_t *card = &switcher->cards[index];
@@ -426,21 +361,63 @@ static void sync_cards(sv_dashboard_lvgl_plugin_switcher_t *switcher)
             card->name_face = false;
             set_text(card->label, item->name);
         }
-        if(i == 0U && !switcher->agent_face_drawn) draw_agent_face(switcher);
     }
 }
 
-void sv_dashboard_lvgl_plugin_switcher_set_agent_face(
-    sv_dashboard_lvgl_plugin_switcher_t *switcher,
-    const sv_dashboard_lvgl_plugin_switcher_agent_face_t *face)
+void sv_dashboard_lvgl_plugin_switcher_scale_face(const uint8_t *source, size_t source_stride,
+                                                  uint8_t *face, size_t face_stride)
 {
-    if(switcher == NULL || face == NULL) return;
-    if(switcher->agent_face_drawn && memcmp(&switcher->agent_face, face, sizeof(*face)) == 0) {
-        return;
+    if(source == NULL || face == NULL) return;
+    for(uint32_t y = 0U; y < SIDE; ++y) {
+        const uint32_t y0 = y * SOURCE_SIDE / SIDE, y1 = (y + 1U) * SOURCE_SIDE / SIDE;
+        uint16_t *out = (uint16_t *)(face + y * face_stride);
+        for(uint32_t x = 0U; x < SIDE; ++x) {
+            const uint32_t x0 = x * SOURCE_SIDE / SIDE, x1 = (x + 1U) * SOURCE_SIDE / SIDE;
+            uint32_t r = 0U, g = 0U, b = 0U, n = 0U;
+            for(uint32_t sy = y0; sy < y1; ++sy) {
+                const uint16_t *row = (const uint16_t *)(source + sy * source_stride);
+                for(uint32_t sx = x0; sx < x1; ++sx) {
+                    r += (uint32_t)(row[sx] >> 11);
+                    g += (uint32_t)(row[sx] >> 5) & 0x3FU;
+                    b += (uint32_t)row[sx] & 0x1FU;
+                    ++n;
+                }
+            }
+            out[x] = (uint16_t)(((r / n) << 11) | ((g / n) << 5) | (b / n));
+        }
     }
-    switcher->agent_face = *face;
-    switcher->agent_face_drawn = false;
-    if(sv_dashboard_lvgl_plugin_switcher_is_visible(switcher)) draw_agent_face(switcher);
+}
+
+/* Agent Monitor face: the name and the session counts by state, no list. */
+static void draw_agent_face(sv_dashboard_lvgl_plugin_switcher_t *switcher)
+{
+    sv_dashboard_lvgl_plugin_switcher_card_t *card = &switcher->cards[0];
+    if(!ensure_pixels(switcher, card)) return;
+    const sv_dashboard_lvgl_plugin_switcher_status_t *status = &switcher->status_values;
+    const uint16_t counts[4] = {status->waiting, status->working, status->ready, status->idle};
+    /* Label text must live until the layer finishes. */
+    char lines[4][24];
+    lv_canvas_set_draw_buf(switcher->canvas, &card->buffer);
+    lv_layer_t layer;
+    lv_canvas_init_layer(switcher->canvas, &layer);
+    fill(&layer, 0, 0, SIDE - 1, SIDE - 1, SV_DASHBOARD_LVGL_COLOR_SCREEN, 0);
+    text(&layer, "Agent Monitor", switcher->config.face_name, SV_DASHBOARD_LVGL_COLOR_TEXT,
+         FACE_NAME_PAD, FACE_NAME_PAD, SIDE - FACE_NAME_PAD, SIDE - 1);
+    const lv_font_t *font = switcher->config.bar;
+    const int32_t line_h = font != NULL ? lv_font_get_line_height(font) : 0;
+    for(size_t i = 0U; i < 4U; ++i) {
+        const int32_t y = FACE_COUNT_Y + (int32_t)i * FACE_COUNT_PITCH;
+        fill(&layer, FACE_NAME_PAD, y + (line_h - FACE_DOT) / 2,
+             FACE_NAME_PAD + FACE_DOT - 1, y + (line_h + FACE_DOT) / 2 - 1,
+             k_count_colors[i], FACE_DOT / 2);
+        snprintf(lines[i], sizeof(lines[i]), "%u %s", (unsigned)counts[i], k_count_words[i]);
+        text(&layer, lines[i], font, k_count_colors[i], FACE_NAME_PAD + FACE_DOT + 10, y,
+             SIDE - FACE_NAME_PAD, y + line_h);
+    }
+    lv_canvas_finish_layer(switcher->canvas, &layer);
+    card->name_face = false;
+    face_changed(card);
+    switcher->agent_face_drawn = true;
 }
 
 void sv_dashboard_lvgl_plugin_switcher_refresh_faces(
@@ -449,6 +426,7 @@ void sv_dashboard_lvgl_plugin_switcher_refresh_faces(
     void *context)
 {
     if(switcher == NULL || source == NULL) return;
+    if(!switcher->agent_face_drawn) draw_agent_face(switcher);
     for(size_t i = 1U; i < switcher->view.count; ++i) {
         sv_dashboard_lvgl_plugin_switcher_card_t *card = &switcher->cards[i];
         if(card->id != switcher->view.items[i].id || !ensure_pixels(switcher, card)) continue;
@@ -467,33 +445,21 @@ void sv_dashboard_lvgl_plugin_switcher_refresh_faces(
 
 void sv_dashboard_lvgl_plugin_switcher_describe_workspace(
     const sv_app_workspace_t *workspace,
-    uint64_t focus_task_id,
-    sv_dashboard_lvgl_plugin_switcher_status_t *status,
-    sv_dashboard_lvgl_plugin_switcher_agent_face_t *face)
+    sv_dashboard_lvgl_plugin_switcher_status_t *status)
 {
-    if(status != NULL) {
-        status->waiting = status->working = status->ready = status->idle = 0U;
-    }
-    if(face != NULL) memset(face, 0, sizeof(*face));
+    if(status == NULL) return;
+    status->waiting = status->working = status->ready = status->idle = 0U;
     const uint8_t count = sv_app_workspace_count(workspace);
     for(uint8_t i = 0U; i < count; ++i) {
         const sv_host_task_t *task = sv_app_workspace_task_at(workspace, i);
         if(task == NULL || !task->has_task) continue;
-        if(status != NULL) {
-            switch(task->state) {
-            case SV_HOST_TASK_INPUT:
-            case SV_HOST_TASK_APPROVE: ++status->waiting; break;
-            case SV_HOST_TASK_RUN: ++status->working; break;
-            case SV_HOST_TASK_CHECK: ++status->ready; break;
-            case SV_HOST_TASK_IDLE: ++status->idle; break;
-            default: break;
-            }
-        }
-        if(face != NULL && face->count < SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_ROWS) {
-            sv_dashboard_lvgl_plugin_switcher_face_row_t *row = &face->rows[face->count++];
-            row->color_rgb = sv_dashboard_lvgl_task_status_color_rgb(task->state);
-            row->focused = task->task_id == focus_task_id;
-            snprintf(row->title, sizeof(row->title), "%s", task->title);
+        switch(task->state) {
+        case SV_HOST_TASK_INPUT:
+        case SV_HOST_TASK_APPROVE: ++status->waiting; break;
+        case SV_HOST_TASK_RUN: ++status->working; break;
+        case SV_HOST_TASK_CHECK: ++status->ready; break;
+        case SV_HOST_TASK_IDLE: ++status->idle; break;
+        default: break;
         }
     }
 }
@@ -709,8 +675,17 @@ void sv_dashboard_lvgl_plugin_switcher_set_status(
        memcmp(&switcher->status_values, status, sizeof(*status)) == 0) {
         return;
     }
+    if(!switcher->status_set || switcher->status_values.waiting != status->waiting ||
+       switcher->status_values.working != status->working ||
+       switcher->status_values.ready != status->ready ||
+       switcher->status_values.idle != status->idle) {
+        switcher->agent_face_drawn = false;
+    }
     switcher->status_values = *status;
     switcher->status_set = true;
+    if(!switcher->agent_face_drawn && sv_dashboard_lvgl_plugin_switcher_is_visible(switcher)) {
+        draw_agent_face(switcher);
+    }
     const uint16_t counts[4] = {status->waiting, status->working, status->ready, status->idle};
     char buffer[24];
     for(size_t i = 0U; i < 4U; ++i) {

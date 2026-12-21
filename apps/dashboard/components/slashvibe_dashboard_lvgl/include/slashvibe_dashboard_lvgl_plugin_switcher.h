@@ -15,14 +15,13 @@ extern "C" {
 /* Plugin switcher view: the row, the 5 x 3 overview and the morph between
  * them, drawn over the whole screen from a sv_plugin_switcher_t model.
  *
- * Every card face is a 224 x 224 RGB565 image. Agent Monitor draws a small
- * session list; a plugin shows the thumbnail the host sent, or its name until
- * one arrives. The view also shows the full-screen Can't start page for a
+ * Every card face is a 224 x 224 RGB565 image. Agent Monitor shows its name
+ * and the session counts by state, not the list. A plugin shows the host's
+ * thumbnail, the left 480 x 480 of its frame scaled, or its name until one
+ * arrives. The view also shows the full-screen Can't start page for a
  * plugin that cannot run. UI task only. */
 
 #define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE 224U
-#define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_ROWS 4U
-#define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_TITLE_MAX 63U
 /* Default timings; both wait for tuning on hardware. */
 #define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH_MS 280U
 #define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS 200U
@@ -46,7 +45,6 @@ typedef struct {
     const lv_font_t *label_focus;
     const lv_font_t *grid_label;
     const lv_font_t *grid_label_focus;
-    const lv_font_t *face_title;
     const lv_font_t *face_name;
     const lv_font_t *page_title;
     const lv_font_t *page_caption;
@@ -68,19 +66,6 @@ typedef struct {
     bool clock_valid;
     uint16_t clock_minutes;
 } sv_dashboard_lvgl_plugin_switcher_status_t;
-
-typedef struct {
-    uint32_t color_rgb;
-    bool focused;
-    char title[SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_TITLE_MAX + 1U];
-} sv_dashboard_lvgl_plugin_switcher_face_row_t;
-
-/* Agent Monitor card face: the first sessions of the list. */
-typedef struct {
-    uint8_t count;
-    sv_dashboard_lvgl_plugin_switcher_face_row_t
-        rows[SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_ROWS];
-} sv_dashboard_lvgl_plugin_switcher_agent_face_t;
 
 /* Copies the newest thumbnail of plugin id into dst (224 rows of stride
  * bytes, RGB565 little-endian) when it differs from *inout_serial, and
@@ -121,7 +106,6 @@ typedef struct {
     sv_dashboard_lvgl_plugin_switcher_card_t cards[SV_PLUGIN_SWITCHER_ITEM_MAX];
     /* What is on screen; first_row trails the model during a morph. */
     sv_plugin_switcher_t view;
-    sv_dashboard_lvgl_plugin_switcher_agent_face_t agent_face;
     sv_dashboard_lvgl_plugin_switcher_status_t status_values;
     sv_dashboard_lvgl_plugin_switcher_phase_t phase;
     bool agent_face_drawn;
@@ -141,14 +125,15 @@ typedef struct {
     uint32_t slide_started_ms;
 } sv_dashboard_lvgl_plugin_switcher_t;
 
-/* Session counts and the Agent Monitor face from the task list. Only the
- * counts of status are written; battery and clock are left as they are.
+/* Session counts for the top bar and the Agent Monitor face. Battery and
+ * clock are left as they are.
  * Waiting covers Input and Approve; Error and Unknown are not counted. */
 void sv_dashboard_lvgl_plugin_switcher_describe_workspace(
     const sv_app_workspace_t *workspace,
-    uint64_t focus_task_id,
-    sv_dashboard_lvgl_plugin_switcher_status_t *status,
-    sv_dashboard_lvgl_plugin_switcher_agent_face_t *face);
+    sv_dashboard_lvgl_plugin_switcher_status_t *status);
+/* Box-scales the left 480 x 480 of an RGB565 source to a 224 x 224 face. */
+void sv_dashboard_lvgl_plugin_switcher_scale_face(const uint8_t *source, size_t source_stride,
+                                                  uint8_t *face, size_t face_stride);
 
 /* Creates the hidden overlay as the last child of parent. Returns false
  * when an LVGL object cannot be created; destroy then frees what exists. */
@@ -168,11 +153,9 @@ void sv_dashboard_lvgl_plugin_switcher_present(
 void sv_dashboard_lvgl_plugin_switcher_set_status(
     sv_dashboard_lvgl_plugin_switcher_t *switcher,
     const sv_dashboard_lvgl_plugin_switcher_status_t *status);
-void sv_dashboard_lvgl_plugin_switcher_set_agent_face(
-    sv_dashboard_lvgl_plugin_switcher_t *switcher,
-    const sv_dashboard_lvgl_plugin_switcher_agent_face_t *face);
-/* Pulls new plugin thumbnails through source; draws the plugin name on cards
- * without one. Call after present; until then a new card shows its color. */
+/* Draws the Agent Monitor face when its counts changed, pulls new plugin
+ * thumbnails through source and draws the plugin name on cards without one.
+ * Call after present; until then a new card shows its color. */
 void sv_dashboard_lvgl_plugin_switcher_refresh_faces(
     sv_dashboard_lvgl_plugin_switcher_t *switcher,
     sv_dashboard_lvgl_plugin_switcher_face_source_t source,
