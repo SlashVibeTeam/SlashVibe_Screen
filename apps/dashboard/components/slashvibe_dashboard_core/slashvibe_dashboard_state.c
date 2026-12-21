@@ -435,3 +435,11 @@ uint64_t sv_dashboard_state_neighbor_task(const sv_dashboard_state_t *state, int
     }
     return 0U;
 }
+
+bool sv_dashboard_state_set_host_platform(sv_dashboard_state_t *state,
+                                          sv_app_host_platform_t platform)
+{
+    if(state == NULL || state->host_platform == platform) return false;
+    state->host_platform = platform;
+    return true;
+}

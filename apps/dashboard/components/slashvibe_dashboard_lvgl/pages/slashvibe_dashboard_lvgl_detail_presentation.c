@@ -30,7 +30,7 @@ bool sv_dashboard_lvgl_detail_present(
         out->body = first_nonempty(task->reply_text,
                                    task->progress_text,
                                    task->prompt_text,
-                                   "Live task details are projected by SlashVibe Mac.");
+                                   "Live task details are projected by SlashVibe.");
         break;
     case SV_HOST_TASK_CHECK:
     case SV_HOST_TASK_IDLE:
@@ -39,7 +39,7 @@ bool sv_dashboard_lvgl_detail_present(
         out->body = first_nonempty(task->reply_text,
                                    task->progress_text,
                                    task->prompt_text,
-                                   "Live task details are projected by SlashVibe Mac.");
+                                   "Live task details are projected by SlashVibe.");
         break;
     case SV_HOST_TASK_INPUT:
     case SV_HOST_TASK_APPROVE:
@@ -47,14 +47,14 @@ bool sv_dashboard_lvgl_detail_present(
         out->body = first_nonempty(task->progress_text,
                                    task->reply_text,
                                    task->prompt_text,
-                                   "Live task details are projected by SlashVibe Mac.");
+                                   "Live task details are projected by SlashVibe.");
         break;
     case SV_HOST_TASK_ERROR:
         out->current_step = "Issue reported";
         out->body = first_nonempty(task->progress_text,
                                    task->reply_text,
                                    task->prompt_text,
-                                   "Live task details are projected by SlashVibe Mac.");
+                                   "Live task details are projected by SlashVibe.");
         break;
     case SV_HOST_TASK_UNKNOWN:
     default:
@@ -63,7 +63,7 @@ bool sv_dashboard_lvgl_detail_present(
             task->progress_text,
             task->reply_text,
             task->prompt_text,
-            "SlashVibe Mac has not provided a reliable state for this task.");
+            "SlashVibe has not provided a reliable state for this task.");
         break;
     }
     return true;

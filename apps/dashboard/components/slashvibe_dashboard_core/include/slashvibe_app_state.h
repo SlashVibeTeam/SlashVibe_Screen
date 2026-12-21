@@ -23,6 +23,13 @@ typedef enum {
     SV_APP_CONNECTION_READY,
 } sv_app_connection_t;
 
+/* Computer named in Screen copy. Mac is the default until the host reports
+ * another platform. */
+typedef enum {
+    SV_APP_HOST_PLATFORM_MAC = 0,
+    SV_APP_HOST_PLATFORM_WINDOWS,
+} sv_app_host_platform_t;
+
 
 typedef struct {
     bool present;
@@ -109,6 +116,7 @@ const sv_app_metric_t *sv_app_workspace_metric_at(const sv_app_workspace_t *work
                                                   uint8_t index);
 const char *sv_app_connection_status_text(sv_app_connection_t connection);
 const char *sv_app_provider_name(sv_host_provider_t provider);
+const char *sv_app_host_platform_name(sv_app_host_platform_t platform);
 const char *sv_app_task_state_name(sv_host_task_state_t state);
 
 #ifdef __cplusplus

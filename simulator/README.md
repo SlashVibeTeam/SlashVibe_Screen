@@ -72,6 +72,8 @@ sh tools/simulator/run_markdown_demo.sh
 | Mission Board | Up/Down moves focus. Right opens Detail. |
 | Detail | Short Up/Down presses navigate sections. Holding for more than 250 ms scrolls continuously until release. Left or Escape returns. |
 | Waiting Detail | Use Up/Down to focus a row. Enter confirms a single choice, toggles a multiple-choice answer, or activates Done or Back. Press `X` to skip when permitted. Right requests a Mac session when available. |
+| Mac session | After Right, the Simulator confirms the takeover after 250 ms and shows the Host focus hint. Up/Down move the focus frame on the Screen only. Left returns to the same Detail. `K` (KEY4), `C` (question changed or answered on the Mac), and `N` (disconnect) also end the session. |
+| `W` | Simulate a host that reports Windows (`2B`), or switch back to Mac. Screen copy that names the computer follows it. |
 | `S` | Open Diagnostics. Left, Right, or Escape returns to Mission Board. |
 | `P` and `.` | Pause or resume the simulation clock. While paused, step forward 30 ms with `.`. |
 | `R` | Reset the fixture or restart the automatic motion demo. |
@@ -111,6 +113,10 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
   --capture-waiting-flow-dir /tmp/slashvibe-waiting-flow
 sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
   --capture-token-roll-dir /tmp/slashvibe-token-roll
+sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
+  --capture-host-focus-dir /tmp/slashvibe-host-focus
+sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
+  --capture-copy-dir /tmp/slashvibe-copy
 sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --motion-demo
 ```
 
@@ -124,6 +130,20 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   It also injects a Mac completion snapshot and verifies that local answers
   pause while the draft stays intact. Add `--reduced-motion` to check
   the same flow without animation.
+- The Host focus capture (`--capture-host-focus-dir PATH`) checks the
+  Host focus hint: nothing changes before the Mac confirms, the enter order
+  and 360 ms timing, the 120x72 frame at the right edge, frame movement without
+  local scrolling, recording that keeps the session, the 260 ms exit for
+  Left, KEY4, answered on the Mac, and disconnect, the frame color for
+  Waiting, Working, Ready, and Idle, and Left returning to the same Detail.
+  It prints one `HOST_FOCUS` line per check. The outline is a static demo
+  fixture and does not reflect the Mac window.
+- The copy capture (`--capture-copy-dir PATH`) checks platform-neutral
+  Screen copy: the disconnected List text and both Detail placeholders,
+  neither of which names the Mac. For Mac and Windows it then checks
+  `Right to open on …`, `Completing on …`, `Check on …` and the
+  `Open on …` title, that each fits its label on one line, and that the
+  Host focus hint keeps the app name.
 - The token capture records API, 5H, and 7D at 0, 85, 170, 190, 210, and
   230 ms. It exercises four changing slots, up to eight glyph nodes,
   serialized metric updates, and final values.

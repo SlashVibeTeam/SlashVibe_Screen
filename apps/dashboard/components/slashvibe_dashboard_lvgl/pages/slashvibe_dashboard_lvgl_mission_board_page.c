@@ -1498,7 +1498,7 @@ void sv_dashboard_lvgl_mission_board_page_render(
         set_cached_label(page->empty_label, page->empty_text,
                          sizeof(page->empty_text),
                          state->workspace.connection == SV_APP_CONNECTION_DISCONNECTED ?
-                             "Waiting for Mac Host" : "No active AI sessions");
+                             "Open SlashVibe on your computer" : "No active AI sessions");
     } else {
         set_hidden(page->empty_label, true);
     }

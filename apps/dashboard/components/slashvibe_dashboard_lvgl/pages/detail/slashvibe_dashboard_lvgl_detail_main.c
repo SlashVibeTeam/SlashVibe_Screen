@@ -174,13 +174,23 @@ static void render_waiting_header(sv_dashboard_lvgl_detail_page_t *page,
         return;
     }
 
-    const char *hint = sv_detail_waiting_can_open(task) ? "Right to open on Mac" : "Up/down to browse";
+    /* Copy naming the computer follows the platform the host reported. */
+    const char *computer = sv_app_host_platform_name(page->host_platform);
+    char right_to_open[sizeof(page->waiting_hint)];
+    char completing[sizeof(page->waiting_hint)];
+    char check[sizeof(page->waiting_hint)];
+    snprintf(right_to_open, sizeof(right_to_open), "Right to open on %s", computer);
+    snprintf(completing, sizeof(completing), "Completing on %s", computer);
+    snprintf(check, sizeof(check), "Check on %s", computer);
+    const char *hint = sv_detail_waiting_can_open(task) ? right_to_open : "Up/down to browse";
+    char host_hint[sizeof(page->waiting_hint)];
     if(interaction && interaction->host_session_active) {
-        hint = "On Mac · Left to return";
+        sv_dashboard_lvgl_detail_main_format_host_hint(task, host_hint, sizeof(host_hint));
+        hint = host_hint;
     } else if(task->waiting.completing_on_mac) {
-        hint = "Completing on Mac";
+        hint = completing;
     } else if(interaction != NULL && interaction->submission_unconfirmed) {
-        hint = "Check on Mac";
+        hint = check;
     } else if(interaction != NULL && interaction->submission_failed) {
         hint = "Not sent · press again";
     } else if(interaction && interaction->is_waiting) {
@@ -224,6 +234,7 @@ static void render_waiting_done(sv_dashboard_lvgl_detail_page_t *page,
         sv_detail_waiting_can_submit(task, interaction, interaction->checked_options);
     lv_obj_set_pos(page->waiting_done, SV_DASHBOARD_LVGL_SCREEN_W - 30 -
                    SV_DASHBOARD_LVGL_DETAIL_WAITING_DONE_W, row_y);
+    selected = selected && !interaction->host_session_active;
     lv_obj_set_style_border_opa(page->waiting_done, selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     lv_obj_set_style_shadow_opa(page->waiting_done, selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     lv_obj_set_style_text_color(page->waiting_done_label, lv_color_hex(available ?
@@ -366,7 +377,9 @@ static void render_detail_waiting_layout(
             page->waiting_selected_option_id = task->waiting.options[index].option_id;
         }
         if(!page->config.staggered_page_motion) {
-            sv_dashboard_lvgl_selection_glow_set_selected(glow, selected);
+            /* The joystick focus is on the Mac; no local row is focused. */
+            sv_dashboard_lvgl_selection_glow_set_selected(
+                glow, selected && !(interaction && interaction->host_session_active));
         }
         lv_obj_set_style_text_color(
             page->waiting_option[index],
@@ -443,8 +456,11 @@ void sv_dashboard_lvgl_detail_main_render(sv_dashboard_lvgl_detail_page_t *page,
                          SV_DASHBOARD_LVGL_DETAIL_INNER_W, LV_TEXT_FLAG_NONE);
         int32_t content_height = body_y + measured.y + 24;
         if(content_height < page->viewport_height) content_height = page->viewport_height;
+        snprintf(page->open_on_host_text, sizeof(page->open_on_host_text), "Open on %s",
+                 sv_app_host_platform_name(page->host_platform));
         render_detail_output_layout(page, task->waiting.can_open_host_session ?
-                                    "Open on Mac" : "Answer in the original app", task->waiting.question,
+                                    page->open_on_host_text : "Answer in the original app",
+                                    task->waiting.question,
                                     content_height, body_y, true);
         return;
     }
@@ -596,4 +612,71 @@ void sv_dashboard_lvgl_detail_main_render(sv_dashboard_lvgl_detail_page_t *page,
     }
     lv_obj_set_height(page->main_content,
                       page->main_content_height);
+}
+
+void sv_dashboard_lvgl_detail_main_format_host_hint(
+    const sv_host_task_t *task,
+    char *out,
+    size_t capacity)
+{
+    if(out == NULL || capacity == 0U) return;
+    const char *app = task != NULL && task->provider != SV_HOST_PROVIDER_UNKNOWN ?
+        sv_app_provider_name(task->provider) : "your computer";
+    snprintf(out, capacity, "Speak into %s · Left to return", app);
+}
+
+static lv_color_t host_dim_color(uint32_t normal_rgb, uint32_t dim_rgb, uint16_t dim_q16)
+{
+    return lv_color_hex(sv_dashboard_motion_lerp_rgb24(normal_rgb, dim_rgb, dim_q16));
+}
+
+void sv_dashboard_lvgl_detail_main_apply_host_dim(
+    sv_dashboard_lvgl_detail_page_t *page,
+    uint16_t dim_q16)
+{
+    if(page == NULL || page->viewport == NULL) return;
+    /* Leave styles to the page motion unless the hint is or was showing. */
+    if(dim_q16 == 0U && page->host_dim_q16 == 0U) return;
+    page->host_dim_q16 = dim_q16;
+    const bool waiting = page->waiting_header_fixed;
+    sv_dashboard_lvgl_text_roll_t *title = &page->working_section_header.title_roll;
+    if(title->current != NULL && !title->active) {
+        lv_obj_set_style_text_color(title->current, lv_color_hex(
+            sv_dashboard_motion_lerp_rgb24(lv_color_to_u32(title->current_color) & 0xFFFFFFU,
+                                           SV_DASHBOARD_LVGL_COLOR_HOST_DIM_ACCENT, dim_q16)), 0);
+    }
+    /* Non-Waiting Detail has no row colors in the approved design. A black
+     * scrim fades the body to the Waiting text gray; the page motion owns
+     * the body opacity, and the section header hint stays readable. */
+    lv_opa_t scrim = waiting ? LV_OPA_TRANSP : (lv_opa_t)sv_dashboard_motion_lerp(
+        LV_OPA_TRANSP, SV_DASHBOARD_LVGL_HOST_DIM_SCRIM_OPA, dim_q16);
+    lv_obj_set_style_bg_opa(page->host_scrim, scrim, 0);
+    sv_detail_surface_set_hidden(page->host_scrim, scrim == LV_OPA_TRANSP);
+    if(!waiting) return;
+
+    lv_obj_set_style_text_color(page->waiting_question, host_dim_color(
+        SV_DASHBOARD_LVGL_COLOR_TEXT, SV_DASHBOARD_LVGL_COLOR_HOST_DIM_TEXT, dim_q16), 0);
+    const int32_t row_width = sv_dashboard_motion_lerp(
+        SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_W, SV_DASHBOARD_LVGL_HOST_FOCUS_ROW_W, dim_q16);
+    for(uint8_t index = 0U; index < page->waiting_rendered_option_count &&
+        index < SV_HOST_MAX_WAITING_ROWS; ++index) {
+        lv_obj_t *container = page->waiting_option_container[index];
+        lv_obj_t *checkbox = page->waiting_option_checkbox[index];
+        const bool multi = lv_obj_get_style_border_width(checkbox, 0) > 0;
+        lv_obj_set_width(container, row_width);
+        lv_obj_set_style_bg_color(container, host_dim_color(
+            SV_DASHBOARD_LVGL_COLOR_ROW, SV_DASHBOARD_LVGL_COLOR_HOST_DIM_ROW, dim_q16), 0);
+        lv_obj_set_style_text_color(page->waiting_option[index], host_dim_color(
+            SV_DASHBOARD_LVGL_COLOR_TEXT, SV_DASHBOARD_LVGL_COLOR_HOST_DIM_TEXT, dim_q16), 0);
+        const lv_color_t accent = host_dim_color(
+            SV_DASHBOARD_LVGL_COLOR_WAITING, SV_DASHBOARD_LVGL_COLOR_HOST_DIM_ACCENT, dim_q16);
+        if(multi) {
+            lv_obj_set_style_bg_color(checkbox, accent, 0);
+            lv_obj_set_style_border_color(checkbox, host_dim_color(
+                SV_DASHBOARD_LVGL_COLOR_TEXT_SECONDARY, SV_DASHBOARD_LVGL_COLOR_HOST_DIM_ACCENT,
+                dim_q16), 0);
+        } else {
+            lv_obj_set_style_text_color(page->waiting_option_key[index], accent, 0);
+        }
+    }
 }

@@ -77,6 +77,10 @@ bool large_dashboard_handle_key(uint32_t key);
 bool large_dashboard_handle_send(void);
 /* UI task only. Emits a bounded skip intent for a capable Waiting request. */
 bool large_dashboard_handle_skip(void);
+/* UI task only. KEY4 ends an open Mac session through RETURN and keeps the same Detail; the
+ * plugin switcher handles KEY4 on its own route. Returns true when a session ended and the
+ * update was presented, false when no Mac session was open or presenting failed. */
+bool large_dashboard_handle_source_switch(void);
 bool large_dashboard_start_joystick_hold(uint32_t physical_key);
 bool large_dashboard_start_joystick_hold_at(uint32_t physical_key, uint32_t sample_ms, bool has_time);
 void large_dashboard_stop_joystick_hold(void);

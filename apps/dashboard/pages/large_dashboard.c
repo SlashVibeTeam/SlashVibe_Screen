@@ -1,5 +1,6 @@
 #include "large_dashboard.h"
 #include "slashvibe_hostlink_navigation.h"
+#include "slashvibe_hostlink.h"
 #include "hostlink/input_report.h"
 #include "slashvibe_hostlink_interaction_action.h"
 #include "slashvibe_hostlink_local_navigation.h"
@@ -37,6 +38,9 @@ static sv_dashboard_joystick_hold_t s_joystick_hold;
 static bool s_core_ready;
 static bool s_remote_requires_center;
 enum { WAITING_RESULT_TIMEOUT_MS = 8000 };
+/* Held joystick refreshes move the Host focus frame at this rate. */
+enum { HOST_FOCUS_REPEAT_MS = 200 };
+static uint32_t s_host_focus_moved_ms;
 static uint32_t s_submission_sequence;
 static uint32_t s_submission_started_ms;
 static sv_local_navigation_snapshot_t s_local_navigation;
@@ -381,7 +385,7 @@ static bool apply_action(const sv_dashboard_action_t *action)
         if(!task || s_dashboard.pending_host_session_waiting_id != waiting ||
            task->waiting.completing_on_mac) {
             sv_dashboard_controller_request_host_session_return(&s_dashboard);
-            s_state->detail_interaction.host_session_active = false;
+            sv_detail_interaction_set_host_session(&s_state->detail_interaction, false);
         }
     }
     const bool entering_detail = !was_detail &&
@@ -719,13 +723,13 @@ static void check_waiting_results(uint32_t now_ms)
         if(s_state->detail_interaction.host_session_active) {
             return;
         }
-        s_state->detail_interaction.host_session_active = true;
+        sv_detail_interaction_set_host_session(&s_state->detail_interaction, true);
     } else if(status == SV_HOST_OPEN_UNCONFIRMED || s_state->detail_interaction.host_session_active ||
               (int32_t)(now_ms - s_dashboard.open_started_ms) >= WAITING_RESULT_TIMEOUT_MS) {
         /* The Mac may have taken control before a short write or flush timeout.
          * Return control using the original operation ID. */
         sv_dashboard_controller_request_host_session_return(&s_dashboard);
-        s_state->detail_interaction.host_session_active = false;
+        sv_detail_interaction_set_host_session(&s_state->detail_interaction, false);
         s_state->detail_interaction.submission_unconfirmed = true;
     } else {
         return;
@@ -736,9 +740,21 @@ static void check_waiting_results(uint32_t now_ms)
     (void)present_and_execute();
 }
 
+/* 0x2B host platform: name Windows when the host reports it, else Mac. */
+static void sync_host_platform(void)
+{
+    const sv_app_host_platform_t platform =
+        slashvibe_hostlink_get_host_platform() == SLASHVIBE_HOST_PLATFORM_WINDOWS ?
+        SV_APP_HOST_PLATFORM_WINDOWS : SV_APP_HOST_PLATFORM_MAC;
+    if(!sv_dashboard_state_set_host_platform(s_state, platform)) return;
+    if(!++s_state->revision) ++s_state->revision;
+    (void)present_and_execute();
+}
+
 void large_dashboard_tick(uint32_t now_ms)
 {
     sync_other_dictation();
+    if(s_core_ready) sync_host_platform();
     uint32_t failed;
     bool missing_round, unconfirmed;
     if(s_core_ready && slashvibe_hostlink_take_selection_failure(&failed, &missing_round, &unconfirmed)) {
@@ -1047,27 +1063,53 @@ bool large_dashboard_get_motion_inspection(
     return true;
 }
 
+/* Demo-only: while the Mac scrolls its window, the frame follows the
+ * joystick on the Screen. No Mac scroll position is read. */
+static bool move_host_focus(int8_t direction, bool edge)
+{
+    if(!s_core_ready || !open_detail_requested() ||
+       !s_state->detail_interaction.host_session_active) return false;
+    const uint32_t now = lv_tick_get();
+    if(!edge && (now - s_host_focus_moved_ms) < HOST_FOCUS_REPEAT_MS) return false;
+    if(!sv_detail_interaction_move_host_focus(&s_state->detail_interaction, direction)) {
+        return false;
+    }
+    s_host_focus_moved_ms = now;
+    if(!++s_state->revision) ++s_state->revision;
+    return present_and_execute();
+}
+
+/* Return control to the Screen through the existing RETURN flow and stay on
+ * the same Detail. */
+static bool end_host_session(void)
+{
+    if(!open_detail_requested()) return false;
+    sv_dashboard_controller_request_host_session_return(&s_dashboard);
+    sv_detail_interaction_set_host_session(&s_state->detail_interaction, false);
+    if(!++s_state->revision) ++s_state->revision;
+    return present_and_execute();
+}
+
+bool large_dashboard_handle_source_switch(void)
+{
+    sync_other_dictation();
+    return s_core_ready && end_host_session();
+}
+
 static bool large_dashboard_handle_logical_key(uint32_t key)
 {
     sync_other_dictation();
     if(!s_core_ready) return false;
-    if((key == LV_KEY_UP || key == LV_KEY_DOWN) && !local_vertical_allowed()) return true;
+    if((key == LV_KEY_UP || key == LV_KEY_DOWN) && !local_vertical_allowed()) {
+        (void)move_host_focus(key == LV_KEY_UP ? -1 : 1, true);
+        return true;
+    }
     note_user_activity(lv_tick_get());
     if(open_detail_requested()) {
         if(key == LV_KEY_LEFT || key == LV_KEY_ESC) {
-            const sv_host_task_t *task = current_detail_task();
-            bool return_to_waiting = task &&
-                (task->state == SV_HOST_TASK_INPUT || task->state == SV_HOST_TASK_APPROVE);
+            /* Left from a Mac session always returns to the same Detail. */
             sv_dashboard_joystick_hold_stop(&s_joystick_hold);
-            sv_dashboard_controller_request_host_session_return(&s_dashboard);
-            if(return_to_waiting) {
-                s_state->detail_interaction.host_session_active = false;
-                if(!++s_state->revision) ++s_state->revision;
-                return present_and_execute();
-            }
-            sv_dashboard_action_t action =
-                sv_dashboard_action_simple(SV_DASHBOARD_ACTION_BACK);
-            return apply_action(&action);
+            return end_host_session();
         }
         if(key == LV_KEY_RIGHT || key == LV_KEY_ENTER) return true;
     }
@@ -1219,6 +1261,10 @@ bool large_dashboard_start_joystick_hold_at(uint32_t physical_key, uint32_t samp
      * an edge. Replaying RIGHT would issue OpenHostSession every 200 ms. */
     if(same_direction && logical_key != LV_KEY_UP && logical_key != LV_KEY_DOWN)
         return true;
+    if(remote_browsing_requested() &&
+       (logical_key == LV_KEY_UP || logical_key == LV_KEY_DOWN)) {
+        (void)move_host_focus(logical_key == LV_KEY_UP ? -1 : 1, !same_direction);
+    }
     if(remote_browsing_requested()) {
         if(!local_allowed) sv_dashboard_joystick_hold_stop(&s_joystick_hold);
         if(logical_key == LV_KEY_UP || logical_key == LV_KEY_DOWN) {
