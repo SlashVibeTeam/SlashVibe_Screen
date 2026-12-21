@@ -88,15 +88,16 @@ The transaction has version u8 (6), mode u8 (0 full, 1 delta), snapshot ID u64, 
 
 Fields 1–3 are provider u8, state u8 and elapsed seconds u32. Fields 4–7 are title, progress, prompt and reply. Add requires fields 2–7. State values 0–6 are Idle, Run, Check, Input, Approve, Error and Unknown.
 
-The provider field has exactly one byte. IDs 0–5 are unspecified, Claude Code, Codex CLI, Gemini CLI, Cursor and Codex App. IDs 2 and 5 share the Codex icon. The remaining values follow this table.
+The provider field has exactly one byte. IDs 0–5 are unspecified, Claude Code, Codex CLI, Gemini CLI, Cursor and Codex App. IDs 2 and 5 share the Codex icon, and IDs 4 and 28 share the Cursor icon. The remaining values follow this table.
 
 | IDs | Providers in order |
 | --- | --- |
 | 6–12 | Antigravity, Claude, Cline, CodeBuddy, Devin, DSH, GitHub Copilot |
 | 13–19 | Grok Bot, Hermes Agent, Junie, Kilo Code, Kimi Code, Kiro, OpenClaw |
 | 20–27 | OpenCode, OpenHands, Pi Agent, Qoder, Qwen Code, Roo Code, Trae, Windsurf |
+| 28 | Grok Build |
 
-Unknown IDs remain in the digest and leave the icon area empty. Omission on add is canonically `01 01 00 00`. Omission on update retains the provider. Explicit 0 clears it. Grok Bot encodes as `01 01 00 0D`, and unmapped ID 28 as `01 01 00 1C`. These IDs apply to V6 task field 1. The Token metrics enum stays independent. Older firmware requires field 1 on add and validates its older ID range. Confirm receiver support before using extensions.
+Unknown IDs remain in the digest and leave the icon area empty. Omission on add is canonically `01 01 00 00`. Omission on update retains the provider. Explicit 0 clears it. Grok Bot encodes as `01 01 00 0D`, Grok Build as `01 01 00 1C`, and unmapped ID 29 as `01 01 00 1D`. These IDs apply to V6 task field 1. The Token metrics enum stays independent. Older firmware requires field 1 on add and validates its older ID range. Confirm receiver support before using extensions.
 
 The state digest is CRC32 over canonical add operations in ascending task ID order, followed by order, selection and present metrics or board metadata. Apply the reassembled transaction atomically. Reuse the commit ACK for duplicate transactions and send a full snapshot again after a baseline reject. [Task decoding](../../components/sv_hostlink_tasks/src/task_state_v6.c) · [Snapshot channel](../../components/sv_hostlink/src/messages/snapshot/channel.c)
 
