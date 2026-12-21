@@ -1410,7 +1410,8 @@ static void sync_host_focus(sv_dashboard_lvgl_detail_page_t *page,
     sv_dashboard_lvgl_host_focus_set_color(
         focus, lv_color_hex(sv_dashboard_lvgl_host_focus_color_rgb(task->state)));
     sv_dashboard_lvgl_host_focus_set_step(
-        focus, interaction->host_focus_step, SV_DETAIL_HOST_FOCUS_STEP_COUNT);
+        focus, interaction->host_focus_step, SV_DETAIL_HOST_FOCUS_STEP_COUNT,
+        interaction->host_focus_scroll);
     if(interaction->host_session_active !=
        sv_dashboard_lvgl_host_focus_is_active(focus)) {
         lv_obj_update_layout(page->scrollbar.thumb);

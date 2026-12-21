@@ -80,8 +80,10 @@ typedef struct {
     bool submission_failed;
     bool host_session_active;
     /* Demo-only: the frame follows the joystick on the Screen and does not
-     * reflect the Mac window position. */
+     * reflect the Mac window position. Pushing past the top scrolls the
+     * outline instead; host_focus_scroll counts those steps. */
     uint8_t host_focus_step;
+    uint16_t host_focus_scroll;
     uint8_t checked_options;
     uint32_t adopted_dictation_round;
     bool other_listening, other_failed;

@@ -639,11 +639,15 @@ void sv_dashboard_lvgl_detail_main_apply_host_dim(
     if(dim_q16 == 0U && page->host_dim_q16 == 0U) return;
     page->host_dim_q16 = dim_q16;
     const bool waiting = page->waiting_header_fixed;
+    /* Only the Waiting status word dims; Working, Ready and Idle keep their
+     * status color so the session state stays readable. */
+    const uint16_t title_dim_q16 = waiting ? dim_q16 : 0U;
     sv_dashboard_lvgl_text_roll_t *title = &page->working_section_header.title_roll;
     if(title->current != NULL && !title->active) {
         lv_obj_set_style_text_color(title->current, lv_color_hex(
             sv_dashboard_motion_lerp_rgb24(lv_color_to_u32(title->current_color) & 0xFFFFFFU,
-                                           SV_DASHBOARD_LVGL_COLOR_HOST_DIM_ACCENT, dim_q16)), 0);
+                                           SV_DASHBOARD_LVGL_COLOR_HOST_DIM_ACCENT,
+                                           title_dim_q16)), 0);
     }
     /* Non-Waiting Detail has no row colors in the approved design. A black
      * scrim fades the body to the Waiting text gray; the page motion owns

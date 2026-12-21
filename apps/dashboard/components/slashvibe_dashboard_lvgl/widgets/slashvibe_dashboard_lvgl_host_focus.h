@@ -45,6 +45,7 @@ typedef struct {
     sv_dashboard_lvgl_host_focus_phase_t phase;
     lv_color_t color;
     int32_t frame_y;
+    int32_t lines_offset;
     uint32_t started_ms;
     uint16_t dim_q16;
     bool reduced_motion;
@@ -58,11 +59,13 @@ bool sv_dashboard_lvgl_host_focus_create(
 void sv_dashboard_lvgl_host_focus_set_color(
     sv_dashboard_lvgl_host_focus_t *focus,
     lv_color_t color);
-/* Place the frame at step / step_count of its vertical travel. */
+/* Place the frame at step / step_count of its vertical travel and scroll the
+ * outline down by scroll frame steps. */
 void sv_dashboard_lvgl_host_focus_set_step(
     sv_dashboard_lvgl_host_focus_t *focus,
     uint8_t step,
-    uint8_t step_count);
+    uint8_t step_count,
+    uint16_t scroll);
 /* Start the enter or exit motion. origin is the scrollbar thumb the frame
  * grows from and shrinks back into, in parent coordinates. */
 void sv_dashboard_lvgl_host_focus_set_active(
