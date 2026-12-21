@@ -13,9 +13,11 @@ enum {
     SV_DETAIL_SCROLL_STEP = 120,
     SV_DETAIL_CONTEXT_SCROLL_STEP = 240,
     SV_DETAIL_MAX_WAITING_ROWS = SV_HOST_MAX_WAITING_ROWS + 1,
-    /* Positions of the on-device Host focus frame while the Mac owns the
-     * joystick. Step 0 is the top of the conversation outline. */
-    SV_DETAIL_HOST_FOCUS_STEP_COUNT = 12,
+    /* Travel of the on-device Host focus frame while the Mac owns the
+     * joystick, in pixels from the top of the conversation outline. The
+     * frame slides at this speed for as long as Up or Down is held. */
+    SV_DETAIL_HOST_FOCUS_TRAVEL_PX = 316,
+    SV_DETAIL_HOST_FOCUS_SPEED_PX_PER_SEC = 240,
 };
 
 typedef enum {
@@ -80,9 +82,9 @@ typedef struct {
     bool submission_failed;
     bool host_session_active;
     /* Demo-only: the frame follows the joystick on the Screen and does not
-     * reflect the Mac window position. Pushing past the top scrolls the
-     * outline instead; host_focus_scroll counts those steps. */
-    uint8_t host_focus_step;
+     * reflect the Mac window position. host_focus_y is the frame offset in
+     * pixels; past the top the outline scrolls by host_focus_scroll pixels. */
+    uint16_t host_focus_y;
     uint16_t host_focus_scroll;
     uint8_t checked_options;
     uint32_t adopted_dictation_round;
@@ -143,10 +145,11 @@ sv_detail_interaction_result_t sv_detail_interaction_handle(
  * the bottom of the outline, where the latest conversation lines are. */
 void sv_detail_interaction_set_host_session(sv_detail_interaction_t *state,
                                             bool active);
-/* Move the Host focus frame one step up (direction < 0) or down. Returns
- * false when the session is inactive or the frame is already at the edge. */
+/* Move the Host focus by delta_px, up when negative. The frame moves first;
+ * at the top Up scrolls the outline, and at the bottom Down scrolls it back.
+ * Returns false when the session is inactive or nothing moved. */
 bool sv_detail_interaction_move_host_focus(sv_detail_interaction_t *state,
-                                           int8_t direction);
+                                           int32_t delta_px);
 
 /* Apply a bounded pixel delta without changing the active detail surface. */
 sv_detail_interaction_result_t sv_detail_interaction_scroll(

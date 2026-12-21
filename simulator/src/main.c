@@ -76,7 +76,6 @@ typedef struct {
     /* Host session demo: the Mac confirms OPEN after a short round trip. */
     bool host_takeover_pending;
     uint32_t host_takeover_due_ms;
-    uint32_t host_focus_next_ms;
 } simulator_t;
 
 enum {
@@ -218,7 +217,6 @@ static bool skip_waiting_question(simulator_t *simulator)
 
 enum {
     SIM_HOST_TAKEOVER_MS = 250,
-    SIM_HOST_FOCUS_REPEAT_MS = 200,
 };
 
 static bool host_session_active(const simulator_t *simulator)
@@ -270,11 +268,11 @@ static void update_host_takeover(simulator_t *simulator)
     set_host_session(simulator, true);
 }
 
-static bool move_host_focus(simulator_t *simulator, int8_t direction)
+static bool move_host_focus(simulator_t *simulator, int32_t delta_px)
 {
     if(!host_session_active(simulator) ||
        !sv_detail_interaction_move_host_focus(
-           &simulator->scenario.state.detail_interaction, direction)) return false;
+           &simulator->scenario.state.detail_interaction, delta_px)) return false;
     publish_interaction(simulator);
     return true;
 }
@@ -282,19 +280,28 @@ static bool move_host_focus(simulator_t *simulator, int8_t direction)
 static void update_scroll_hold(simulator_t *simulator)
 {
     if(host_session_active(simulator)) {
-        /* Up/Down scroll the Mac window; on the Screen only the frame moves. */
+        /* Up/Down scroll the Mac window; on the Screen the frame slides for
+         * as long as the key is held, as on the device. */
         const Uint8 *keyboard = SDL_GetKeyboardState(NULL);
         bool up = keyboard[SDL_SCANCODE_UP] != 0;
         bool down = keyboard[SDL_SCANCODE_DOWN] != 0;
         int8_t direction = up == down ? 0 : (down ? 1 : -1);
+        uint32_t elapsed = simulator->now_ms - simulator->scroll_hold_last_ms;
+        simulator->scroll_hold_last_ms = simulator->now_ms;
         if(direction != simulator->scroll_hold_direction) {
             simulator->scroll_hold_direction = direction;
-            if(direction != 0) (void)move_host_focus(simulator, direction);
-            simulator->host_focus_next_ms = simulator->now_ms + SIM_HOST_FOCUS_REPEAT_MS;
-        } else if(direction != 0 &&
-                  (int32_t)(simulator->now_ms - simulator->host_focus_next_ms) >= 0) {
-            (void)move_host_focus(simulator, direction);
-            simulator->host_focus_next_ms = simulator->now_ms + SIM_HOST_FOCUS_REPEAT_MS;
+            simulator->scroll_hold_remainder_ms = 0U;
+            elapsed = 0U;
+        }
+        if(direction != 0) {
+            if(elapsed > SV_DASHBOARD_DETAIL_SCROLL_MAX_FRAME_MS) {
+                elapsed = SV_DASHBOARD_DETAIL_SCROLL_MAX_FRAME_MS;
+            }
+            const uint32_t scaled = elapsed * SV_DETAIL_HOST_FOCUS_SPEED_PX_PER_SEC +
+                                    simulator->scroll_hold_remainder_ms;
+            simulator->scroll_hold_remainder_ms = scaled % 1000U;
+            const int32_t delta = (int32_t)(scaled / 1000U);
+            if(delta != 0) (void)move_host_focus(simulator, direction * delta);
         }
         simulator->scroll_hold_activated = true;
         return;
@@ -1722,26 +1729,25 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
     /* 4. The joystick moves the frame on the Screen only. */
     const int32_t bottom_y = lv_obj_get_y(focus->frame.root);
     const int32_t track_before = lv_obj_get_y(detail->track);
-    bool moved = move_host_focus(simulator, -1) && move_host_focus(simulator, -1) &&
-                 move_host_focus(simulator, -1);
+    /* About 0.1 s of hold at the slide speed. */
+    const int32_t step_px = 26;
+    bool moved = move_host_focus(simulator, -3 * step_px);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= lv_obj_get_y(focus->frame.root) < bottom_y &&
              lv_obj_get_y(detail->track) == track_before &&
              capture_frame(simulator, directory, "host-05-up3", 0);
-    moved &= move_host_focus(simulator, 1);
+    moved &= move_host_focus(simulator, step_px);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= capture_frame(simulator, directory, "host-06-down1", 0);
     const sv_detail_interaction_t *interaction =
         &simulator->scenario.state.detail_interaction;
-    while(interaction->host_focus_step > 0U && move_host_focus(simulator, -1)) {}
+    moved &= move_host_focus(simulator, -(int32_t)interaction->host_focus_y);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= lv_obj_get_y(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y &&
              focus->lines_offset == 0 &&
              capture_frame(simulator, directory, "host-07-top", 0);
-    /* Past the top, Up scrolls the outline down one frame step at a time. */
-    const int32_t step_px =
-        SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL / SV_DETAIL_HOST_FOCUS_STEP_COUNT;
-    moved &= move_host_focus(simulator, -1) && move_host_focus(simulator, -1);
+    /* Past the top, Up scrolls the outline down instead. */
+    moved &= move_host_focus(simulator, -2 * step_px);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= lv_obj_get_y(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y &&
              focus->lines_offset == 2 * step_px &&
@@ -1753,12 +1759,12 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
              lv_obj_get_y(detail->track) == track_before &&
              capture_frame(simulator, directory, "host-07-top-scroll", 0);
     /* Down moves the frame back to the bottom, then scrolls to the latest. */
-    moved &= move_host_focus(simulator, 1);
+    moved &= move_host_focus(simulator, step_px);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= lv_obj_get_y(focus->frame.root) ==
                  SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y + step_px &&
              focus->lines_offset == 2 * step_px;
-    for(unsigned i = 0U; i < 20U; ++i) (void)move_host_focus(simulator, 1);
+    moved &= move_host_focus(simulator, SV_DETAIL_HOST_FOCUS_TRAVEL_PX + 4 * step_px);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= lv_obj_get_y(focus->frame.root) == bottom_y && focus->lines_offset == 0 &&
              !move_host_focus(simulator, 1);

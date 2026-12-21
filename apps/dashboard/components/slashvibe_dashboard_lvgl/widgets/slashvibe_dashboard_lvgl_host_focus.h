@@ -59,13 +59,12 @@ bool sv_dashboard_lvgl_host_focus_create(
 void sv_dashboard_lvgl_host_focus_set_color(
     sv_dashboard_lvgl_host_focus_t *focus,
     lv_color_t color);
-/* Place the frame at step / step_count of its vertical travel and scroll the
- * outline down by scroll frame steps. */
-void sv_dashboard_lvgl_host_focus_set_step(
+/* Move the frame to y_px below the top of its travel and scroll the outline
+ * down by scroll_px. Hold moves arrive every frame, so this draws at once. */
+void sv_dashboard_lvgl_host_focus_set_position(
     sv_dashboard_lvgl_host_focus_t *focus,
-    uint8_t step,
-    uint8_t step_count,
-    uint16_t scroll);
+    int32_t y_px,
+    int32_t scroll_px);
 /* Start the enter or exit motion. origin is the scrollbar thumb the frame
  * grows from and shrinks back into, in parent coordinates. */
 void sv_dashboard_lvgl_host_focus_set_active(

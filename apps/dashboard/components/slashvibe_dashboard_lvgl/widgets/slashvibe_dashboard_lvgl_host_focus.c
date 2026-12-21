@@ -278,24 +278,22 @@ void sv_dashboard_lvgl_host_focus_set_color(
     lv_obj_set_style_border_color(focus->morph, color, 0);
 }
 
-void sv_dashboard_lvgl_host_focus_set_step(
-    sv_dashboard_lvgl_host_focus_t *focus,
-    uint8_t step,
-    uint8_t step_count,
-    uint16_t scroll)
+static void apply_position(sv_dashboard_lvgl_host_focus_t *focus,
+                           int32_t y_px,
+                           int32_t scroll_px)
 {
-    if(focus == NULL || focus->lens == NULL || step_count == 0U) return;
-    if(step > step_count) step = step_count;
-    const int32_t step_px = SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL / step_count;
-    const int32_t offset = (int32_t)(((uint32_t)scroll * (uint32_t)step_px) %
-                                     SV_DASHBOARD_LVGL_HOST_FOCUS_LINES_PERIOD);
+    if(y_px < 0) y_px = 0;
+    if(y_px > SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL) {
+        y_px = SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL;
+    }
+    if(scroll_px < 0) scroll_px = 0;
+    const int32_t offset = scroll_px % SV_DASHBOARD_LVGL_HOST_FOCUS_LINES_PERIOD;
     if(offset != focus->lines_offset) {
         focus->lines_offset = offset;
         offset_lines(focus->lines, offset);
         offset_lines(focus->lens_lines, offset);
     }
-    int32_t y = SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y +
-        (SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL * step) / step_count;
+    const int32_t y = SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y + y_px;
     if(y == focus->frame_y) return;
     focus->frame_y = y;
     if(focus->phase == SV_DASHBOARD_LVGL_HOST_FOCUS_SHOWN) {
@@ -303,6 +301,15 @@ void sv_dashboard_lvgl_host_focus_set_step(
         place_lens(focus, &rect, LV_OPA_COVER);
         lv_obj_set_pos(focus->frame.root, rect.x, rect.y);
     }
+}
+
+void sv_dashboard_lvgl_host_focus_set_position(
+    sv_dashboard_lvgl_host_focus_t *focus,
+    int32_t y_px,
+    int32_t scroll_px)
+{
+    if(focus == NULL || focus->lens == NULL) return;
+    apply_position(focus, y_px, scroll_px);
 }
 
 void sv_dashboard_lvgl_host_focus_set_active(
