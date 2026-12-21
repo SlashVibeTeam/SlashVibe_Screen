@@ -1705,7 +1705,7 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
 
     /* 3. Geometry and Waiting color. */
     lv_obj_update_layout(detail->root);
-    ok &= host_focus_report("3 frame 120x72 at right edge, Waiting yellow",
+    ok &= host_focus_report("3 frame size at right edge, Waiting yellow",
         lv_obj_get_width(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_W &&
         lv_obj_get_height(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_H &&
         lv_obj_get_x(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_X &&

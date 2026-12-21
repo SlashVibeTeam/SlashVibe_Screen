@@ -65,8 +65,9 @@ bool sv_dashboard_lvgl_take_detail_history_rebase(
 bool sv_dashboard_lvgl_detail_history_active_index(
     const sv_dashboard_lvgl_t *renderer,
     int8_t *out_active_index);
-/* Returns true while a Detail content identity switch is in progress and input must wait.
- * List/Detail page transitions only animate and never block navigation. */
+/* Returns true while input must wait: during a Detail content identity switch, or while a
+ * transition into a page other than List or Detail runs. List/Detail transitions only
+ * animate and never block navigation. */
 bool sv_dashboard_lvgl_detail_input_blocked(
     const sv_dashboard_lvgl_t *renderer);
 bool sv_dashboard_lvgl_handle_key(sv_dashboard_lvgl_t *renderer,

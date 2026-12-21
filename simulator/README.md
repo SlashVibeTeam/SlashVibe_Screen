@@ -131,8 +131,8 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   pause while the draft stays intact. Add `--reduced-motion` to check
   the same flow without animation.
 - The Host focus capture (`--capture-host-focus-dir PATH`) checks the
-  Host focus hint: nothing changes before the Mac confirms, the enter order and
-  360 ms timing, the 120x72 frame at the right edge, frame movement without
+  Host focus hint: nothing changes before the Mac confirms, the enter order
+  and 360 ms timing, the 120x72 frame at the right edge, frame movement without
   local scrolling, recording that keeps the session, the 260 ms exit for
   Left, KEY4, answered on the Mac, and disconnect, the frame color for
   Waiting, Working, Ready, and Idle, and Left returning to the same Detail.
@@ -140,9 +140,10 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   fixture and does not reflect the Mac window.
 - The copy capture (`--capture-copy-dir PATH`) checks platform-neutral
   Screen copy: the disconnected List text and both Detail placeholders,
-  neither of which names the Mac. For Mac and Windows it then checks `Right to open on …`,
-  `Completing on …`, `Check on …` and the `Open on …` title, that each fits
-  its label on one line, and that the Host focus hint keeps the app name.
+  neither of which names the Mac. For Mac and Windows it then checks
+  `Right to open on …`, `Completing on …`, `Check on …` and the
+  `Open on …` title, that each fits its label on one line, and that the
+  Host focus hint keeps the app name.
 - The token capture records API, 5H, and 7D at 0, 85, 170, 190, 210, and
   230 ms. It exercises four changing slots, up to eight glyph nodes,
   serialized metric updates, and final values.
