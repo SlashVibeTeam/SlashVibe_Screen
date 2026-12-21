@@ -10,6 +10,7 @@
 #include "hostlink/usb_frame_tx.h"
 #include "usb_cdc_runtime.h"
 #include "usb_ota_session_runtime.h"
+#include "slashvibe_tx_usb_ota_bridge.h"
 
 static usb_ctl1_platform_t s_platform;
 esp_err_t usb_ctl1_configure_platform(const usb_ctl1_platform_t *platform)
@@ -82,7 +83,8 @@ bool usb_ctl1_poll(void)
         sv_ctl1_poll_tx_power(&power_events, &stream);
 #endif
     /* A TX OTA reboots the controller; its USB drop is not an undock. */
-    if(!usb_ota_session_runtime_is_active()) {
+    const bool ota_active = usb_ota_session_runtime_is_active() || slashvibe_tx_usb_ota_bridge_is_active();
+    if(!sv_ctl1_dock_paused(&dock_events, ota_active, usb_ctl1_now_ms())) {
         slashvibe_tx_usb_dock_t dock;
         slashvibe_tx_usb_runtime_get_dock(&dock);
         sv_ctl1_poll_tx_dock(&dock_events, &stream, &dock);

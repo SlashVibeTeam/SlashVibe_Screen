@@ -22,6 +22,19 @@ const char *sv_ctl1_tx_dock(const sv_ctl1_device_t *device, sv_ctl1_value_t args
     return sv_ctl1_tx_dock_json(&dock, out, size);
 }
 
+bool sv_ctl1_dock_paused(sv_ctl1_dock_events_t *e, bool ota_active, uint32_t now)
+{
+    if(ota_active) {
+        e->ota_seen = true;
+        e->ota_seen_ms = now;
+        return true;
+    }
+    if(!e->ota_seen) return false;
+    if(now - e->ota_seen_ms < SV_CTL1_TX_DOCK_OTA_TAIL_MS) return true;
+    e->ota_seen = false;
+    return false;
+}
+
 void sv_ctl1_poll_tx_dock(sv_ctl1_dock_events_t *e, sv_ctl1_stream_t *s, const slashvibe_tx_usb_dock_t *now_dock)
 {
     if(!s->session.ready || s->count || s->session.worker || s->quarantined) return;

@@ -129,8 +129,27 @@ static void events(void)
     assert(s_frames == 4);
 }
 
+static void ota_pause(void)
+{
+    sv_ctl1_dock_events_t e = {0};
+    assert(!sv_ctl1_dock_paused(&e, false, 100));
+    /* Screen or TX OTA running: paused. */
+    assert(sv_ctl1_dock_paused(&e, true, 1000));
+    assert(sv_ctl1_dock_paused(&e, true, 5000));
+    /* TX reboots after the update ends: still paused through the tail. */
+    assert(sv_ctl1_dock_paused(&e, false, 5000 + SV_CTL1_TX_DOCK_OTA_TAIL_MS - 1));
+    assert(!sv_ctl1_dock_paused(&e, false, 5000 + SV_CTL1_TX_DOCK_OTA_TAIL_MS));
+    assert(!sv_ctl1_dock_paused(&e, false, 5000 + 2 * SV_CTL1_TX_DOCK_OTA_TAIL_MS));
+    /* Wraparound of the u32 clock keeps the tail length. */
+    e = (sv_ctl1_dock_events_t){0};
+    assert(sv_ctl1_dock_paused(&e, true, UINT32_MAX - 10));
+    assert(sv_ctl1_dock_paused(&e, false, 100));
+    assert(!sv_ctl1_dock_paused(&e, false, SV_CTL1_TX_DOCK_OTA_TAIL_MS));
+}
+
 int main(void)
 {
+    ota_pause();
     tracker();
     json();
     events();
