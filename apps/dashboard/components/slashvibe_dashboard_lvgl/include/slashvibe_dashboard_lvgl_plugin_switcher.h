@@ -54,8 +54,9 @@ typedef struct {
     void (*free_pixels)(void *pixels);
 } sv_dashboard_lvgl_plugin_switcher_config_t;
 
-/* Top bar: session counts on the left, controller battery and host clock on
- * the right. Invalid values are left out. */
+/* Session counts for the Agent Monitor face, and the controller battery and
+ * host clock for the top bar's right side. Invalid battery and clock values
+ * are left out. */
 typedef struct {
     uint16_t waiting;
     uint16_t working;
@@ -90,8 +91,6 @@ typedef struct {
 typedef struct {
     sv_dashboard_lvgl_plugin_switcher_config_t config;
     lv_obj_t *root;
-    lv_obj_t *counts;
-    lv_obj_t *count_labels[4];
     lv_obj_t *clock_group;
     lv_obj_t *battery;
     lv_obj_t *clock;
@@ -125,8 +124,8 @@ typedef struct {
     uint32_t slide_started_ms;
 } sv_dashboard_lvgl_plugin_switcher_t;
 
-/* Session counts for the top bar and the Agent Monitor face. Battery and
- * clock are left as they are.
+/* Session counts for the Agent Monitor face. Battery and clock are left as
+ * they are.
  * Waiting covers Input and Approve; Error and Unknown are not counted. */
 void sv_dashboard_lvgl_plugin_switcher_describe_workspace(
     const sv_app_workspace_t *workspace,
