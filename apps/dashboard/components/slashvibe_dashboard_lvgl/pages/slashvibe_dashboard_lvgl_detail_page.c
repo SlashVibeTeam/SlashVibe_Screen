@@ -1033,7 +1033,7 @@ static void set_detail_section_labels(
                        task->elapsed_seconds / 60U);
     }
     if(page->host_session_active) {
-        sv_dashboard_lvgl_detail_main_host_hint(task, meta, sizeof(meta));
+        sv_dashboard_lvgl_detail_main_format_host_hint(task, meta, sizeof(meta));
     }
     if(meta[0] == '\0') {
         (void)snprintf(meta,
@@ -1382,13 +1382,12 @@ static bool update_waiting_content_transition(
     return true;
 }
 
-static void show_scrollbar_for_host_focus(sv_dashboard_lvgl_detail_page_t *page)
+static void sync_scrollbar_with_host_focus(sv_dashboard_lvgl_detail_page_t *page)
 {
     /* The focus frame grows out of the scrollbar and replaces it. */
-    bool hidden = sv_dashboard_lvgl_host_focus_is_visible(&page->host_focus);
-    if(lv_obj_has_flag(page->scrollbar.root, LV_OBJ_FLAG_HIDDEN) != hidden) {
-        if(hidden) lv_obj_add_flag(page->scrollbar.root, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_clear_flag(page->scrollbar.root, LV_OBJ_FLAG_HIDDEN);
+    const bool scrollbar_hidden = sv_dashboard_lvgl_host_focus_is_visible(&page->host_focus);
+    if(lv_obj_has_flag(page->scrollbar.root, LV_OBJ_FLAG_HIDDEN) != scrollbar_hidden) {
+        set_hidden(page->scrollbar.root, scrollbar_hidden);
     }
 }
 
@@ -1399,7 +1398,7 @@ static void step_host_focus(sv_dashboard_lvgl_detail_page_t *page,
     (void)sv_dashboard_lvgl_host_focus_step(&page->host_focus, now_ms);
     sv_dashboard_lvgl_detail_main_apply_host_dim(
         page, sv_dashboard_lvgl_host_focus_dim_q16(&page->host_focus));
-    show_scrollbar_for_host_focus(page);
+    sync_scrollbar_with_host_focus(page);
 }
 
 static void sync_host_focus(sv_dashboard_lvgl_detail_page_t *page,
@@ -1432,7 +1431,7 @@ static void sync_host_focus(sv_dashboard_lvgl_detail_page_t *page,
     }
     sv_dashboard_lvgl_detail_main_apply_host_dim(
         page, sv_dashboard_lvgl_host_focus_dim_q16(focus));
-    show_scrollbar_for_host_focus(page);
+    sync_scrollbar_with_host_focus(page);
 }
 
 static void step_detail_motion_controllers(
@@ -1891,7 +1890,7 @@ void sv_dashboard_lvgl_detail_page_reset(
     page->host_session_active = false;
     if(page->scrollbar.root != NULL) {
         sv_dashboard_lvgl_detail_main_apply_host_dim(page, 0U);
-        show_scrollbar_for_host_focus(page);
+        sync_scrollbar_with_host_focus(page);
     }
 }
 
@@ -2158,7 +2157,7 @@ void sv_dashboard_lvgl_detail_page_stop_animations(
     if(page->scrollbar.root != NULL) {
         sv_dashboard_lvgl_detail_main_apply_host_dim(
             page, sv_dashboard_lvgl_host_focus_dim_q16(&page->host_focus));
-        show_scrollbar_for_host_focus(page);
+        sync_scrollbar_with_host_focus(page);
     }
     page->logical_controller_count = 0U;
     page->periodic_controller_count = 0U;

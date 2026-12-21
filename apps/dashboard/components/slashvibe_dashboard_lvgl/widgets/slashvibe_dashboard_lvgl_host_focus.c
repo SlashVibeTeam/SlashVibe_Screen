@@ -14,8 +14,8 @@ typedef struct {
     bool user;
 } host_focus_line_t;
 
-/* Demo outline from the approved 30.6 prototype, relative to the outline
- * origin. User turns are short right-aligned lines; replies are longer
+/* Demo outline from the approved Host focus hint prototype, relative to the
+ * outline origin. User turns are short right-aligned lines; replies are longer
  * left-aligned paragraphs. */
 static const host_focus_line_t k_lines[] = {
     {66, 0, 42, true},    {58, 8, 50, true},    {0, 26, 80, false},

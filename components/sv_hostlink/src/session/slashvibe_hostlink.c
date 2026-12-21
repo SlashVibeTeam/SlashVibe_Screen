@@ -1,4 +1,5 @@
 #include "recording_state.h"
+#include "host_platform_frame.h"
 #include "interaction_queue.h"
 #include "slashvibe_hostlink.h"
 #include "hostlink/ctl1_cdc.h"
@@ -948,22 +949,22 @@ static void receive_snapshot(const uint8_t *data, size_t size, uint32_t generati
     if(length) note_tx_result(sv_usb_frame_write(SV_USB_DEVICE, reply, length, generation, HOSTLINK_TX_TIMEOUT_MS));
 }
 
-/* host-platform-v1: version 1, platform, two reserved zero bytes. Values
- * other than macOS and Windows are ignored; the Screen then keeps Mac copy. */
+/* Frames other than a valid macOS or Windows host-platform-v1 are ignored;
+ * the Screen then keeps Mac copy. */
 static void receive_host_platform(const uint8_t *body, size_t size)
 {
-    if(size != 5 || body[1] != 1 || body[3] || body[4]) return;
-    if(body[2] != SLASHVIBE_HOST_PLATFORM_MACOS && body[2] != SLASHVIBE_HOST_PLATFORM_WINDOWS) return;
+    slashvibe_host_platform_t platform;
+    if(!slashvibe_host_platform_frame_parse(body, size, &platform)) return;
     taskENTER_CRITICAL(&s_session_mux);
     if(port_available_locked()) {
-        s_host_platform = (slashvibe_host_platform_t)body[2];
+        s_host_platform = platform;
         s_host_platform_session_id = s_session_id;
         s_host_platform_generation = s_session_generation;
     }
     taskEXIT_CRITICAL(&s_session_mux);
 }
 
-slashvibe_host_platform_t slashvibe_hostlink_host_platform(void)
+slashvibe_host_platform_t slashvibe_hostlink_get_host_platform(void)
 {
     taskENTER_CRITICAL(&s_session_mux);
     const bool current = s_protocol_ready && !s_protocol_reset_pending &&

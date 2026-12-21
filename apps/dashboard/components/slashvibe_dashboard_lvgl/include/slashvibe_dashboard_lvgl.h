@@ -65,7 +65,8 @@ bool sv_dashboard_lvgl_take_detail_history_rebase(
 bool sv_dashboard_lvgl_detail_history_active_index(
     const sv_dashboard_lvgl_t *renderer,
     int8_t *out_active_index);
-/* Only translations are provided. Content identity switching access control; animations on the List/Detail page do not lock the navigation. */
+/* Returns true while a Detail content identity switch is in progress and input must wait.
+ * List/Detail page transitions only animate and never block navigation. */
 bool sv_dashboard_lvgl_detail_input_blocked(
     const sv_dashboard_lvgl_t *renderer);
 bool sv_dashboard_lvgl_handle_key(sv_dashboard_lvgl_t *renderer,

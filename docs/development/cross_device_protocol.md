@@ -54,7 +54,7 @@ For input reports, the low flag bits encode change (0), baseline (1) or invalida
 
 ### Host platform
 
-`2B` host-platform-v1 tells Screen which operating system the bound host runs, so Screen copy can name it. The payload is exactly 5 B including the type.
+`2B` host-platform-v1 tells Screen which operating system the bound host runs, so Screen copy can name it. The payload is exactly 5 B including the type. "Mac" in the address-1 tables means the bound host, Windows included.
 
 | Offset | Field | Value |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ Example for Windows: `2B 01 02 00 00`.
 - Without a valid `2B`, Screen names the Mac. This keeps older hosts unchanged.
 - Screen uses it for the Waiting hints `Right to open on …`, `Completing on …` and `Check on …` and the `Open on …` title. Text sent by the host is not rewritten; the host sends its own platform wording.
 
-Compatibility: firmware without this message, including `ccd1565e` and main `713f3dc`, drops unknown address-1 types in `slashvibe_hostlink_device_frame` without a reply, so the host can send `2B` unconditionally. Do not append the platform to `01`; older firmware accepts only a 9 B bind. [HostLink receiver](../../components/sv_hostlink/src/session/slashvibe_hostlink.c)
+**Compatibility.** Firmware without this message drops unknown address-1 types in `slashvibe_hostlink_device_frame` without a reply, so the host can send `2B` unconditionally. Do not append the platform to `01`; older firmware accepts only a 9 B bind. [HostLink receiver](../../components/sv_hostlink/src/session/slashvibe_hostlink.c)
 
 ### Interaction actions and results
 

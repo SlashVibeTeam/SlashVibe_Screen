@@ -35,7 +35,7 @@ typedef enum {
 } slashvibe_host_platform_t;
 
 /* UNSPECIFIED until the current session reports its platform. */
-slashvibe_host_platform_t slashvibe_hostlink_host_platform(void);
+slashvibe_host_platform_t slashvibe_hostlink_get_host_platform(void);
 
 void slashvibe_hostlink_init(sv_hostlink_app_config_t config);
 void slashvibe_hostlink_cdc_disconnected(void);

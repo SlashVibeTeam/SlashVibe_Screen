@@ -35,6 +35,9 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
 - Run `sh tests/host/settings/run.sh` to verify settings serialization, boot
   defaults, storage errors, revision conflicts, hardware rollback, and
   background retry.
+- Run `sh tests/host/host_platform/run.sh` to verify that 0x2B
+  host-platform-v1 accepts macOS and Windows frames and rejects wrong
+  lengths, versions, reserved bytes, and platform values.
 
 ## Maintainer checks
 

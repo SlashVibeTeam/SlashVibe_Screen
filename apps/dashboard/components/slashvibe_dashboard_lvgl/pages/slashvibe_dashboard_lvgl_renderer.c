@@ -1069,8 +1069,9 @@ bool sv_dashboard_lvgl_detail_input_blocked(
     const sv_dashboard_lvgl_t *renderer)
 {
     if(renderer == NULL || !renderer->initialized) return false;
-    /* The List/Detail transition is only responsible for presentation; the semantic page has already been switched, and the navigation can continue to be entered.
-     * The content identity switching still protects the details, and it is not allowed to accidentally switch to the old screen. */
+    /* The List/Detail transition only animates; the semantic page has already switched, so
+     * navigation input continues. A Detail content identity switch still blocks input so it
+     * cannot land on the previous content. */
     if(renderer->page == SV_DASHBOARD_CORE_PAGE_LIST) return false;
     if(renderer->page != SV_DASHBOARD_CORE_PAGE_DETAIL)
         return page_transition_active(renderer);
@@ -1107,7 +1108,6 @@ bool sv_dashboard_lvgl_take_detail_history_rebase(
            sv_dashboard_lvgl_detail_page_take_history_rebase(
                &renderer->detail, out_delta_y);
 }
-
 
 static sv_dashboard_lvgl_rect_t inspect_detail_rect(
     const sv_dashboard_lvgl_detail_rect_t *rect)

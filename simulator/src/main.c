@@ -684,8 +684,6 @@ static void update_keyboard(simulator_t *simulator)
        input == SV_DASHBOARD_LOCAL_INPUT_DETAIL_RIGHT) {
         request_host_session(simulator);
     }
-    /* K: KEY4 opens the plugin switcher. C: the question changes or is
-     * answered on the Mac. N: the Mac disconnects. Each ends the session. */
     /* W: the host reports Windows (toggle back to Mac). */
     if(key_pressed(simulator, keyboard, SDL_SCANCODE_W)) {
         sv_dashboard_state_t *state = &simulator->scenario.state;
@@ -694,6 +692,8 @@ static void update_keyboard(simulator_t *simulator)
             SV_APP_HOST_PLATFORM_MAC : SV_APP_HOST_PLATFORM_WINDOWS);
         publish_interaction(simulator);
     }
+    /* K: KEY4 opens the plugin switcher. C: the question changes or is
+     * answered on the Mac. N: the Mac disconnects. Each ends the session. */
     if(host_session_active(simulator) &&
        (key_pressed(simulator, keyboard, SDL_SCANCODE_K) ||
         key_pressed(simulator, keyboard, SDL_SCANCODE_C) ||
@@ -1584,7 +1584,7 @@ static const sv_dashboard_lvgl_host_focus_t *host_focus_of(const simulator_t *si
     return &simulator->renderer->detail.host_focus;
 }
 
-static bool host_focus_hidden_obj(const lv_obj_t *object)
+static bool host_focus_object_is_hidden(const lv_obj_t *object)
 {
     return lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN);
 }
@@ -1613,7 +1613,7 @@ static bool host_focus_settled_hidden(simulator_t *simulator)
     const sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
     return !host_session_active(simulator) &&
            !sv_dashboard_lvgl_host_focus_is_visible(host_focus_of(simulator)) &&
-           !host_focus_hidden_obj(detail->scrollbar.root) &&
+           !host_focus_object_is_hidden(detail->scrollbar.root) &&
            simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_DETAIL;
 }
 
@@ -1634,7 +1634,8 @@ static bool host_focus_exit_case(simulator_t *simulator, const char *directory,
     char frame[64];
     snprintf(frame, sizeof(frame), "host-exit-%s", name);
     if(!host_focus_capture_at(simulator, directory, frame, start, 0U) ||
-       !host_focus_capture_at(simulator, directory, frame, start, 130U) ||
+       !host_focus_capture_at(simulator, directory, frame, start,
+                              SV_DASHBOARD_MOTION_HOST_FOCUS_EXIT_MS / 2U) ||
        !host_focus_capture_at(simulator, directory, frame, start,
                               SV_DASHBOARD_MOTION_HOST_FOCUS_EXIT_MS)) return false;
     return host_focus_settled_hidden(simulator) &&
@@ -1676,39 +1677,45 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
                  capture_frame(simulator, directory, "host-03-enter-reduced", 0);
         ok &= host_focus_report("2 enter (reduced motion: no animation)", order);
     } else {
-    pump_at(simulator, t0 + 80U);
-    order &= capture_frame(simulator, directory, "host-03-enter", 80U);
-    order &= !host_focus_hidden_obj(focus->morph) &&
-             lv_obj_get_width(focus->morph) == focus->origin.width &&
-             host_focus_hidden_obj(focus->lines) && !focus->frame.selected;
-    pump_at(simulator, t0 + 162U);
-    order &= capture_frame(simulator, directory, "host-03-enter", 162U);
-    order &= lv_obj_get_x(focus->morph) <= thumb_x + 1 &&
-             lv_obj_get_y(focus->morph) == focus->frame_y;
-    pump_at(simulator, t0 + 260U);
-    order &= capture_frame(simulator, directory, "host-03-enter", 260U);
-    order &= lv_obj_get_width(focus->morph) > focus->origin.width &&
-             !host_focus_hidden_obj(focus->lines) && focus->dim_q16 > 0U;
-    pump_at(simulator, t0 + SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS);
-    order &= capture_frame(simulator, directory, "host-03-enter",
-                           SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS);
-    order &= focus->phase == SV_DASHBOARD_LVGL_HOST_FOCUS_SHOWN &&
-             focus->frame.selected && host_focus_hidden_obj(focus->morph) &&
-             host_focus_hidden_obj(detail->scrollbar.root) && focus->dim_q16 == 65535U;
-    ok &= host_focus_report("2 enter order and 360 ms", order);
+        pump_at(simulator, t0 + 80U);
+        order &= capture_frame(simulator, directory, "host-03-enter", 80U);
+        order &= !host_focus_object_is_hidden(focus->morph) &&
+                 lv_obj_get_width(focus->morph) == focus->origin.width &&
+                 host_focus_object_is_hidden(focus->lines) && !focus->frame.selected;
+        pump_at(simulator, t0 + 162U);
+        order &= capture_frame(simulator, directory, "host-03-enter", 162U);
+        order &= lv_obj_get_x(focus->morph) <= thumb_x + 1 &&
+                 lv_obj_get_y(focus->morph) == focus->frame_y;
+        pump_at(simulator, t0 + 260U);
+        order &= capture_frame(simulator, directory, "host-03-enter", 260U);
+        order &= lv_obj_get_width(focus->morph) > focus->origin.width &&
+                 !host_focus_object_is_hidden(focus->lines) && focus->dim_q16 > 0U;
+        pump_at(simulator, t0 + SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS);
+        order &= capture_frame(simulator, directory, "host-03-enter",
+                               SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS);
+        order &= focus->phase == SV_DASHBOARD_LVGL_HOST_FOCUS_SHOWN &&
+                 focus->frame.selected && host_focus_object_is_hidden(focus->morph) &&
+                 host_focus_object_is_hidden(detail->scrollbar.root) &&
+                 focus->dim_q16 == 65535U;
+        char label[64];
+        snprintf(label, sizeof(label), "2 enter order and %u ms",
+                 (unsigned)SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS);
+        ok &= host_focus_report(label, order);
     }
 
-    /* 4. Geometry and Waiting color. */
+    /* 3. Geometry and Waiting color. */
     lv_obj_update_layout(detail->root);
-    ok &= host_focus_report("4 frame 120x72 at right edge, Waiting yellow",
-        lv_obj_get_width(focus->frame.root) == 120 && lv_obj_get_height(focus->frame.root) == 72 &&
-        lv_obj_get_x(focus->frame.root) + 120 == 797 &&
+    ok &= host_focus_report("3 frame 120x72 at right edge, Waiting yellow",
+        lv_obj_get_width(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_W &&
+        lv_obj_get_height(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_H &&
+        lv_obj_get_x(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_X &&
         lv_color_eq(focus->color, lv_color_hex(SV_DASHBOARD_LVGL_COLOR_WAITING)) &&
-        lv_obj_get_width(detail->waiting_option_container[0]) == SV_DASHBOARD_LVGL_HOST_FOCUS_ROW_W &&
+        lv_obj_get_width(detail->waiting_option_container[0]) ==
+            SV_DASHBOARD_LVGL_HOST_FOCUS_ROW_W &&
         strstr(detail->waiting_hint, "Speak into ") == detail->waiting_hint &&
         capture_frame(simulator, directory, "host-04-shown", 0));
 
-    /* 3. The joystick moves the frame on the Screen only. */
+    /* 4. The joystick moves the frame on the Screen only. */
     const int32_t bottom_y = lv_obj_get_y(focus->frame.root);
     const int32_t track_before = lv_obj_get_y(detail->track);
     bool moved = move_host_focus(simulator, -1) && move_host_focus(simulator, -1) &&
@@ -1725,9 +1732,9 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
     moved &= lv_obj_get_y(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y &&
              !move_host_focus(simulator, -1) &&
              capture_frame(simulator, directory, "host-07-top", 0);
-    ok &= host_focus_report("3 joystick moves frame, page does not scroll", moved);
+    ok &= host_focus_report("4 joystick moves frame, page does not scroll", moved);
 
-    /* Recording does not end the session. */
+    /* 5. Recording does not end the session. */
     bool recording = sv_sim_scenario_set_voice_phase(&simulator->scenario,
                                                      SV_HOST_VOICE_RECORDING);
     simulator->has_rendered_revision = false;
@@ -1740,16 +1747,20 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
     pump_at(simulator, simulator->now_ms + 300U);
     ok &= host_focus_report("5 recording keeps the session", recording);
 
-    /* 5. Every exit returns to the same Detail. */
-    ok &= host_focus_report("5 Left exits in 260 ms",
+    /* 6-9. Every exit returns to the same Detail. */
+    char exit_label[64];
+    snprintf(exit_label, sizeof(exit_label), "6 Left exits in %u ms",
+             (unsigned)SV_DASHBOARD_MOTION_HOST_FOCUS_EXIT_MS);
+    ok &= host_focus_report(exit_label,
                             host_focus_exit_case(simulator, directory, "left", 'L'));
-    ok &= host_focus_report("5 KEY4 exits", host_focus_exit_case(simulator, directory, "key4", 'K'));
-    ok &= host_focus_report("5 question changed/answered on Mac exits",
+    ok &= host_focus_report("7 KEY4 exits",
+                            host_focus_exit_case(simulator, directory, "key4", 'K'));
+    ok &= host_focus_report("8 question changed/answered on Mac exits",
                             host_focus_exit_case(simulator, directory, "answered", 'C'));
-    ok &= host_focus_report("5 disconnect exits",
+    ok &= host_focus_report("9 disconnect exits",
                             host_focus_exit_case(simulator, directory, "disconnect", 'N'));
 
-    /* 4 + 6. Colors follow the session state; Left returns to the session. */
+    /* 10-15. Colors follow the session state; Left returns to the same Detail. */
     static const struct {
         sv_sim_scenario_kind_t kind;
         const char *name;
@@ -1762,7 +1773,9 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
     for(size_t i = 0U; i < sizeof(states) / sizeof(states[0]); ++i) {
         uint32_t confirm = 0U;
         char frame[64];
+        char label[64];
         snprintf(frame, sizeof(frame), "host-09-color-%s", states[i].name);
+        snprintf(label, sizeof(label), "%u %s color", (unsigned)(10U + 2U * i), states[i].name);
         bool color = settle_detail(simulator, states[i].kind);
         /* The Mac marks which sessions it can open; fixtures omit it. */
         uint8_t index = sv_dashboard_state_detail_index(&simulator->scenario.state);
@@ -1774,68 +1787,44 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
         pump_at(simulator, confirm + SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS + 40U);
         color &= lv_color_eq(focus->color, lv_color_hex(states[i].rgb)) &&
                  capture_frame(simulator, directory, frame, 0);
-        ok &= host_focus_report(frame, color);
+        ok &= host_focus_report(label, color);
         const uint64_t task_id = simulator->scenario.state.detail_task_id;
         bool back = apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_BACK);
         pump_at(simulator, simulator->now_ms + SV_DASHBOARD_MOTION_HOST_FOCUS_EXIT_MS + 40U);
         snprintf(frame, sizeof(frame), "host-10-left-%s", states[i].name);
+        snprintf(label, sizeof(label), "%u Left from %s keeps the Detail",
+                 (unsigned)(11U + 2U * i), states[i].name);
         back &= host_focus_settled_hidden(simulator) &&
                 simulator->scenario.state.detail_task_id == task_id &&
                 capture_frame(simulator, directory, frame, 0);
-        ok &= host_focus_report(frame, back);
+        ok &= host_focus_report(label, back);
     }
     printf("HOST_FOCUS overall %s\n", ok ? "PASS" : "FAIL");
     return ok;
 }
 
-/* 30.8: Screen copy that no longer names the Mac. */
+/* Copy capture: platform-neutral Screen copy and the Waiting hints that name the host
+ * platform. Text widths are measured with the label's own font and spacing. */
+static int32_t copy_text_width(lv_obj_t *label, const char *text)
+{
+    lv_point_t size;
+    lv_text_get_size(&size, text, lv_obj_get_style_text_font(label, 0),
+                     lv_obj_get_style_text_letter_space(label, 0),
+                     lv_obj_get_style_text_line_space(label, 0), LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return size.x;
+}
+
 static bool copy_label_fits(lv_obj_t *label)
 {
     lv_obj_update_layout(label);
-    lv_point_t size;
-    lv_text_get_size(&size, lv_label_get_text(label), lv_obj_get_style_text_font(label, 0),
-                     lv_obj_get_style_text_letter_space(label, 0),
-                     lv_obj_get_style_text_line_space(label, 0), LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    printf("COPY \"%s\" text_w=%d label_w=%d\n", lv_label_get_text(label), (int)size.x,
-           (int)lv_obj_get_width(label));
-    return size.x <= lv_obj_get_content_width(label);
+    const int32_t text_width = copy_text_width(label, lv_label_get_text(label));
+    const int32_t content_width = lv_obj_get_content_width(label);
+    printf("COPY \"%s\" text_w=%d content_w=%d\n", lv_label_get_text(label), (int)text_width,
+           (int)content_width);
+    return text_width <= content_width;
 }
 
-static bool capture_placeholder(simulator_t *simulator, const char *directory,
-                                sv_sim_scenario_kind_t kind, const char *name,
-                                const char *expected)
-{
-    if(!settle_detail(simulator, kind)) return false;
-    sv_dashboard_state_t *state = &simulator->scenario.state;
-    uint8_t index = sv_dashboard_state_detail_index(state);
-    if(index >= state->workspace.count) return false;
-    sv_app_workspace_t workspace = state->workspace;
-    ++workspace.sequence;
-    ++workspace.last_update_ms;
-    sv_host_task_t *task = &workspace.tasks[index];
-    task->sequence = workspace.sequence;
-    task->progress_text[0] = '\0';
-    task->reply_text[0] = '\0';
-    task->prompt_text[0] = '\0';
-    sv_dashboard_action_t snapshot = sv_dashboard_action_snapshot(&workspace);
-    if(!sv_dashboard_reduce(state, &snapshot) ||
-       !sv_dashboard_core_present(state, &simulator->scenario.render_state)) return false;
-    simulator->has_rendered_revision = false;
-    for(unsigned step = 0; step < 20U; ++step) pump_at(simulator, simulator->now_ms + 40U);
-    sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
-    char rendered[256] = {0};
-    if(detail->markdown_body != NULL &&
-       !lv_obj_has_flag(sv_md_view_object(detail->markdown_body), LV_OBJ_FLAG_HIDDEN)) {
-        snprintf(rendered, sizeof(rendered), "%s", detail->body_text);
-    } else {
-        snprintf(rendered, sizeof(rendered), "%s", lv_label_get_text(detail->body));
-    }
-    bool ok = strstr(rendered, expected) != NULL && strstr(rendered, "Mac") == NULL;
-    printf("COPY %-12s body=\"%s\" %s\n", name, rendered, ok ? "PASS" : "FAIL");
-    return capture_frame(simulator, directory, name, 0) && ok;
-}
-
-/* Publish a Waiting change for the platform copy checks. */
+/* Publish a task edit for the copy checks and let the Detail settle. */
 static bool copy_publish_waiting(simulator_t *simulator, void (*edit)(sv_host_task_t *task))
 {
     sv_dashboard_state_t *state = &simulator->scenario.state;
@@ -1853,6 +1842,32 @@ static bool copy_publish_waiting(simulator_t *simulator, void (*edit)(sv_host_ta
     simulator->has_rendered_revision = false;
     for(unsigned step = 0; step < 20U; ++step) pump_at(simulator, simulator->now_ms + 40U);
     return true;
+}
+
+static void copy_clear_task_text(sv_host_task_t *task)
+{
+    task->progress_text[0] = '\0';
+    task->reply_text[0] = '\0';
+    task->prompt_text[0] = '\0';
+}
+
+static bool copy_check_placeholder(simulator_t *simulator, const char *directory,
+                                   sv_sim_scenario_kind_t kind, const char *name,
+                                   const char *expected)
+{
+    if(!settle_detail(simulator, kind) ||
+       !copy_publish_waiting(simulator, copy_clear_task_text)) return false;
+    sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
+    char rendered[256] = {0};
+    if(detail->markdown_body != NULL &&
+       !lv_obj_has_flag(sv_md_view_object(detail->markdown_body), LV_OBJ_FLAG_HIDDEN)) {
+        snprintf(rendered, sizeof(rendered), "%s", detail->body_text);
+    } else {
+        snprintf(rendered, sizeof(rendered), "%s", lv_label_get_text(detail->body));
+    }
+    bool ok = strstr(rendered, expected) != NULL && strstr(rendered, "Mac") == NULL;
+    printf("COPY %-12s body=\"%s\" %s\n", name, rendered, ok ? "PASS" : "FAIL");
+    return capture_frame(simulator, directory, name, 0) && ok;
 }
 
 static void copy_mark_completing(sv_host_task_t *task)
@@ -1879,66 +1894,75 @@ static bool copy_check_hint(simulator_t *simulator, const char *directory,
     sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
     lv_obj_t *meta = detail->working_section_header.meta;
     lv_obj_update_layout(meta);
-    lv_point_t size;
-    lv_text_get_size(&size, lv_label_get_text(meta), lv_obj_get_style_text_font(meta, 0),
-                     lv_obj_get_style_text_letter_space(meta, 0),
-                     lv_obj_get_style_text_line_space(meta, 0), LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    bool ok = strcmp(lv_label_get_text(meta), expected) == 0 &&
-              size.x <= lv_obj_get_width(meta);
-    printf("COPY %-26s \"%s\" text_w=%d label_w=%d %s\n", name, lv_label_get_text(meta),
-           (int)size.x, (int)lv_obj_get_width(meta), ok ? "PASS" : "FAIL");
+    const int32_t text_width = copy_text_width(meta, lv_label_get_text(meta));
+    const int32_t content_width = lv_obj_get_content_width(meta);
+    bool ok = strcmp(lv_label_get_text(meta), expected) == 0 && text_width <= content_width;
+    printf("COPY %-26s \"%s\" text_w=%d content_w=%d %s\n", name, lv_label_get_text(meta),
+           (int)text_width, (int)content_width, ok ? "PASS" : "FAIL");
     return capture_frame(simulator, directory, name, 0) && ok;
 }
 
 static bool run_platform_copy_capture(simulator_t *simulator, const char *directory)
 {
+    static const struct {
+        sv_app_host_platform_t platform;
+        const char *computer;
+        const char *name;
+    } platforms[] = {
+        {SV_APP_HOST_PLATFORM_MAC, "Mac", "mac"},
+        {SV_APP_HOST_PLATFORM_WINDOWS, "Windows", "windows"},
+    };
     bool ok = true;
-    for(int windows = 0; windows <= 1; ++windows) {
-        const char *computer = windows ? "Windows" : "Mac";
-        char expected[64], name[64];
+    for(size_t i = 0U; i < sizeof(platforms) / sizeof(platforms[0]); ++i) {
+        const char *computer = platforms[i].computer;
+        const char *platform_name = platforms[i].name;
+        char expected[64];
+        char name[64];
         ok &= settle_detail(simulator, SV_SIM_SCENARIO_WAITING);
         (void)sv_dashboard_state_set_host_platform(&simulator->scenario.state,
-            windows ? SV_APP_HOST_PLATFORM_WINDOWS : SV_APP_HOST_PLATFORM_MAC);
+                                                   platforms[i].platform);
         publish_interaction(simulator);
         pump_at(simulator, simulator->now_ms + 400U);
         simulator->scenario.state.detail_interaction.submission_unconfirmed = true;
         publish_interaction(simulator);
         pump_at(simulator, simulator->now_ms + 400U);
         snprintf(expected, sizeof(expected), "Check on %s", computer);
-        snprintf(name, sizeof(name), "platform-%s-check", windows ? "windows" : "mac");
+        snprintf(name, sizeof(name), "platform-%s-check", platform_name);
         ok &= copy_check_hint(simulator, directory, name, expected);
 
         ok &= copy_publish_waiting(simulator, copy_mark_completing);
         snprintf(expected, sizeof(expected), "Completing on %s", computer);
-        snprintf(name, sizeof(name), "platform-%s-completing", windows ? "windows" : "mac");
+        snprintf(name, sizeof(name), "platform-%s-completing", platform_name);
         ok &= copy_check_hint(simulator, directory, name, expected);
 
         ok &= copy_publish_waiting(simulator, copy_make_open_question);
         sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
+        lv_obj_t *title_label = detail->current_step;
         snprintf(expected, sizeof(expected), "Open on %s", computer);
-        bool title = strcmp(lv_label_get_text(detail->current_step), expected) == 0;
-        lv_point_t size;
-        lv_text_get_size(&size, expected, lv_obj_get_style_text_font(detail->current_step, 0),
-                         0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        title &= size.x <= lv_obj_get_width(detail->current_step);
-        snprintf(name, sizeof(name), "platform-%s-open-title", windows ? "windows" : "mac");
-        printf("COPY %-26s \"%s\" text_w=%d label_w=%d %s\n", name,
-               lv_label_get_text(detail->current_step), (int)size.x,
-               (int)lv_obj_get_width(detail->current_step), title ? "PASS" : "FAIL");
+        bool title = strcmp(lv_label_get_text(title_label), expected) == 0;
+        lv_obj_update_layout(title_label);
+        const int32_t text_width = copy_text_width(title_label, expected);
+        const int32_t content_width = lv_obj_get_content_width(title_label);
+        title &= text_width <= content_width;
+        snprintf(name, sizeof(name), "platform-%s-open-title", platform_name);
+        printf("COPY %-26s \"%s\" text_w=%d content_w=%d %s\n", name,
+               lv_label_get_text(title_label), (int)text_width, (int)content_width,
+               title ? "PASS" : "FAIL");
         ok &= capture_frame(simulator, directory, name, 0) && title;
         snprintf(expected, sizeof(expected), "Right to open on %s", computer);
-        snprintf(name, sizeof(name), "platform-%s-right-to-open", windows ? "windows" : "mac");
+        snprintf(name, sizeof(name), "platform-%s-right-to-open", platform_name);
         ok &= copy_check_hint(simulator, directory, name, expected);
 
-        /* The 30.6 hint names the session's app, not the platform. */
+        /* The Host focus hint names the session's app, not the platform. */
         ok &= settle_detail(simulator, SV_SIM_SCENARIO_WAITING);
         (void)sv_dashboard_state_set_host_platform(&simulator->scenario.state,
-            windows ? SV_APP_HOST_PLATFORM_WINDOWS : SV_APP_HOST_PLATFORM_MAC);
+                                                   platforms[i].platform);
         uint32_t confirm = 0U;
         ok &= host_focus_enter(simulator, &confirm);
         pump_at(simulator, confirm + SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS + 40U);
-        snprintf(name, sizeof(name), "platform-%s-speak-into", windows ? "windows" : "mac");
-        ok &= copy_check_hint(simulator, directory, name, "Speak into Codex CLI · Left to return");
+        snprintf(name, sizeof(name), "platform-%s-speak-into", platform_name);
+        ok &= copy_check_hint(simulator, directory, name,
+                              "Speak into Codex CLI · Left to return");
     }
     return ok;
 }
@@ -1965,11 +1989,12 @@ static bool run_copy_capture(simulator_t *simulator, const char *directory)
     printf("COPY %-12s text=\"%s\" hidden=%d %s\n", "disconnected", lv_label_get_text(empty),
            lv_obj_has_flag(empty, LV_OBJ_FLAG_HIDDEN), ok ? "PASS" : "FAIL");
     ok &= capture_frame(simulator, directory, "copy-disconnected", 0);
-    ok &= capture_placeholder(simulator, directory, SV_SIM_SCENARIO_IDLE,
-                              "copy-live-placeholder", "Live task details are projected by SlashVibe.");
-    ok &= capture_placeholder(simulator, directory, SV_SIM_SCENARIO_UNKNOWN,
-                              "copy-unknown-placeholder",
-                              "SlashVibe has not provided a reliable state for this task.");
+    ok &= copy_check_placeholder(simulator, directory, SV_SIM_SCENARIO_IDLE,
+                                 "copy-live-placeholder",
+                                 "Live task details are projected by SlashVibe.");
+    ok &= copy_check_placeholder(simulator, directory, SV_SIM_SCENARIO_UNKNOWN,
+                                 "copy-unknown-placeholder",
+                                 "SlashVibe has not provided a reliable state for this task.");
     ok &= run_platform_copy_capture(simulator, directory);
     printf("COPY overall %s\n", ok ? "PASS" : "FAIL");
     return ok;
@@ -2975,7 +3000,9 @@ static void usage(FILE *stream, const char *program)
             "[--capture-dir PATH] [--capture-once-dir PATH] "
             "[--capture-ota-dir PATH] "
             "[--capture-motion-reference-dir PATH] "
-            "[--capture-waiting-flow-dir PATH]  [--capture-host-focus-dir PATH] [--capture-copy-dir PATH] "
+            "[--capture-waiting-flow-dir PATH] "
+            "[--capture-host-focus-dir PATH] "
+            "[--capture-copy-dir PATH] "
             "[--capture-token-roll-dir PATH] [--capture-voice-beam-dir PATH] [--motion-demo] [--segment1-demo] [--segment1-manual] [--capture-segment1-dir PATH] [--check-segment1] [--reduced-motion]\n",
             program);
 }
@@ -3358,7 +3385,9 @@ int main(int argc, char **argv)
     if(capture_directory != NULL || capture_once_directory != NULL ||
        capture_ota_directory != NULL ||
        capture_motion_reference_directory != NULL ||
-       capture_waiting_flow_directory != NULL || capture_host_focus_directory != NULL || capture_copy_directory != NULL ||
+       capture_waiting_flow_directory != NULL ||
+       capture_host_focus_directory != NULL ||
+       capture_copy_directory != NULL ||
        capture_token_roll_directory != NULL || capture_voice_beam_directory != NULL) {
         bool captured = capture_ota_directory != NULL ?
             sv_sim_capture_prepare_directory(capture_ota_directory) &&

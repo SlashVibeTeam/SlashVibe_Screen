@@ -38,6 +38,9 @@ static sv_dashboard_joystick_hold_t s_joystick_hold;
 static bool s_core_ready;
 static bool s_remote_requires_center;
 enum { WAITING_RESULT_TIMEOUT_MS = 8000 };
+/* Held joystick refreshes move the Host focus frame at this rate. */
+enum { HOST_FOCUS_REPEAT_MS = 200 };
+static uint32_t s_host_focus_moved_ms;
 static uint32_t s_submission_sequence;
 static uint32_t s_submission_started_ms;
 static sv_local_navigation_snapshot_t s_local_navigation;
@@ -741,7 +744,7 @@ static void check_waiting_results(uint32_t now_ms)
 static void sync_host_platform(void)
 {
     const sv_app_host_platform_t platform =
-        slashvibe_hostlink_host_platform() == SLASHVIBE_HOST_PLATFORM_WINDOWS ?
+        slashvibe_hostlink_get_host_platform() == SLASHVIBE_HOST_PLATFORM_WINDOWS ?
         SV_APP_HOST_PLATFORM_WINDOWS : SV_APP_HOST_PLATFORM_MAC;
     if(!sv_dashboard_state_set_host_platform(s_state, platform)) return;
     if(!++s_state->revision) ++s_state->revision;
@@ -1059,13 +1062,6 @@ bool large_dashboard_get_motion_inspection(
     };
     return true;
 }
-
-enum {
-    /* Held joystick refreshes move the Host focus frame at this rate. */
-    HOST_FOCUS_REPEAT_MS = 200,
-};
-
-static uint32_t s_host_focus_moved_ms;
 
 /* Demo-only: while the Mac scrolls its window, the frame follows the
  * joystick on the Screen. No Mac scroll position is read. */

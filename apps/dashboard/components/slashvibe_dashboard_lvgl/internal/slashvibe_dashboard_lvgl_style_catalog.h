@@ -152,8 +152,9 @@ enum {
     SV_DASHBOARD_LVGL_DIAGNOSTICS_VALUE_W = 330,
     SV_DASHBOARD_LVGL_DIAGNOSTICS_VALUE_H = 32,
     SV_DASHBOARD_LVGL_DIAGNOSTICS_VALUE_RADIUS = 8,
-    /* Host focus hint geometry. The outline lines share the old scrollbar's
-     * right edge and vertical span; the frame is 5:3 like the 800x480 panel. */
+    /* Host focus hint geometry. The outline lines (Y=84, H=376) end at the
+     * scrollbar track's left edge and share its bottom edge; the scrollbar
+     * spans Y=82, H=378. The frame is 5:3 like the 800x480 panel. */
     SV_DASHBOARD_LVGL_HOST_FOCUS_LINES_X = 683,
     SV_DASHBOARD_LVGL_HOST_FOCUS_LINES_Y = 84,
     SV_DASHBOARD_LVGL_HOST_FOCUS_LINES_W = 108,
@@ -202,12 +203,18 @@ enum {
     SV_DASHBOARD_LVGL_COLOR_TOKEN_SAFE_BORDER_PROVISIONAL = 0x006382,
     SV_DASHBOARD_LVGL_COLOR_TOKEN_SAFE_TEXT_PROVISIONAL = 0x00A9E0,
     SV_DASHBOARD_LVGL_COLOR_DIAGNOSTICS_VALUE_BG_PROVISIONAL = 0x202020,
-    /* Host focus hint (30.6). The frame colors reuse the status palette;
-     * Idle uses the same gray as the Mac input highlight. */
+    /* Host focus hint. The frame colors reuse the status palette; Idle uses
+     * the same gray as the Mac input highlight. */
     SV_DASHBOARD_LVGL_COLOR_HOST_FOCUS_IDLE = 0x8E8E8E,
     SV_DASHBOARD_LVGL_COLOR_HOST_DIM_TEXT = 0x5C5C5C,
     SV_DASHBOARD_LVGL_COLOR_HOST_DIM_ACCENT = 0x474747,
     SV_DASHBOARD_LVGL_COLOR_HOST_DIM_ROW = 0x0B0C0B,
+};
+
+enum {
+    /* Black scrim opacity that fades white Detail text to the Host dim gray. */
+    SV_DASHBOARD_LVGL_HOST_DIM_SCRIM_OPA =
+        0xFF - (SV_DASHBOARD_LVGL_COLOR_HOST_DIM_TEXT & 0xFF),
 };
 
 static inline uint32_t sv_dashboard_lvgl_task_status_color_rgb(

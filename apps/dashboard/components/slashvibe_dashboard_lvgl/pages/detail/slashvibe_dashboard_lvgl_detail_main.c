@@ -185,7 +185,7 @@ static void render_waiting_header(sv_dashboard_lvgl_detail_page_t *page,
     const char *hint = sv_detail_waiting_can_open(task) ? right_to_open : "Up/down to browse";
     char host_hint[sizeof(page->waiting_hint)];
     if(interaction && interaction->host_session_active) {
-        sv_dashboard_lvgl_detail_main_host_hint(task, host_hint, sizeof(host_hint));
+        sv_dashboard_lvgl_detail_main_format_host_hint(task, host_hint, sizeof(host_hint));
         hint = host_hint;
     } else if(task->waiting.completing_on_mac) {
         hint = completing;
@@ -614,14 +614,15 @@ void sv_dashboard_lvgl_detail_main_render(sv_dashboard_lvgl_detail_page_t *page,
                       page->main_content_height);
 }
 
-void sv_dashboard_lvgl_detail_main_host_hint(const sv_host_task_t *task,
-                                             char *out,
-                                             size_t capacity)
+void sv_dashboard_lvgl_detail_main_format_host_hint(
+    const sv_host_task_t *task,
+    char *out,
+    size_t capacity)
 {
     if(out == NULL || capacity == 0U) return;
     const char *app = task != NULL && task->provider != SV_HOST_PROVIDER_UNKNOWN ?
         sv_app_provider_name(task->provider) : "your computer";
-    (void)snprintf(out, capacity, "Speak into %s · Left to return", app);
+    snprintf(out, capacity, "Speak into %s · Left to return", app);
 }
 
 static lv_color_t host_dim_color(uint32_t normal_rgb, uint32_t dim_rgb, uint16_t dim_q16)
@@ -648,11 +649,10 @@ void sv_dashboard_lvgl_detail_main_apply_host_dim(
      * scrim fades the body to the Waiting text gray; the page motion owns
      * the body opacity, and the section header hint stays readable. */
     lv_opa_t scrim = waiting ? LV_OPA_TRANSP : (lv_opa_t)sv_dashboard_motion_lerp(
-        LV_OPA_TRANSP, LV_OPA_COVER - (LV_OPA_COVER * 0x5C) / 0xFF, dim_q16);
+        LV_OPA_TRANSP, SV_DASHBOARD_LVGL_HOST_DIM_SCRIM_OPA, dim_q16);
     lv_obj_set_style_bg_opa(page->host_scrim, scrim, 0);
     sv_detail_surface_set_hidden(page->host_scrim, scrim == LV_OPA_TRANSP);
     if(!waiting) return;
-
 
     lv_obj_set_style_text_color(page->waiting_question, host_dim_color(
         SV_DASHBOARD_LVGL_COLOR_TEXT, SV_DASHBOARD_LVGL_COLOR_HOST_DIM_TEXT, dim_q16), 0);

@@ -69,14 +69,14 @@ while [ "$#" -gt 0 ]; do
             capture_waiting_flow_dir=$2
             shift 2
             ;;
-        --capture-copy-dir)
-            [ "$#" -ge 2 ] || { usage; exit 2; }
-            capture_copy_dir=$2
-            shift 2
-            ;;
         --capture-host-focus-dir)
             [ "$#" -ge 2 ] || { usage; exit 2; }
             capture_host_focus_dir=$2
+            shift 2
+            ;;
+        --capture-copy-dir)
+            [ "$#" -ge 2 ] || { usage; exit 2; }
+            capture_copy_dir=$2
             shift 2
             ;;
         --capture-token-roll-dir)
@@ -167,11 +167,12 @@ elif [ -n "$capture_voice_beam_dir" ]; then
 elif [ -n "$capture_waiting_flow_dir" ]; then
     exec "${build_dir}/slashvibe_screen_simulator" "$@" \
         --capture-waiting-flow-dir "$capture_waiting_flow_dir"
-elif [ -n "$capture_copy_dir" ]; then
-    exec "${build_dir}/slashvibe_screen_simulator" "$@" --capture-copy-dir "$capture_copy_dir"
 elif [ -n "$capture_host_focus_dir" ]; then
     exec "${build_dir}/slashvibe_screen_simulator" "$@" \
         --capture-host-focus-dir "$capture_host_focus_dir"
+elif [ -n "$capture_copy_dir" ]; then
+    exec "${build_dir}/slashvibe_screen_simulator" "$@" \
+        --capture-copy-dir "$capture_copy_dir"
 elif [ -n "$capture_token_roll_dir" ]; then
     exec "${build_dir}/slashvibe_screen_simulator" "$@" \
         --capture-token-roll-dir "$capture_token_roll_dir"

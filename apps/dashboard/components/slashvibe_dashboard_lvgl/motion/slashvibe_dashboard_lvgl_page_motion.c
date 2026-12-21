@@ -84,8 +84,10 @@ void sv_dashboard_page_motion_present(sv_dashboard_page_motion_t *m,
         m->scroll_continuous = state->detail_scroll_continuous;
         m->document_scroll_y = state->detail_interaction.document_scroll_y;
         /* While the Mac owns the joystick, no Waiting row has local focus. */
-        m->requested_selection = state->detail_interaction.waiting_focus == SV_DETAIL_WAITING_OPTIONS &&
-            !state->detail_interaction.host_session_active ?
+        const bool local_options =
+            state->detail_interaction.waiting_focus == SV_DETAIL_WAITING_OPTIONS &&
+            !state->detail_interaction.host_session_active;
+        m->requested_selection = local_options ?
             state->detail_interaction.selected_option_index : UINT8_MAX;
     }
     m->animated_nodes = 0;

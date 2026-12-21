@@ -1,8 +1,8 @@
 #pragma once
 
-#include <stddef.h>
-
 #include "../slashvibe_dashboard_lvgl_detail_page.h"
+
+#include <stddef.h>
 
 bool sv_dashboard_lvgl_detail_main_is_loading(const sv_host_task_t *task);
 void sv_dashboard_lvgl_detail_main_render(
@@ -21,6 +21,7 @@ void sv_dashboard_lvgl_detail_main_apply_host_dim(
     sv_dashboard_lvgl_detail_page_t *page,
     uint16_t dim_q16);
 /* Hint shown while the joystick controls the Mac session. */
-void sv_dashboard_lvgl_detail_main_host_hint(const sv_host_task_t *task,
-                                             char *out,
-                                             size_t capacity);
+void sv_dashboard_lvgl_detail_main_format_host_hint(
+    const sv_host_task_t *task,
+    char *out,
+    size_t capacity);
