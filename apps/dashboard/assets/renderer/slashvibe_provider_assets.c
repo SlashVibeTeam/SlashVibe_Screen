@@ -100,6 +100,8 @@ const lv_image_dsc_t *sv_ui_mission_agent_icon(sv_host_provider_t provider)
         [SLASHVIBE_PROVIDER_ROO_CODE] = &sv_agent_icon_roo_code,
         [SLASHVIBE_PROVIDER_TRAE] = &sv_agent_icon_trae,
         [SLASHVIBE_PROVIDER_WINDSURF] = &sv_agent_icon_windsurf,
+        /* Grok Build shares the Cursor mark, not the Grok Bot one. */
+        [SLASHVIBE_PROVIDER_GROK_BUILD] = &sv_agent_icon_cursor,
     };
     return (unsigned)provider < SLASHVIBE_TASK_PROVIDER_COUNT ? icons[provider] : NULL;
 }

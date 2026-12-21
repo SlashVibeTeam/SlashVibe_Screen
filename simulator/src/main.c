@@ -2553,9 +2553,10 @@ static bool validate_mission_agent_icons(simulator_t *simulator)
         {SLASHVIBE_PROVIDER_ROO_CODE, &sv_agent_icon_roo_code},
         {SLASHVIBE_PROVIDER_TRAE, &sv_agent_icon_trae},
         {SLASHVIBE_PROVIDER_WINDSURF, &sv_agent_icon_windsurf},
+        {SLASHVIBE_PROVIDER_GROK_BUILD, &sv_agent_icon_cursor},
         {SV_HOST_PROVIDER_UNKNOWN, NULL},
         {SV_HOST_PROVIDER_CLAUDE, &sv_agent_icon_claude_code},
-        {(sv_host_provider_t)28U, NULL},
+        {(sv_host_provider_t)29U, NULL},
         {SV_HOST_PROVIDER_CODEX, &sv_agent_icon_codex},
         {(sv_host_provider_t)UINT8_MAX, NULL},
     };

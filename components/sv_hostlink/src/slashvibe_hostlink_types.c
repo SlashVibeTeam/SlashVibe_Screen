@@ -31,6 +31,7 @@ const char *slashvibe_provider_name(slashvibe_provider_t provider)
         [SLASHVIBE_PROVIDER_ROO_CODE] = "Roo Code",
         [SLASHVIBE_PROVIDER_TRAE] = "Trae",
         [SLASHVIBE_PROVIDER_WINDSURF] = "Windsurf",
+        [SLASHVIBE_PROVIDER_GROK_BUILD] = "Grok Build",
     };
     return (unsigned)provider < SLASHVIBE_TASK_PROVIDER_COUNT ? names[provider] :
         names[SLASHVIBE_PROVIDER_UNKNOWN];
