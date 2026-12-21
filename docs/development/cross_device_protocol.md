@@ -98,7 +98,7 @@ plugin-switcher-v1 lets Screen show the plugin switcher: single-click KEY4 on an
 - HostLink answers each accepted catalog with `2E` event 0 at once, also while a plugin streams. Screen fonts cover Latin text; other characters in names do not render.
 - Example, revision 3, plugin 7 shown at 14:30, `Focus timer` (7) and `Lyrics` (9, cannot start): `2C 01 03 00 00 00 07 00 00 00 66 03 02 00`, then `07 00 00 00 00 0B` and the 11 name bytes, then `09 00 00 00 01 06` and the 6 name bytes.
 
-**`2D` plugin thumbnail (Mac → P4).** A thumbnail is 224 × 224 RGB565 little-endian pixels, row-major, 100352 B. It is the plugin's latest frame: the left 480 × 480 square of the 800 × 480 logical frame, scaled to 224 × 224. Send it in 49 fragments of exactly 2048 B.
+**`2D` plugin thumbnail (Mac → P4).** A thumbnail is 224 × 224 RGB565 little-endian pixels, row-major, 100352 B. It is the plugin's latest frame: the left 480 × 480 square of the 800 × 480 logical frame (x 0–479, full height), scaled to 224 × 224. Screen shows the whole thumbnail scaled to the card, 220 px in the row and 108 px in the overview, without further cropping. Send it in 49 fragments of exactly 2048 B.
 
 | Offset | Field | Value |
 | --- | --- | --- |

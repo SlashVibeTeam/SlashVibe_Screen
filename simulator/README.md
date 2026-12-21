@@ -73,7 +73,7 @@ sh tools/simulator/run_markdown_demo.sh
 | Detail | Short Up/Down presses navigate sections. Holding for more than 250 ms scrolls continuously until release. Left or Escape returns. |
 | Waiting Detail | Use Up/Down to focus a row. Enter confirms a single choice, toggles a multiple-choice answer, or activates Done or Back. Press `X` to skip when permitted. Right requests a Mac session when available. |
 | Mac session | After Right, the Simulator confirms the takeover after 250 ms and shows the Host focus hint. Up/Down move the focus frame on the Screen only; the frame slides while a key is held, and past the top Up scrolls the outline. Left returns to the same Detail. `K` (KEY4), `C` (question changed or answered on the Mac), and `N` (disconnect) also end the session; `K` then opens the plugin switcher. |
-| Plugin switcher | `K` or `4` (KEY4) opens the row on the page that is showing, and toggles the row and the 5 x 3 overview. Arrows pick, Enter (KEY2) enters the card and `3` (KEY3) closes. A plugin "streams" after a 120 ms simulated host round trip; KEY4 over it opens on its card. `O` cycles the simulated host's plugins: none, one, four (the default), eight and twenty. Lyrics cannot start. |
+| Plugin switcher | `K` or `4` (KEY4) opens the row on the page that is showing, and toggles the row and the 5 x 3 overview. Arrows pick, Enter (KEY2) enters the card and `3` (KEY3) closes. A plugin "streams" after a 120 ms simulated host round trip; KEY4 over it opens on its card. `O` cycles the simulated host's plugins: none, one, four (the default), eight and twenty. Lyrics cannot start; Meeting, Music Player, Pomodoro and To-do show their real screens. |
 | `W` | Simulate a host that reports Windows (`2B`), or switch back to Mac. Screen copy that names the computer follows it. |
 | `S` | Open Diagnostics. Left, Right, or Escape returns to Mission Board. |
 | `P` and `.` | Pause or resume the simulation clock. While paused, step forward 30 ms with `.`. |
@@ -155,10 +155,14 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   one-row scroll; the 1500 ms stream wait; a page whose plugin leaves; and a
   withdrawn catalog. It prints one `PLUGIN_SWITCHER` line per check. Add
   `--reduced-motion` for the same flow without motion. The simulated host
-  renders plugin frames on black, as a device frame is; every card keeps a
-  2 px gray outline so it stands out from the black screen, the focus ring
-  takes its place on the focused card, and it dims with a card that cannot
-  start.
+  streams the real device screens of Meeting, Music Player, Pomodoro and
+  To-do ([plugin previews](assets/plugin_previews/README.md)) and builds each
+  thumbnail as the Mac does: the left 480 x 480 of the frame, scaled to
+  224 x 224. The card shows that whole thumbnail scaled to 220 px in the row
+  and 108 px in the overview. Other plugins have no frame yet and show their
+  names. Every card keeps a 2 px gray outline so it stands out from a black
+  screen; the focus ring takes its place on the focused card, and a card
+  that cannot start is drawn at 40 %.
 - The copy capture (`--capture-copy-dir PATH`) checks platform-neutral
   Screen copy: the disconnected List text and both Detail placeholders,
   neither of which names the Mac. For Mac and Windows it then checks

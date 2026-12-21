@@ -149,6 +149,7 @@ set(_dashboard_domain_sources
 add_executable(slashvibe_screen_simulator
     src/main.c
     src/plugin_switcher_sim.c
+    assets/plugin_previews/slashvibe_sim_plugin_previews.c
     assets/slashvibe_sim_agent_logos.c
     scenarios/slashvibe_sim_scenarios.c
     capture/slashvibe_sim_capture.c
@@ -174,6 +175,7 @@ target_include_directories(slashvibe_screen_simulator PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}
     ${CMAKE_CURRENT_LIST_DIR}/compat
     ${CMAKE_CURRENT_LIST_DIR}/capture
+    ${CMAKE_CURRENT_LIST_DIR}/assets/plugin_previews
     ${CMAKE_CURRENT_LIST_DIR}/scenarios
     ${SLASHVIBE_DASHBOARD_AGENT_ICON_DIR}
     ${SLASHVIBE_SCREEN_SOURCE_ROOT}/main

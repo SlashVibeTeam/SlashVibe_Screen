@@ -23,5 +23,7 @@
 #define LV_FONT_MONTSERRAT_20 1
 #define LV_USE_FS_MEMFS 1
 #define LV_FS_MEMFS_LETTER 'M'
+/* Plugin switcher: decodes the real plugin previews. */
+#define LV_USE_TJPGD 1
 
 #endif

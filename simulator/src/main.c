@@ -3175,10 +3175,10 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     sv_sim_plugin_switcher_set_plugins(plugins, SV_SIM_PLUGIN_SET_FOUR, simulator->now_ms);
     ok &= plugin_report("2 a catalog makes the switcher available",
         sv_dashboard_lvgl_plugin_switcher_flow_available(&plugins->flow));
-    const uint32_t desktop = sv_sim_plugin_switcher_id_of(plugins, "Desktop widget");
-    const uint32_t focus_timer = sv_sim_plugin_switcher_id_of(plugins, "Focus timer");
+    /* Cards: Agent Monitor, Lyrics (cannot start), Meeting, Music Player, To-do. */
     const uint32_t lyrics = sv_sim_plugin_switcher_id_of(plugins, "Lyrics");
-    const uint32_t weather = sv_sim_plugin_switcher_id_of(plugins, "Weather");
+    const uint32_t meeting = sv_sim_plugin_switcher_id_of(plugins, "Meeting");
+    const uint32_t todo = sv_sim_plugin_switcher_id_of(plugins, "To-do");
 
     /* Open over Agent Monitor: focus on its card in the middle. */
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
@@ -3186,15 +3186,26 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     ok &= plugin_report("3 KEY4 opens the row on Agent Monitor (event 1, 0)",
         plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW &&
         plugin_focus_is(simulator, 0U) &&
-        lv_obj_get_x(view->cards[0].image) == SV_PLUGIN_SWITCHER_ROW_CENTER_X &&
-        lv_obj_get_width(view->cards[0].image) == SV_PLUGIN_SWITCHER_ROW_CARD &&
+        lv_obj_get_x(view->cards[0].frame) == SV_PLUGIN_SWITCHER_ROW_CENTER_X &&
+        lv_obj_get_width(view->cards[0].frame) == SV_PLUGIN_SWITCHER_ROW_CARD &&
         plugin_object_visible(view->ring) &&
         sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_OPENED, 0U));
     ok &= plugin_report("3b cards are outlined; the focus ring replaces the outline",
-        lv_obj_get_style_border_width(view->cards[1].image, 0) == 2 &&
-        lv_color_to_u32(lv_obj_get_style_border_color(view->cards[1].image, 0)) ==
+        lv_obj_get_style_border_width(view->cards[2].frame, 0) == 2 &&
+        lv_color_to_u32(lv_obj_get_style_border_color(view->cards[2].frame, 0)) ==
             lv_color_to_u32(lv_color_hex(SV_DASHBOARD_LVGL_COLOR_MARKER_INACTIVE)) &&
-        lv_obj_get_style_border_width(view->cards[0].image, 0) == 0);
+        lv_obj_get_style_border_width(view->cards[0].frame, 0) == 0);
+    /* The face is the whole 224 x 224 thumbnail, scaled to the card without
+     * cropping more than the last sub-pixel. */
+    lv_point_t pivot = {-1, -1};
+    lv_image_get_pivot(view->cards[2].image, &pivot);
+    const int32_t face_w = (int32_t)lv_image_get_scale(view->cards[2].image) *
+                           (int32_t)SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE / 256;
+    ok &= plugin_report("3c the thumbnail fills the card at scale, not cropped",
+        view->cards[2].serial != 0U && !view->cards[2].name_face &&
+        lv_image_get_inner_align(view->cards[2].image) == LV_IMAGE_ALIGN_TOP_LEFT &&
+        pivot.x == 0 && pivot.y == 0 &&
+        face_w >= SV_PLUGIN_SWITCHER_ROW_CARD && face_w <= SV_PLUGIN_SWITCHER_ROW_CARD + 1);
     ok &= plugin_capture(simulator, directory, "01-row-open", 0U);
 
     /* Row slide right, then wrap left past Agent Monitor to the last card. */
@@ -3204,31 +3215,31 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     const bool sliding = reduced_motion || view->slide_px != 0;
     ok &= plugin_capture(simulator, directory, "02-row-slide", SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS / 2U);
     plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
-    ok &= plugin_report("4 joystick right slides the row to Desktop widget",
-        sliding && view->slide_px == 0 && plugin_focus_is(simulator, desktop) &&
-        lv_obj_get_x(view->cards[1].image) == SV_PLUGIN_SWITCHER_ROW_CENTER_X);
+    ok &= plugin_report("4 joystick right slides the row to the next card",
+        sliding && view->slide_px == 0 && plugin_focus_is(simulator, lyrics) &&
+        lv_obj_get_x(view->cards[1].frame) == SV_PLUGIN_SWITCHER_ROW_CENTER_X);
     ok &= plugin_capture(simulator, directory, "02-row-slide", SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
     plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
     plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
     ok &= plugin_report("5 row wraps from the first card to the last",
-        plugin_focus_is(simulator, weather) &&
-        lv_obj_get_x(view->cards[0].image) ==
+        plugin_focus_is(simulator, todo) &&
+        lv_obj_get_x(view->cards[0].frame) ==
             SV_PLUGIN_SWITCHER_ROW_CENTER_X + SV_PLUGIN_SWITCHER_ROW_PITCH);
     ok &= plugin_capture(simulator, directory, "03-row-wrap", 0U);
     ok &= plugin_report("6 Up and Down do nothing in the row",
         plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_UP) &&
-        plugin_focus_is(simulator, weather));
+        plugin_focus_is(simulator, todo));
 
     /* A plugin that cannot start: red name, dim face, Can't start beside it. */
-    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
     plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
     ok &= plugin_report("7 Can't start beside the focused Lyrics card",
         plugin_focus_is(simulator, lyrics) && plugin_object_visible(view->status) &&
-        lv_obj_get_style_image_opa(view->cards[3].image, 0) < LV_OPA_COVER &&
-        lv_obj_get_style_border_opa(view->cards[3].image, 0) ==
-            lv_obj_get_style_image_opa(view->cards[3].image, 0) &&
+        view->cards[1].dimmed && view->cards[1].name_face &&
         strcmp(lv_label_get_text(view->status), "Can\xE2\x80\x99t start") == 0);
     ok &= plugin_capture(simulator, directory, "04-row-cannot-start", 0U);
 
@@ -3239,9 +3250,9 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     if(!reduced_motion) {
         pump_at(simulator, morph_t0 + morph_ms / 2U);
         morph = plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH &&
-                !plugin_object_visible(view->cards[3].label) &&
-                lv_obj_get_width(view->cards[3].image) < SV_PLUGIN_SWITCHER_ROW_CARD &&
-                lv_obj_get_width(view->cards[3].image) > SV_PLUGIN_SWITCHER_GRID_CARD;
+                !plugin_object_visible(view->cards[1].label) &&
+                lv_obj_get_width(view->cards[1].frame) < SV_PLUGIN_SWITCHER_ROW_CARD &&
+                lv_obj_get_width(view->cards[1].frame) > SV_PLUGIN_SWITCHER_GRID_CARD;
         ok &= plugin_capture(simulator, directory, "05-morph", morph_ms / 2U);
         morph &= !plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT) ||
                  plugin_focus_is(simulator, lyrics);
@@ -3249,10 +3260,14 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     pump_at(simulator, morph_t0 + morph_ms);
     morph &= plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_GRID &&
              plugin_focus_is(simulator, lyrics) &&
-             lv_obj_get_width(view->cards[3].image) == SV_PLUGIN_SWITCHER_GRID_CARD &&
-             lv_obj_get_x(view->cards[3].image) ==
-                 SV_PLUGIN_SWITCHER_GRID_X + 3 * SV_PLUGIN_SWITCHER_GRID_PITCH_X &&
-             plugin_object_visible(view->cards[3].label) &&
+             lv_obj_get_width(view->cards[1].frame) == SV_PLUGIN_SWITCHER_GRID_CARD &&
+             lv_obj_get_x(view->cards[1].frame) ==
+                 SV_PLUGIN_SWITCHER_GRID_X + 1 * SV_PLUGIN_SWITCHER_GRID_PITCH_X &&
+             plugin_object_visible(view->cards[1].label) &&
+             (int32_t)lv_image_get_scale(view->cards[2].image) *
+                 (int32_t)SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE / 256 ==
+                 SV_PLUGIN_SWITCHER_GRID_CARD &&
+             lv_obj_get_style_clip_corner(view->cards[2].frame, 0) &&
              !plugin_object_visible(view->track) &&
              sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_OPENED, 0U);
     ok &= plugin_report(reduced_motion ? "8 KEY4 enters the overview (no motion)" :
@@ -3260,17 +3275,18 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     ok &= plugin_capture(simulator, directory, "05-morph", morph_ms);
 
     /* Overview edges do not wrap. */
-    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
-    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
-    const bool right_edge = plugin_focus_is(simulator, weather);
+    for(unsigned i = 0U; i < 4U; ++i) plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    const bool right_edge = plugin_focus_is(simulator, todo);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_DOWN);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_UP);
     ok &= plugin_report("9 overview stops at the edges",
-        right_edge && plugin_focus_is(simulator, weather));
-    ok &= plugin_report("9b overview: Lyrics keeps a dimmed outline, Weather a ring",
-        lv_obj_get_style_border_width(view->cards[3].image, 0) == 2 &&
-        lv_obj_get_style_border_opa(view->cards[3].image, 0) < LV_OPA_COVER &&
-        lv_obj_get_style_border_width(view->cards[4].image, 0) == 0);
+        right_edge && plugin_focus_is(simulator, todo));
+    ok &= plugin_report("9b overview: Lyrics keeps a dimmed outline, To-do a ring",
+        lv_obj_get_style_border_width(view->cards[1].frame, 0) == 2 &&
+        view->cards[1].dimmed &&
+        lv_color_to_u32(lv_obj_get_style_border_color(view->cards[1].frame, 0)) !=
+            lv_color_to_u32(lv_obj_get_style_border_color(view->cards[2].frame, 0)) &&
+        lv_obj_get_style_border_width(view->cards[4].frame, 0) == 0);
     plugin_settle(simulator, 20U);
     ok &= plugin_capture(simulator, directory, "06-grid", 0U);
 
@@ -3279,8 +3295,8 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     plugin_settle(simulator, morph_ms + 20U);
     ok &= plugin_report("10 KEY4 returns to the row, focus kept",
         plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW &&
-        plugin_focus_is(simulator, weather) &&
-        lv_obj_get_x(view->cards[4].image) == SV_PLUGIN_SWITCHER_ROW_CENTER_X);
+        plugin_focus_is(simulator, todo) &&
+        lv_obj_get_x(view->cards[4].frame) == SV_PLUGIN_SWITCHER_ROW_CENTER_X);
     ok &= plugin_capture(simulator, directory, "07-row-back", 0U);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY3);
     plugin_settle(simulator, 20U);
@@ -3300,10 +3316,10 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     plugin_settle(simulator, 20U);
     const bool held = plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HOLD &&
         sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_SELECTED,
-                                          focus_timer);
+                                          meeting);
     plugin_settle(simulator, SV_SIM_PLUGIN_STREAM_DELAY_MS);
-    ok &= plugin_report("12 KEY2 enters Focus timer (event 3); stream replaces the hold",
-        held && plugins->streaming && plugins->streaming_id == focus_timer &&
+    ok &= plugin_report("12 KEY2 enters Meeting (event 3); its stream replaces the hold",
+        held && plugins->streaming && plugins->streaming_id == meeting &&
         plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN);
     ok &= plugin_capture(simulator, directory, "09-enter-plugin", 0U);
 
@@ -3312,25 +3328,25 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     plugin_settle(simulator, 20U);
     ok &= plugin_report("13 KEY4 over a plugin opens on its card (event 1)",
         plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW &&
-        plugin_focus_is(simulator, focus_timer) && !plugins->streaming &&
+        plugin_focus_is(simulator, meeting) && !plugins->streaming &&
         sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_OPENED,
-                                          focus_timer));
+                                          meeting));
     ok &= plugin_capture(simulator, directory, "10-open-over-plugin", 0U);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
     plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY3);
     const bool closed_to_plugin =
-        sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_CLOSED, focus_timer) &&
+        sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_CLOSED, meeting) &&
         plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HOLD;
     plugin_settle(simulator, SV_SIM_PLUGIN_STREAM_DELAY_MS + 20U);
     ok &= plugin_report("14 KEY3 returns to the plugin it opened over (event 2)",
-        plugins->streaming && plugins->streaming_id == focus_timer &&
+        plugins->streaming && plugins->streaming_id == meeting &&
         plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN &&
         closed_to_plugin);
 
     /* KEY2 on a plugin that cannot start shows its page. */
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
-    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
     plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY2);
     plugin_settle(simulator, SV_SIM_PLUGIN_STREAM_DELAY_MS + 20U);
@@ -3345,7 +3361,7 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
     const bool from_page = plugin_focus_is(simulator, lyrics) &&
         sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_OPENED, lyrics);
-    for(unsigned i = 0U; i < 3U; ++i) plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
     plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
     const bool on_agent = plugin_focus_is(simulator, 0U);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY2);
@@ -3400,7 +3416,7 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     ok &= plugin_report("20 >15 cards: scrollbar; Down on row 3 scrolls a row",
         bar && plugin_model(simulator)->first_row == 1U && plugin_model(simulator)->focus == 15U &&
         lv_obj_get_y(view->thumb) > 0 &&
-        lv_obj_get_y(view->cards[15].image) ==
+        lv_obj_get_y(view->cards[15].frame) ==
             SV_PLUGIN_SWITCHER_GRID_Y + 2 * SV_PLUGIN_SWITCHER_GRID_PITCH_Y);
     ok &= plugin_capture(simulator, directory, "16-grid-scrolled", 0U);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY3);
@@ -3410,6 +3426,7 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     sv_sim_plugin_switcher_set_plugins(plugins, SV_SIM_PLUGIN_SET_FOUR, simulator->now_ms);
     plugins->host_streams = false;
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
     plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY2);
@@ -3422,8 +3439,7 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
 
     /* The page's plugin is disabled: Agent Monitor shows. */
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
-    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
-    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_LEFT);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
     plugin_settle(simulator, SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS);
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY2);
     const bool page = plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_PAGE;

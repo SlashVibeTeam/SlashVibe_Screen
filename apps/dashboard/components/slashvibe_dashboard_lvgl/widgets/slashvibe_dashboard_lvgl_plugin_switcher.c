@@ -21,6 +21,9 @@ enum {
     RING_BORDER = 4,
     RING_SHADOW = 16,
     RING_SHADOW_OPA = 140,
+    /* A card that cannot start shows at 40 %. The dimming is drawn into the
+     * face pixels; a translucent face would blend wrongly in the corner
+     * strips that the rounded frame clips through a layer. */
     DIM_FACE_OPA = 102,
     /* Card outline: the firmware's 2 px stroke in the inactive marker gray. */
     CARD_BORDER_W = 2,
@@ -43,6 +46,8 @@ enum {
 
 #define COLOR_LABEL 0x8E8E8E
 #define COLOR_FACE_TITLE 0xE7E7E7
+/* SV_DASHBOARD_LVGL_COLOR_MARKER_INACTIVE at 40 % over the dimmed face. */
+#define COLOR_CARD_BORDER_DIM 0x1C1C1C
 #define CANNOT_START_TEXT "Can\xE2\x80\x99t start"
 
 static const uint32_t k_count_colors[4] = {
@@ -117,20 +122,26 @@ static bool create_bar(sv_dashboard_lvgl_plugin_switcher_t *switcher)
 static bool create_cards(sv_dashboard_lvgl_plugin_switcher_t *switcher)
 {
     for(size_t i = 0U; i < SV_PLUGIN_SWITCHER_ITEM_MAX; ++i) {
-        lv_obj_t *image = sv_lvgl_create(switcher->root, SV_LVGL_CREATE_IMAGE);
+        /* The frame clips the scaled face to its rounded corners; an image's
+         * own radius would follow the unscaled 224 px face. */
+        lv_obj_t *frame = plain_object(switcher->root);
+        if(frame == NULL) return false;
+        lv_obj_set_style_radius(frame, CARD_RADIUS, 0);
+        lv_obj_set_style_clip_corner(frame, true, 0);
+        lv_obj_set_style_bg_color(frame, lv_color_hex(SV_DASHBOARD_LVGL_COLOR_ROW), 0);
+        lv_obj_set_style_bg_opa(frame, LV_OPA_COVER, 0);
+        /* Drawn over the face, so a black plugin frame still shows its card. */
+        lv_obj_set_style_border_color(frame,
+            lv_color_hex(SV_DASHBOARD_LVGL_COLOR_MARKER_INACTIVE), 0);
+        lv_obj_set_style_border_post(frame, true, 0);
+        lv_obj_add_flag(frame, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_t *image = sv_lvgl_create(frame, SV_LVGL_CREATE_IMAGE);
         if(image == NULL) return false;
         lv_obj_clear_flag(image, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
         lv_image_set_inner_align(image, LV_IMAGE_ALIGN_TOP_LEFT);
         lv_image_set_pivot(image, 0, 0);
-        lv_obj_set_style_radius(image, CARD_RADIUS, 0);
-        lv_obj_set_style_clip_corner(image, true, 0);
-        lv_obj_set_style_bg_color(image, lv_color_hex(SV_DASHBOARD_LVGL_COLOR_ROW), 0);
-        lv_obj_set_style_bg_opa(image, LV_OPA_COVER, 0);
-        /* Drawn over the face, so a black plugin frame still shows its card. */
-        lv_obj_set_style_border_color(image,
-            lv_color_hex(SV_DASHBOARD_LVGL_COLOR_MARKER_INACTIVE), 0);
-        lv_obj_set_style_border_post(image, true, 0);
-        lv_obj_add_flag(image, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_pos(image, 0, 0);
+        switcher->cards[i].frame = frame;
         switcher->cards[i].image = image;
     }
     switcher->ring = plain_object(switcher->root);
@@ -264,6 +275,15 @@ static void face_changed(sv_dashboard_lvgl_plugin_switcher_card_t *card)
     lv_obj_invalidate(card->image);
 }
 
+/* rgb at opa over black. */
+static uint32_t dim_rgb(uint32_t rgb, lv_opa_t opa)
+{
+    const uint32_t r = ((rgb >> 16) & 0xFFU) * opa / 255U;
+    const uint32_t g = ((rgb >> 8) & 0xFFU) * opa / 255U;
+    const uint32_t b = (rgb & 0xFFU) * opa / 255U;
+    return (r << 16) | (g << 8) | b;
+}
+
 static void fill(lv_layer_t *layer, int32_t x1, int32_t y1, int32_t x2, int32_t y2,
                  uint32_t rgb, int32_t radius)
 {
@@ -366,13 +386,30 @@ static void draw_name_face(sv_dashboard_lvgl_plugin_switcher_t *switcher, size_t
     lv_canvas_set_draw_buf(switcher->canvas, &card->buffer);
     lv_layer_t layer;
     lv_canvas_init_layer(switcher->canvas, &layer);
-    fill(&layer, 0, 0, SIDE - 1, SIDE - 1, SV_DASHBOARD_LVGL_COLOR_ROW, 0);
+    const lv_opa_t opa = card->dimmed ? DIM_FACE_OPA : LV_OPA_COVER;
+    fill(&layer, 0, 0, SIDE - 1, SIDE - 1, dim_rgb(SV_DASHBOARD_LVGL_COLOR_ROW, opa), 0);
     text(&layer, switcher->view.items[index].name, switcher->config.face_name,
-         SV_DASHBOARD_LVGL_COLOR_TEXT, FACE_NAME_PAD, FACE_NAME_PAD,
+         dim_rgb(SV_DASHBOARD_LVGL_COLOR_TEXT, opa), FACE_NAME_PAD, FACE_NAME_PAD,
          SIDE - FACE_NAME_PAD, SIDE - FACE_NAME_PAD);
     lv_canvas_finish_layer(switcher->canvas, &layer);
     face_changed(card);
     card->name_face = true;
+}
+
+/* Darkens a copied thumbnail of a card that cannot start, in place. */
+static void dim_pixels(sv_dashboard_lvgl_plugin_switcher_card_t *card)
+{
+    const uint32_t stride = card->buffer.header.stride;
+    for(uint32_t y = 0U; y < SIDE; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)card->pixels + y * stride);
+        for(uint32_t x = 0U; x < SIDE; ++x) {
+            const uint32_t p = row[x];
+            const uint32_t r = ((p >> 11) & 0x1FU) * DIM_FACE_OPA / 255U;
+            const uint32_t g = ((p >> 5) & 0x3FU) * DIM_FACE_OPA / 255U;
+            const uint32_t b = (p & 0x1FU) * DIM_FACE_OPA / 255U;
+            row[x] = (uint16_t)((r << 11) | (g << 5) | b);
+        }
+    }
 }
 
 static void sync_cards(sv_dashboard_lvgl_plugin_switcher_t *switcher)
@@ -381,8 +418,10 @@ static void sync_cards(sv_dashboard_lvgl_plugin_switcher_t *switcher)
     for(size_t i = 0U; i < view->count; ++i) {
         sv_dashboard_lvgl_plugin_switcher_card_t *card = &switcher->cards[i];
         const sv_plugin_switcher_item_t *item = &view->items[i];
-        if(card->id != item->id || strcmp(lv_label_get_text(card->label), item->name) != 0) {
+        if(card->id != item->id || card->dimmed != item->cannot_start ||
+           strcmp(lv_label_get_text(card->label), item->name) != 0) {
             card->id = item->id;
+            card->dimmed = item->cannot_start;
             card->serial = 0U;
             card->name_face = false;
             set_text(card->label, item->name);
@@ -417,6 +456,7 @@ void sv_dashboard_lvgl_plugin_switcher_refresh_faces(
         if(source(card->id, &serial, card->pixels, card->buffer.header.stride, context)) {
             card->serial = serial;
             card->name_face = false;
+            if(card->dimmed) dim_pixels(card);
             face_changed(card);
         } else if(card->serial == 0U && !card->name_face) {
             /* No thumbnail yet: the card shows the plugin name. */
@@ -471,10 +511,10 @@ static void raise_focus(sv_dashboard_lvgl_plugin_switcher_t *switcher)
     const int8_t focus = (int8_t)switcher->view.focus;
     if(switcher->raised_card == focus) return;
     if(switcher->raised_card >= 0) {
-        lv_obj_move_to_index(switcher->cards[switcher->raised_card].image, FIRST_IMAGE_INDEX);
+        lv_obj_move_to_index(switcher->cards[switcher->raised_card].frame, FIRST_IMAGE_INDEX);
     }
     /* Directly above the ring, whose shadow the opaque card then covers. */
-    lv_obj_move_to_index(switcher->cards[focus].image, lv_obj_get_index(switcher->ring));
+    lv_obj_move_to_index(switcher->cards[focus].frame, lv_obj_get_index(switcher->ring));
     switcher->raised_card = focus;
 }
 
@@ -535,22 +575,22 @@ static void layout(sv_dashboard_lvgl_plugin_switcher_t *switcher)
             }
         }
         if(!geometry.visible) {
-            set_hidden(card->image, true);
+            set_hidden(card->frame, true);
             set_hidden(card->label, true);
             continue;
         }
-        lv_obj_set_pos(card->image, geometry.x, geometry.y);
+        lv_obj_set_pos(card->frame, geometry.x, geometry.y);
+        lv_obj_set_size(card->frame, geometry.size, geometry.size);
         lv_obj_set_size(card->image, geometry.size, geometry.size);
-        /* Round the scale up so the face covers the card to its last pixel. */
+        /* The whole face, scaled to the card; rounding up covers the last pixel. */
         lv_image_set_scale(card->image,
                            (uint32_t)((geometry.size * 256 + SIDE - 1) / SIDE));
-        lv_obj_set_style_opa(card->image, geometry.opa, 0);
-        const lv_opa_t face_opa = view->items[i].cannot_start ? DIM_FACE_OPA : LV_OPA_COVER;
-        lv_obj_set_style_image_opa(card->image, face_opa, 0);
+        lv_obj_set_style_opa(card->frame, geometry.opa, 0);
         /* The outline dims with the face; the focus ring replaces it. */
-        lv_obj_set_style_border_opa(card->image, face_opa, 0);
-        lv_obj_set_style_border_width(card->image, i == view->focus ? 0 : CARD_BORDER_W, 0);
-        set_hidden(card->image, false);
+        lv_obj_set_style_border_color(card->frame, lv_color_hex(card->dimmed ?
+            COLOR_CARD_BORDER_DIM : SV_DASHBOARD_LVGL_COLOR_MARKER_INACTIVE), 0);
+        lv_obj_set_style_border_width(card->frame, i == view->focus ? 0 : CARD_BORDER_W, 0);
+        set_hidden(card->frame, false);
         if(i == view->focus) focus_geometry = geometry;
         if(still) place_label(switcher, i, &geometry, row);
         else set_hidden(card->label, true);

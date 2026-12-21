@@ -9,7 +9,8 @@
 #include "slashvibe_dashboard_lvgl_plugin_switcher_flow.h"
 
 /* Simulator host for the plugin switcher. It plays the Mac: it lists
- * plugins, renders their 800 x 480 frames, sends 224 x 224 thumbnails, and
+ * plugins, decodes the real device screens of four of them (see
+ * assets/plugin_previews), sends 224 x 224 thumbnails, and
  * "streams" a plugin by drawing its frame over the Dashboard, the way the
  * Vendor JPEG path takes the panel on a device. */
 
@@ -31,6 +32,9 @@ typedef struct {
     lv_obj_t *stream;
     lv_draw_buf_t stream_buffer;
     uint8_t *stream_pixels;
+    /* One decoded 400 x 240 plugin preview. */
+    lv_draw_buf_t preview_buffer;
+    uint8_t *preview_pixels;
     lv_obj_t *canvas;
     uint8_t *thumbnails[SV_PLUGIN_SWITCHER_PLUGIN_MAX];
     uint32_t serials[SV_PLUGIN_SWITCHER_PLUGIN_MAX];

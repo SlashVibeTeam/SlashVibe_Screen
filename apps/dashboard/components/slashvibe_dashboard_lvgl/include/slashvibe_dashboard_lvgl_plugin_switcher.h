@@ -89,6 +89,8 @@ typedef bool (*sv_dashboard_lvgl_plugin_switcher_face_source_t)(
     uint32_t id, uint32_t *inout_serial, uint8_t *dst, size_t stride, void *context);
 
 typedef struct {
+    /* Rounded, outlined card that clips the face image. */
+    lv_obj_t *frame;
     lv_obj_t *image;
     lv_obj_t *label;
     lv_draw_buf_t buffer;
@@ -96,6 +98,8 @@ typedef struct {
     uint32_t id;
     uint32_t serial;
     bool name_face;
+    /* The face is drawn dimmed: the plugin cannot start. */
+    bool dimmed;
 } sv_dashboard_lvgl_plugin_switcher_card_t;
 
 typedef struct {

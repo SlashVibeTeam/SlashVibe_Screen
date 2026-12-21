@@ -1,5 +1,6 @@
 #include "plugin_switcher_sim.h"
 
+#include "slashvibe_sim_plugin_previews.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 
 #include <stdio.h>
@@ -9,7 +10,6 @@
 LV_FONT_DECLARE(space_grotesk_400_18);
 LV_FONT_DECLARE(space_grotesk_400_24);
 LV_FONT_DECLARE(space_grotesk_500_24);
-LV_FONT_DECLARE(space_grotesk_500_64);
 LV_FONT_DECLARE(space_grotesk_700_18);
 LV_FONT_DECLARE(space_grotesk_700_24);
 LV_FONT_DECLARE(space_grotesk_700_44);
@@ -20,22 +20,23 @@ enum {
     THUMB = SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE,
     PLUGIN_ID_BASE = 100,
     PAD = 30,
+    PREVIEW_W = FRAME_W / 2,
+    PREVIEW_H = FRAME_H / 2,
 };
 
-#define COLOR_MUTED 0x8E8E8E
-#define COLOR_ACCENT 0x72FF47
-
-static const char *const k_four[] = {"Desktop widget", "Focus timer", "Lyrics", "Weather"};
+/* Sorted by name. Meeting, Music Player, Pomodoro and To-do show their real
+ * device screens; the others have no frame yet and show their names. */
+static const char *const k_one[] = {"Music Player"};
+static const char *const k_four[] = {"Lyrics", "Meeting", "Music Player", "To-do"};
 static const char *const k_eight[] = {
-    "Calendar", "Desktop widget", "Focus timer", "Lyrics",
-    "Now playing", "Slashlink", "Stocks", "Weather",
+    "Calendar", "Lyrics", "Meeting", "Music Player",
+    "Pomodoro", "Slashlink", "To-do", "Weather",
 };
-/* The prototype's 19 plugins plus Translate's neighbour, sorted by name. */
 static const char *const k_twenty[] = {
     "Air quality", "Battery", "Calendar", "Clipboard", "Countdown",
-    "Desktop widget", "Focus timer", "Inbox", "Lyrics", "Notes",
-    "Now playing", "Podcasts", "Pomodoro", "Pull requests", "Slashlink",
-    "Stocks", "Timer", "Translate", "Weather", "Wiki",
+    "Desktop widget", "Inbox", "Lyrics", "Meeting", "Music Player",
+    "Notes", "Podcasts", "Pomodoro", "Pull requests", "Slashlink",
+    "Timer", "To-do", "Translate", "Weather", "Wiki",
 };
 
 static void *alloc_pixels(size_t size)
@@ -119,81 +120,77 @@ static void show_session_list(void *context)
 
 /* ---- plugin frames ----------------------------------------------------- */
 
-static void fill(lv_layer_t *layer, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgb,
-                 int32_t radius)
+static const sv_sim_plugin_preview_t *preview_of(const char *name)
 {
+    for(size_t i = 0U; i < sv_sim_plugin_preview_count; ++i) {
+        if(strcmp(sv_sim_plugin_previews[i].name, name) == 0) return &sv_sim_plugin_previews[i];
+    }
+    return NULL;
+}
+
+/* Decodes the plugin's 400 x 240 preview and doubles it into the 800 x 480
+ * frame. Returns false for a plugin without a preview. */
+static bool render_preview(sv_sim_plugin_switcher_t *sim, const sv_sim_plugin_preview_t *preview)
+{
+    if(preview == NULL || sim->preview_pixels == NULL || sim->stream_pixels == NULL) return false;
+    lv_image_dsc_t jpeg = {
+        .header = {
+            .magic = LV_IMAGE_HEADER_MAGIC,
+            .cf = LV_COLOR_FORMAT_RAW,
+            .w = PREVIEW_W,
+            .h = PREVIEW_H,
+        },
+        .data = preview->jpeg,
+        .data_size = (uint32_t)preview->size,
+    };
+    lv_canvas_set_draw_buf(sim->canvas, &sim->preview_buffer);
+    lv_layer_t layer;
+    lv_canvas_init_layer(sim->canvas, &layer);
+    lv_draw_image_dsc_t image;
+    lv_draw_image_dsc_init(&image);
+    image.src = &jpeg;
+    const lv_area_t area = {0, 0, PREVIEW_W - 1, PREVIEW_H - 1};
+    lv_draw_image(&layer, &image, &area);
+    lv_canvas_finish_layer(sim->canvas, &layer);
+    lv_image_cache_drop(&jpeg);
+    const uint32_t from_stride = sim->preview_buffer.header.stride;
+    const uint32_t to_stride = sim->stream_buffer.header.stride;
+    for(uint32_t y = 0U; y < FRAME_H; ++y) {
+        const uint16_t *from = (const uint16_t *)(sim->preview_pixels + (y / 2U) * from_stride);
+        uint16_t *to = (uint16_t *)(sim->stream_pixels + y * to_stride);
+        for(uint32_t x = 0U; x < FRAME_W; ++x) to[x] = from[x / 2U];
+    }
+    return true;
+}
+
+/* A plugin without a preview streams its name, so the page is not blank. */
+static void render_name(sv_sim_plugin_switcher_t *sim, const char *name)
+{
+    lv_canvas_set_draw_buf(sim->canvas, &sim->stream_buffer);
+    lv_layer_t layer;
+    lv_canvas_init_layer(sim->canvas, &layer);
     lv_draw_rect_dsc_t rect;
     lv_draw_rect_dsc_init(&rect);
-    rect.bg_color = lv_color_hex(rgb);
-    rect.radius = radius;
-    const lv_area_t area = {x, y, x + w - 1, y + h - 1};
-    lv_draw_rect(layer, &rect, &area);
-}
-
-static int32_t text(lv_layer_t *layer, const char *value, const lv_font_t *font, uint32_t rgb,
-                    int32_t x, int32_t y)
-{
+    rect.bg_color = lv_color_hex(0x000000);
+    const lv_area_t all = {0, 0, FRAME_W - 1, FRAME_H - 1};
+    lv_draw_rect(&layer, &rect, &all);
     lv_draw_label_dsc_t label;
     lv_draw_label_dsc_init(&label);
-    label.text = value;
-    label.font = font;
-    label.color = lv_color_hex(rgb);
-    const int32_t height = lv_font_get_line_height(font);
-    const lv_area_t area = {x, y, FRAME_W - PAD, y + height};
-    lv_draw_label(layer, &label, &area);
-    return y + height;
-}
-
-static void bar(lv_layer_t *layer, int32_t y, int32_t percent)
-{
-    fill(layer, PAD, y, FRAME_W - 2 * PAD, 14, 0x1F1F1F, 7);
-    fill(layer, PAD, y, (FRAME_W - 2 * PAD) * percent / 100, 14, COLOR_ACCENT, 7);
-}
-
-/* Draws the plugin screens of the approved prototype; others show a name. */
-static void draw_frame(lv_layer_t *layer, const char *name)
-{
-    fill(layer, 0, 0, FRAME_W, FRAME_H, 0x000000, 0);
-    int32_t y = PAD;
-    if(strcmp(name, "Desktop widget") == 0) {
-        y = text(layer, "14:30", &space_grotesk_500_64, 0xFCFCFB, PAD, y) + 12;
-        text(layer, "Next \xC2\xB7 Acme weekly sync \xC2\xB7 14:30", &space_grotesk_400_24,
-             COLOR_MUTED, PAD, y);
-    } else if(strcmp(name, "Weather") == 0) {
-        y = text(layer, "Weather", &space_grotesk_700_44, 0xFCFCFB, PAD, y) + 12;
-        y = text(layer, "18\xC2\xB0 Partly cloudy", &space_grotesk_500_64, 0xFCFCFB, PAD, y);
-        text(layer, "H 21\xC2\xB0  L 12\xC2\xB0", &space_grotesk_400_24, COLOR_MUTED, PAD, y + 12);
-    } else if(strcmp(name, "Focus timer") == 0) {
-        y = text(layer, "Focus", &space_grotesk_400_24, COLOR_MUTED, PAD, y) + 28;
-        y = text(layer, "24:12", &space_grotesk_500_64, 0xFCFCFB, PAD, y) + 28;
-        bar(layer, y, 40);
-    } else if(strcmp(name, "Now playing") == 0) {
-        y = text(layer, "Now playing", &space_grotesk_400_24, COLOR_MUTED, PAD, y) + 12;
-        y = text(layer, "Track 04", &space_grotesk_700_44, 0xFCFCFB, PAD, y) + 12;
-        y = text(layer, "2:41 / 4:05", &space_grotesk_400_24, COLOR_MUTED, PAD, y) + 28;
-        bar(layer, y, 66);
-    } else if(strcmp(name, "Calendar") == 0) {
-        y = text(layer, "Next", &space_grotesk_400_24, COLOR_MUTED, PAD, y) + 12;
-        y = text(layer, "Acme weekly sync", &space_grotesk_700_44, 0xFCFCFB, PAD, y) + 12;
-        text(layer, "14:30 \xC2\xB7 Room 4", &space_grotesk_400_24, COLOR_MUTED, PAD, y);
-    } else if(strcmp(name, "Stocks") == 0) {
-        y = text(layer, "Watchlist", &space_grotesk_400_24, COLOR_MUTED, PAD, y) + 12;
-        text(layer, "+0.8% Today", &space_grotesk_500_64, 0xFCFCFB, PAD, y);
-    } else {
-        text(layer, name, &space_grotesk_700_44, 0xFCFCFB, PAD, y);
-    }
+    label.text = name;
+    label.font = &space_grotesk_700_44;
+    label.color = lv_color_hex(0xFCFCFB);
+    const lv_area_t area = {PAD, PAD, FRAME_W - PAD, FRAME_H - PAD};
+    lv_draw_label(&layer, &label, &area);
+    lv_canvas_finish_layer(sim->canvas, &layer);
 }
 
 static bool render_frame(sv_sim_plugin_switcher_t *sim, const char *name)
 {
     if(sim->stream_pixels == NULL) return false;
-    lv_canvas_set_draw_buf(sim->canvas, &sim->stream_buffer);
-    lv_layer_t layer;
-    lv_canvas_init_layer(sim->canvas, &layer);
-    draw_frame(&layer, name);
-    lv_canvas_finish_layer(sim->canvas, &layer);
+    const bool real = render_preview(sim, preview_of(name));
+    if(!real) render_name(sim, name);
     lv_image_cache_drop(&sim->stream_buffer);
-    return true;
+    return real;
 }
 
 /* As the host does: the left 480 x 480 of the frame, box-scaled to 224. */
@@ -241,7 +238,8 @@ static bool face_source(uint32_t id, uint32_t *inout_serial, uint8_t *dst, size_
 static void start_stream(sv_sim_plugin_switcher_t *sim, uint32_t id)
 {
     const int index = plugin_index(sim, id);
-    if(index < 0 || !render_frame(sim, sim->plugins[index].name)) return;
+    if(index < 0 || sim->stream_pixels == NULL) return;
+    (void)render_frame(sim, sim->plugins[index].name);
     sim->streaming = true;
     sim->streaming_id = id;
     lv_obj_clear_flag(sim->stream, LV_OBJ_FLAG_HIDDEN);
@@ -270,6 +268,15 @@ bool sv_sim_plugin_switcher_create(sv_sim_plugin_switcher_t *sim,
     if(sim->stream_pixels == NULL ||
        lv_draw_buf_init(&sim->stream_buffer, FRAME_W, FRAME_H, LV_COLOR_FORMAT_RGB565, stride,
                         sim->stream_pixels, stride * FRAME_H) != LV_RESULT_OK) {
+        return false;
+    }
+    const uint32_t preview_stride =
+        lv_draw_buf_width_to_stride(PREVIEW_W, LV_COLOR_FORMAT_RGB565);
+    sim->preview_pixels = calloc(1U, (size_t)preview_stride * PREVIEW_H);
+    if(sim->preview_pixels == NULL ||
+       lv_draw_buf_init(&sim->preview_buffer, PREVIEW_W, PREVIEW_H, LV_COLOR_FORMAT_RGB565,
+                        preview_stride, sim->preview_pixels,
+                        preview_stride * PREVIEW_H) != LV_RESULT_OK) {
         return false;
     }
     lv_image_set_src(sim->stream, &sim->stream_buffer);
@@ -306,7 +313,7 @@ void sv_sim_plugin_switcher_set_plugins(sv_sim_plugin_switcher_t *sim,
     const char *const *names = NULL;
     size_t count = 0U;
     switch(set) {
-    case SV_SIM_PLUGIN_SET_ONE: names = k_four; count = 1U; break;
+    case SV_SIM_PLUGIN_SET_ONE: names = k_one; count = 1U; break;
     case SV_SIM_PLUGIN_SET_FOUR: names = k_four; count = 4U; break;
     case SV_SIM_PLUGIN_SET_EIGHT: names = k_eight; count = 8U; break;
     case SV_SIM_PLUGIN_SET_TWENTY: names = k_twenty; count = 20U; break;
@@ -328,7 +335,11 @@ void sv_sim_plugin_switcher_set_plugins(sv_sim_plugin_switcher_t *sim,
             continue;
         }
         if(sim->thumbnails[i] == NULL) sim->thumbnails[i] = malloc(THUMB * THUMB * 2U);
-        if(sim->thumbnails[i] == NULL || !render_frame(sim, names[i])) continue;
+        if(sim->thumbnails[i] == NULL || !render_frame(sim, names[i])) {
+            /* No frame yet: the card shows the plugin name. */
+            sim->serials[i] = 0U;
+            continue;
+        }
         make_thumbnail(sim, sim->thumbnails[i]);
         sim->serials[i] += 1U;
     }
@@ -426,5 +437,6 @@ void sv_sim_plugin_switcher_destroy(sv_sim_plugin_switcher_t *sim)
     sv_dashboard_lvgl_plugin_switcher_destroy(&sim->flow.view);
     for(size_t i = 0U; i < SV_PLUGIN_SWITCHER_PLUGIN_MAX; ++i) free(sim->thumbnails[i]);
     free(sim->stream_pixels);
+    free(sim->preview_pixels);
     memset(sim, 0, sizeof(*sim));
 }
