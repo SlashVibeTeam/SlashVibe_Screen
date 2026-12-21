@@ -2,7 +2,7 @@
 #include "hostlink/ctl1_cdc.h"
 #include "hostlink/ctl1_queries.h"
 #include "hostlink/ctl1_mic.h"
-#include "hostlink/ctl1_dock.h"
+#include "ctl1_dock.h"
 #include "sdkconfig.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
@@ -78,13 +78,14 @@ bool usb_ctl1_poll(void)
 {
     if(!usb_ctl1_platform_ready()) return false;
     if(sv_ctl1_stream_poll(&stream)) return true;
+    const bool screen_ota = usb_ota_session_runtime_is_active();
 #if CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE && CONFIG_SLASHVIBE_MIC_AC710_COMPAT
-    if(s_platform.periodic_suppressed != NULL && !s_platform.periodic_suppressed() && !usb_ota_session_runtime_is_active())
+    if(s_platform.periodic_suppressed != NULL && !s_platform.periodic_suppressed() && !screen_ota)
         sv_ctl1_poll_tx_power(&power_events, &stream);
 #endif
     /* A TX OTA reboots the controller; its USB drop is not an undock. */
-    const bool ota_active = usb_ota_session_runtime_is_active() || slashvibe_tx_usb_ota_bridge_is_active();
-    if(!sv_ctl1_dock_paused(&dock_events, ota_active, usb_ctl1_now_ms())) {
+    const bool ota_active = screen_ota || slashvibe_tx_usb_ota_bridge_is_active();
+    if(!sv_ctl1_update_tx_dock_pause(&dock_events, ota_active, usb_ctl1_now_ms())) {
         slashvibe_tx_usb_dock_t dock;
         slashvibe_tx_usb_runtime_get_dock(&dock);
         sv_ctl1_poll_tx_dock(&dock_events, &stream, &dock);

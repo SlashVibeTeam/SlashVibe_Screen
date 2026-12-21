@@ -24,7 +24,9 @@ typedef struct {
     uint32_t last_poll_ms, ota_seen_ms;
     slashvibe_tx_usb_dock_t last;
 } sv_ctl1_dock_events_t;
-/* True while a Screen or TX OTA runs and for the tail after it. */
-bool sv_ctl1_dock_paused(sv_ctl1_dock_events_t *events, bool ota_active, uint32_t now_ms);
+/* Records OTA activity and returns whether dock events are paused: true while
+ * a Screen or TX OTA runs and for the tail after it. */
+bool sv_ctl1_update_tx_dock_pause(sv_ctl1_dock_events_t *events, bool ota_active,
+                                  uint32_t now_ms);
 void sv_ctl1_poll_tx_dock(sv_ctl1_dock_events_t *events, sv_ctl1_stream_t *stream,
-                          const slashvibe_tx_usb_dock_t *now);
+                          const slashvibe_tx_usb_dock_t *dock);

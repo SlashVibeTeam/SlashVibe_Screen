@@ -1,7 +1,7 @@
 #include "hostlink/ctl1_queries.h"
 #include "hostlink/ctl1_settings.h"
 #include "hostlink/ctl1_mic.h"
-#include "hostlink/ctl1_dock.h"
+#include "ctl1_dock.h"
 #include "hostlink/ctl1_worker.h"
 
 #include <inttypes.h>

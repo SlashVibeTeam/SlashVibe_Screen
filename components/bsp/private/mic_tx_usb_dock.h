@@ -38,7 +38,9 @@ static inline bool slashvibe_tx_usb_dock_update(slashvibe_tx_usb_dock_tracker_t 
             next = SLASHVIBE_TX_USB_DOCK_UNDOCKED;
         }
     }
-    if (next == t->dock.state) return false;
+    if (next == t->dock.state) {
+        return false;
+    }
     t->dock.state = next;
     t->dock.changed_ms = now_ms;
     return true;
