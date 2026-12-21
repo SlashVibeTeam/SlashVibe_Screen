@@ -84,6 +84,7 @@ static bool read_uac(sv_uac_diagnostics_t *out)
     out->mic_complete_empty = mic.complete_empty;
     out->mic_failed = mic.failed;
     out->mic_data_packets = mic.data_packets;
+    out->mic_muted = uac_device_mic_muted();
 #endif
     return true;
 }

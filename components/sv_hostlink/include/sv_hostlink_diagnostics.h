@@ -17,4 +17,5 @@ typedef struct {
     uint32_t frames, underflows, discontinuities;
     uint32_t mic_queued_empty, mic_rejected, mic_complete_empty, mic_failed, mic_data_packets;
     bool streaming;
+    bool mic_muted; /* SV Mic master mute set by the host */
 } sv_uac_diagnostics_t;
