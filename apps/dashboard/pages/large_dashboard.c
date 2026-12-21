@@ -884,6 +884,15 @@ void large_dashboard_stop_animations(void)
     sv_dashboard_ui_executor_stop_animations(&s_ui_executor);
 }
 
+bool large_dashboard_get_workspace(const sv_app_workspace_t **out_workspace,
+                                   uint64_t *out_focus_task_id)
+{
+    if(!s_core_ready || out_workspace == NULL || out_focus_task_id == NULL) return false;
+    *out_workspace = &s_state->workspace;
+    *out_focus_task_id = s_state->focus_task_id;
+    return true;
+}
+
 void large_dashboard_set_page(large_dashboard_page_t page)
 {
     sv_dashboard_action_t action = page == LARGE_DASHBOARD_PAGE_TOKEN ?

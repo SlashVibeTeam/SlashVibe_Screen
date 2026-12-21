@@ -38,6 +38,9 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
 - Run `sh tests/host/host_platform/run.sh` to verify that 0x2B
   host-platform-v1 accepts macOS and Windows frames and rejects wrong
   lengths, versions, reserved bytes, and platform values.
+- Run `sh tests/host/plugin_switcher/run.sh` to verify plugin-switcher-v1:
+  the 0x2C catalog and its rejections, 0x2D thumbnail assembly and
+  abandonment, the 0x2E event bytes, and the row and overview model.
 
 ## Maintainer checks
 

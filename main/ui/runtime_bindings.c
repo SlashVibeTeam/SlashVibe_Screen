@@ -53,13 +53,24 @@ static void timers_created(void)
     sv_perf_bench_start();
     sv_perf_bench_create_timers();
 }
+static esp_err_t leave_stream(void)
+{
+    return sv_streaming_set_mode(false);
+}
+
 static bool handle_input(const sv_input_sample_t *sample)
 {
 #if SV_V6_SMOKE
     if(sv_smoke_input_observe(sample)) return true;
 #endif
-    /* Physical input is already reported by HostLink. Consume the local copy. */
-    if(sv_streaming_is_active()) return true;
+    /* Physical input is already reported by HostLink. Consume the local copy,
+     * except what the application takes over the stream (KEY4). */
+    if(sv_streaming_is_active()) {
+        if(sv_selected_app.handle_stream_input) {
+            (void)sv_selected_app.handle_stream_input(sample, leave_stream);
+        }
+        return true;
+    }
     return sv_selected_app.handle_input && sv_selected_app.handle_input(sample);
 }
 

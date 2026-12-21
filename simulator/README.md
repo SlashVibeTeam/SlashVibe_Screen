@@ -72,7 +72,8 @@ sh tools/simulator/run_markdown_demo.sh
 | Mission Board | Up/Down moves focus. Right opens Detail. |
 | Detail | Short Up/Down presses navigate sections. Holding for more than 250 ms scrolls continuously until release. Left or Escape returns. |
 | Waiting Detail | Use Up/Down to focus a row. Enter confirms a single choice, toggles a multiple-choice answer, or activates Done or Back. Press `X` to skip when permitted. Right requests a Mac session when available. |
-| Mac session | After Right, the Simulator confirms the takeover after 250 ms and shows the Host focus hint. Up/Down move the focus frame on the Screen only; the frame slides while a key is held, and past the top Up scrolls the outline. Left returns to the same Detail. `K` (KEY4), `C` (question changed or answered on the Mac), and `N` (disconnect) also end the session. |
+| Mac session | After Right, the Simulator confirms the takeover after 250 ms and shows the Host focus hint. Up/Down move the focus frame on the Screen only; the frame slides while a key is held, and past the top Up scrolls the outline. Left returns to the same Detail. `K` (KEY4), `C` (question changed or answered on the Mac), and `N` (disconnect) also end the session; `K` then opens the plugin switcher. |
+| Plugin switcher | `K` or `4` (KEY4) opens the row on the page that is showing, and toggles the row and the 5 x 3 overview. Arrows pick, Enter (KEY2) enters the card and `3` (KEY3) closes. A plugin "streams" after a 120 ms simulated host round trip; KEY4 over it opens on its card. `O` cycles the simulated host's plugins: none, one, four (the default), eight and twenty. Lyrics cannot start. |
 | `W` | Simulate a host that reports Windows (`2B`), or switch back to Mac. Screen copy that names the computer follows it. |
 | `S` | Open Diagnostics. Left, Right, or Escape returns to Mission Board. |
 | `P` and `.` | Pause or resume the simulation clock. While paused, step forward 30 ms with `.`. |
@@ -117,6 +118,8 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
   --capture-host-focus-dir /tmp/slashvibe-host-focus
 sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
   --capture-copy-dir /tmp/slashvibe-copy
+sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
+  --capture-plugin-switcher-dir /tmp/slashvibe-plugin-switcher
 sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --motion-demo
 ```
 
@@ -140,6 +143,20 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   returning to the same Detail.
   It prints one `HOST_FOCUS` line per check. The outline is a static demo
   fixture and does not reflect the Mac window.
+- The plugin switcher capture (`--capture-plugin-switcher-dir PATH`)
+  checks the 12/15 plugin switcher with the simulated host: KEY4 without a
+  catalog keeps the old route; the row opens on the current page with the
+  focused card centred; the row slides (200 ms) and wraps from three cards;
+  the Can't start label; the 280 ms morph into the overview with focus kept;
+  overview edges; back to the row; KEY3 back to the page it opened on;
+  KEY2 into a plugin with the hold until the stream; KEY4 over a plugin;
+  the Can't start page; KEY2 on Agent Monitor to the session list; KEY4
+  during Mac control; one plugin; twenty plugins with the scrollbar and the
+  one-row scroll; the 1500 ms stream wait; a page whose plugin leaves; and a
+  withdrawn catalog. It prints one `PLUGIN_SWITCHER` line per check. Add
+  `--reduced-motion` for the same flow without motion. The simulated host
+  renders plugin frames on black, as a device frame is; cards then show no
+  edge against the black screen.
 - The copy capture (`--capture-copy-dir PATH`) checks platform-neutral
   Screen copy: the disconnected List text and both Detail placeholders,
   neither of which names the Mac. For Mac and Windows it then checks

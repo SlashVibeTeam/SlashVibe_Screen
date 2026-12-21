@@ -49,6 +49,9 @@ The business session opens independently of CTL1. Mac sends a nonzero session ID
 | `2A` | Mac → P4 | Version u8 (1), stage u8 (1 start, 2 stop), nonzero dictation turn u32 |
 | `2B` | Mac → P4 | Version u8 (1), platform u8 (1 macOS, 2 Windows), two reserved zero bytes. See [Host platform](#host-platform) |
 | `33` | Mac → P4 | Version u8 (1), state u8 (0 off, 1 on), two reserved zero bytes. Send absolute state after binding and then on change |
+| `2C` | Mac → P4 | Plugin catalog. See [Plugin switcher](#plugin-switcher) |
+| `2D` | Mac → P4 | Plugin thumbnail fragment. See [Plugin switcher](#plugin-switcher) |
+| `2E` | P4 → Mac | Plugin switcher event. See [Plugin switcher](#plugin-switcher) |
 
 For input reports, the low flag bits encode change (0), baseline (1) or invalidation (2). Bit 2 marks a known page and bit 3 an Other candidate. The physical byte carries KEY1–KEY4 in its low four bits and joystick center, left, right, up or down (0–4) in bits 4–6. The press byte has newly pressed keys in the low nibble and targeted keys in the high nibble. Scroll is 0 for none, 1 for up and 2 for down. The fixed payload is 9 B. Append the key target and then a separate scroll target as needed, each with task and snapshot IDs u64. For Other, append question and option IDs u64 and a nonzero candidate ID u32. Baselines and invalidations produce no new presses. Set reserved bits to zero.
 
@@ -72,6 +75,66 @@ Example for Windows: `2B 01 02 00 00`.
 - Screen uses it for the Waiting hints `Right to open on …`, `Completing on …` and `Check on …` and the `Open on …` title. Text sent by the host is not rewritten; the host sends its own platform wording.
 
 **Compatibility.** Firmware without this message drops unknown address-1 types in `slashvibe_hostlink_device_frame` without a reply, so the host can send `2B` unconditionally. Do not append the platform to `01`; older firmware accepts only a 9 B bind. [HostLink receiver](../../components/sv_hostlink/src/session/slashvibe_hostlink.c)
+
+### Plugin switcher
+
+plugin-switcher-v1 lets Screen show the plugin switcher: single-click KEY4 on any page opens a row of cards, KEY4 toggles a 3 × 5 overview, the joystick picks, KEY2 enters the focused card and KEY3 closes back to the page that was showing. The first card is Agent Monitor; the others are the enabled plugins the Mac lists. Screen owns the selection and reports it. The Mac owns plugin processes, frames and streaming. Status: Screen implementation on `fw/plugin-switcher`; Mac support pending.
+
+**`2C` plugin catalog (Mac → P4).** One frame, at most 1310 B.
+
+| Offset | Field | Value |
+| --- | --- | --- |
+| 0 | Type u8 | `2C` |
+| 1 | Version u8 | 1 |
+| 2 | Revision u32 | Nonzero. Change it whenever an entry, the order or `shown` changes |
+| 6 | Shown u32 | Source on screen now: 0 for Agent Monitor, otherwise a listed plugin ID |
+| 10 | Clock u16 | Host local time as minutes since midnight (0–1439), `FFFF` when unknown |
+| 12 | Count u8 | Plugins that follow, 0–24. Agent Monitor is not listed |
+| 13 | Reserved u8 | 0 |
+| 14 | Entries | Per plugin: ID u32 (nonzero, unique, stable for the session), flags u8 (bit 0 `cannot_start`, other bits zero), name length u8 (1–48) and UTF-8 name |
+
+- Send it after Screen replies `02` to each new bind, whenever the enabled plugins, their order, `cannot_start` or `shown` change, and after each `2E` opened event so the clock is fresh. List the plugins in the order to show; the default is by display name. Repeating an identical catalog is harmless.
+- Screen keeps the catalog for the bound session only and drops it on a new bind, a session reset or a disconnect. Screen ignores the whole frame for another version, a zero revision, a clock outside 0–1439 other than `FFFF`, a nonzero reserved byte, more than 24 entries, a zero or duplicate ID, reserved flag bits, a name length outside 1–48, invalid UTF-8, trailing bytes, or a `shown` that is neither 0 nor listed.
+- HostLink answers each accepted catalog with `2E` event 0 at once, also while a plugin streams. Screen fonts cover Latin text; other characters in names do not render.
+- Example, revision 3, plugin 7 shown at 14:30, `Focus timer` (7) and `Lyrics` (9, cannot start): `2C 01 03 00 00 00 07 00 00 00 66 03 02 00`, then `07 00 00 00 00 0B` and the 11 name bytes, then `09 00 00 00 01 06` and the 6 name bytes.
+
+**`2D` plugin thumbnail (Mac → P4).** A thumbnail is 224 × 224 RGB565 little-endian pixels, row-major, 100352 B. It is the plugin's latest frame: the left 480 × 480 square of the 800 × 480 logical frame, scaled to 224 × 224. Send it in 49 fragments of exactly 2048 B.
+
+| Offset | Field | Value |
+| --- | --- | --- |
+| 0 | Type u8 | `2D` |
+| 1 | Version u8 | 1 |
+| 2 | Plugin ID u32 | A plugin in the current catalog |
+| 6 | Serial u32 | Nonzero. Change it for each new image of this plugin |
+| 10 | Index u16 | 0–48, in order |
+| 12 | Count u16 | 49 |
+| 14 | Data | 2048 B of pixels |
+
+- Screen assembles one thumbnail at a time. Index 0 starts a new image and abandons any partial one. A gap, a different plugin or serial, an unknown ID, a wrong count or a wrong data length abandons the partial image. The image becomes visible after index 48. There is no ACK.
+- Send thumbnails for every plugin with a frame after the catalog, and again after each `2E` opened event. While the switcher is open, refresh a changed plugin at most twice per second. Until a plugin has a thumbnail, its card shows its name.
+
+**`2E` plugin switcher event (P4 → Mac).** Exactly 11 B, sent once, no ACK.
+
+| Offset | Field | Value |
+| --- | --- | --- |
+| 0 | Type u8 | `2E` |
+| 1 | Version u8 | 1 |
+| 2 | Event u8 | 0 catalog accepted, 1 opened, 2 closed, 3 selected |
+| 3 | Revision u32 | Catalog revision Screen used |
+| 7 | ID u32 | 0 for Agent Monitor or a plugin ID, as below |
+
+| Event | ID | What Screen did | What the Mac does |
+| --- | --- | --- | --- |
+| 0 catalog accepted | 0 | Stored the catalog | From now on in this session, KEY4 in `0x19` no longer rotates sources |
+| 1 opened | Page shown before KEY4 | If it was streaming, Screen left streaming as a display exit (`display.mode.read` then reports `agent_monitor`) and now shows the switcher | Stop sending Vendor JPEG and treat the display mode as `agent_monitor`. Until event 2 or 3, ignore KEY1–KEY3 and the joystick in `0x19`: forward nothing to plugins and apply no key mapping. Send `2C` and fresh thumbnails |
+| 2 closed (KEY3) | Page to return to | Closed the switcher. For Agent Monitor it shows the page that was open. For a plugin it keeps the switcher on screen until streaming resumes | For a plugin, set `display.mode.set` `streaming` and send a full frame within 1 s. For 0, nothing |
+| 3 selected (KEY2) | Chosen card | Agent Monitor: shows the session list. A startable plugin: waits for streaming as above. A plugin with `cannot_start`: shows its name and `Can’t start` | For a plugin, switch the source to it, set `streaming`, send a full frame within 1 s and update `shown`. For 0, set `agent_monitor`, stop the plugin stream and set `shown` to 0 |
+
+- Screen waits up to 1500 ms for streaming to start after events 2 and 3. If it does not, Screen shows Agent Monitor. Screen never enters streaming on its own; only `display.mode.set` does.
+- When the selected or shown plugin leaves the catalog, Screen returns to Agent Monitor.
+- Example, plugin 7 selected under catalog revision 3: `2E 01 03 03 00 00 00 07 00 00 00`.
+
+**Compatibility.** Firmware without plugin-switcher-v1 drops `2C` and `2D` and never sends `2E`. Keep KEY4 rotation until event 0 arrives for the current session. Without a catalog, Screen keeps the earlier KEY4 behavior: it ends a Mac session with Return and otherwise does nothing locally.
 
 ### Interaction actions and results
 
@@ -141,7 +204,7 @@ When either field changes, send both in the delta. To clear an extended question
 
 - KEY2 confirms a single choice or a supported approval. For multiple choice it toggles answers and submits on Done. Other requires valid text and a finished dictation turn. Done and Back occupy no answer bits.
 - KEY3 sends Skip only when `can_skip` is set. If answers are missing at the end of a request, the Mac opens the completion view with confirmed answers filled in and sets `completing_on_mac`. Screen pauses local answering while the Mac completes the request.
-- Moving right with `can_open` set opens the original Mac session without sending the local draft. KEY4 switches display sources on the Mac. While the Mac holds joystick control after Open, KEY4 also ends that control: Screen sends Return (action 3) and still reports KEY4 in `0x19`, so the Mac sees both.
+- Moving right with `can_open` set opens the original Mac session without sending the local draft. Without a plugin catalog, KEY4 switches display sources on the Mac. With one, KEY4 opens the Screen's [plugin switcher](#plugin-switcher). While the Mac holds joystick control after Open, KEY4 also ends that control: Screen sends Return (action 3) and still reports KEY4 in `0x19`, so the Mac sees both.
 - For a local Waiting question with field 9, `0x19` retains the full physical state and marks new KEY2 and KEY3 presses with target bits `0x20` and `0x40`. Both share a single task target. Marking continues during Mac completion. Recording, remote control and streaming use their own input routes. Only KEY1 can carry an Other candidate.
 - The Mac consumes targeted KEY2 and KEY3 presses and their releases before applying generic shortcuts. It acts on `0x1D` for the decision. This prevents a local answer from also triggering Return, stop or undo.
 

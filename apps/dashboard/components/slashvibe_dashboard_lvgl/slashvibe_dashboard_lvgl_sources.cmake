@@ -24,6 +24,8 @@ set(SLASHVIBE_DASHBOARD_LVGL_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_activity_dots.c"
     "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_effects.c"
     "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_host_focus.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_plugin_switcher.c"
+    "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_plugin_switcher_flow.c"
     "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_task_row.c"
     "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_text_roll.c"
     "${CMAKE_CURRENT_LIST_DIR}/widgets/slashvibe_dashboard_lvgl_provider_card.c"

@@ -24,6 +24,13 @@ static const char *TAG = "app_runtime";
 
 #define SV_APP_OTA_WAIT_POLL_MS 20U
 
+/* Streaming takes the panel: held input ends and the application hears of it. */
+static void stream_takes_panel(void)
+{
+    if(sv_selected_app.cancel_input) sv_selected_app.cancel_input();
+    if(sv_selected_app.stream_started) sv_selected_app.stream_started();
+}
+
 static esp_err_t app_runtime_wait_for_boot_health(void)
 {
     sv_boot_health_status_t health;
@@ -86,7 +93,7 @@ esp_err_t sv_app_runtime_start(void)
                         "OTA boot health did not confirm");
 
     if(strcmp(SV_SELECTED_APP_NAME, "dashboard") == 0) {
-        esp_err_t streaming = sv_streaming_start(big_disp, sv_selected_app.cancel_input);
+        esp_err_t streaming = sv_streaming_start(big_disp, stream_takes_panel);
         if(streaming == ESP_OK) {
             sv_boot_timeline_mark("streaming_bound");
         } else {

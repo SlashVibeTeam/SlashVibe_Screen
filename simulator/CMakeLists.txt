@@ -141,12 +141,14 @@ set(_dashboard_domain_sources
     ${_core}/slashvibe_dashboard_render_state.c
     ${_core}/slashvibe_dashboard_state.c
     ${_core}/slashvibe_detail_interaction.c
+    ${_core}/slashvibe_plugin_switcher.c
     ${_core}/slashvibe_token_metric_presentation.c
     ${SLASHVIBE_SCREEN_SOURCE_ROOT}/components/sv_input/src/joystick/joystick_mapping.c
 )
 
 add_executable(slashvibe_screen_simulator
     src/main.c
+    src/plugin_switcher_sim.c
     assets/slashvibe_sim_agent_logos.c
     scenarios/slashvibe_sim_scenarios.c
     capture/slashvibe_sim_capture.c
@@ -158,6 +160,8 @@ add_executable(slashvibe_screen_simulator
     ${SLASHVIBE_SCREEN_SOURCE_ROOT}/apps/dashboard/assets/generated/fonts/slashvibe_font_geist_regular_24.c
     ${SLASHVIBE_SCREEN_SOURCE_ROOT}/apps/dashboard/assets/generated/fonts/slashvibe_font_geist_regular_28.c
     ${SLASHVIBE_SCREEN_SOURCE_ROOT}/apps/dashboard/assets/generated/fonts/slashvibe_font_space_grotesk_28.c
+    ${SLASHVIBE_SCREEN_SOURCE_ROOT}/apps/dashboard/assets/generated/fonts/space_grotesk_400_18.c
+    ${SLASHVIBE_SCREEN_SOURCE_ROOT}/apps/dashboard/assets/generated/fonts/space_grotesk_400_24.c
     ${SLASHVIBE_SCREEN_SOURCE_ROOT}/apps/dashboard/assets/generated/fonts/space_grotesk_500_24.c
     ${SLASHVIBE_SCREEN_SOURCE_ROOT}/apps/dashboard/assets/generated/fonts/space_grotesk_500_26.c
     ${SLASHVIBE_SCREEN_SOURCE_ROOT}/apps/dashboard/assets/generated/fonts/space_grotesk_500_28.c
