@@ -1705,7 +1705,7 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
 
     /* 3. Geometry and Waiting color. */
     lv_obj_update_layout(detail->root);
-    ok &= host_focus_report("3 frame size at right edge, Waiting yellow",
+    ok &= host_focus_report("3 frame size at right edge, Waiting yellow, status dims",
         lv_obj_get_width(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_W &&
         lv_obj_get_height(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_H &&
         lv_obj_get_x(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_X &&
@@ -1713,6 +1713,10 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
         lv_obj_get_width(detail->waiting_option_container[0]) ==
             SV_DASHBOARD_LVGL_HOST_FOCUS_ROW_W &&
         strstr(detail->waiting_hint, "Speak into ") == detail->waiting_hint &&
+        detail->working_section_header.title_roll.current != NULL &&
+        !lv_color_eq(lv_obj_get_style_text_color(
+                         detail->working_section_header.title_roll.current, 0),
+                     detail->working_section_header.title_roll.current_color) &&
         capture_frame(simulator, directory, "host-04-shown", 0));
 
     /* 4. The joystick moves the frame on the Screen only. */
@@ -1727,12 +1731,39 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
     moved &= move_host_focus(simulator, 1);
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= capture_frame(simulator, directory, "host-06-down1", 0);
-    for(unsigned i = 0U; i < 20U; ++i) (void)move_host_focus(simulator, -1);
+    const sv_detail_interaction_t *interaction =
+        &simulator->scenario.state.detail_interaction;
+    while(interaction->host_focus_step > 0U && move_host_focus(simulator, -1)) {}
     pump_at(simulator, simulator->now_ms + 40U);
     moved &= lv_obj_get_y(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y &&
-             !move_host_focus(simulator, -1) &&
+             focus->lines_offset == 0 &&
              capture_frame(simulator, directory, "host-07-top", 0);
-    ok &= host_focus_report("4 joystick moves frame, page does not scroll", moved);
+    /* Past the top, Up scrolls the outline down one frame step at a time. */
+    const int32_t step_px =
+        SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL / SV_DETAIL_HOST_FOCUS_STEP_COUNT;
+    moved &= move_host_focus(simulator, -1) && move_host_focus(simulator, -1);
+    pump_at(simulator, simulator->now_ms + 40U);
+    moved &= lv_obj_get_y(focus->frame.root) == SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y &&
+             focus->lines_offset == 2 * step_px &&
+             lv_obj_get_y(lv_obj_get_child(focus->lines, 0)) == 2 * step_px &&
+             lv_obj_get_y(lv_obj_get_child(focus->lens_lines, 0)) == 2 * step_px &&
+             /* The last outline line (y 366) wraps to the top. */
+             lv_obj_get_y(lv_obj_get_child(focus->lines, -1)) ==
+                 (366 + 2 * step_px) % SV_DASHBOARD_LVGL_HOST_FOCUS_LINES_PERIOD &&
+             lv_obj_get_y(detail->track) == track_before &&
+             capture_frame(simulator, directory, "host-07-top-scroll", 0);
+    /* Down moves the frame back to the bottom, then scrolls to the latest. */
+    moved &= move_host_focus(simulator, 1);
+    pump_at(simulator, simulator->now_ms + 40U);
+    moved &= lv_obj_get_y(focus->frame.root) ==
+                 SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y + step_px &&
+             focus->lines_offset == 2 * step_px;
+    for(unsigned i = 0U; i < 20U; ++i) (void)move_host_focus(simulator, 1);
+    pump_at(simulator, simulator->now_ms + 40U);
+    moved &= lv_obj_get_y(focus->frame.root) == bottom_y && focus->lines_offset == 0 &&
+             !move_host_focus(simulator, 1);
+    ok &= host_focus_report("4 joystick moves frame, scrolls outline past the top, "
+                            "page does not scroll", moved);
 
     /* 5. Recording does not end the session. */
     bool recording = sv_sim_scenario_set_voice_phase(&simulator->scenario,
@@ -1785,7 +1816,13 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
         }
         color = color && host_focus_enter(simulator, &confirm);
         pump_at(simulator, confirm + SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS + 40U);
+        /* The status word keeps its color outside Waiting. */
+        const sv_dashboard_lvgl_text_roll_t *title =
+            &detail->working_section_header.title_roll;
         color &= lv_color_eq(focus->color, lv_color_hex(states[i].rgb)) &&
+                 title->current != NULL &&
+                 lv_color_eq(lv_obj_get_style_text_color(title->current, 0),
+                             title->current_color) &&
                  capture_frame(simulator, directory, frame, 0);
         ok &= host_focus_report(label, color);
         const uint64_t task_id = simulator->scenario.state.detail_task_id;

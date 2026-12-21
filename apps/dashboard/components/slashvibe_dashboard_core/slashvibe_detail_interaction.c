@@ -575,6 +575,7 @@ void sv_detail_interaction_set_host_session(sv_detail_interaction_t *state,
     if(state == NULL) return;
     if(active && !state->host_session_active) {
         state->host_focus_step = SV_DETAIL_HOST_FOCUS_STEP_COUNT;
+        state->host_focus_scroll = 0U;
     }
     state->host_session_active = active;
 }
@@ -585,12 +586,24 @@ bool sv_detail_interaction_move_host_focus(sv_detail_interaction_t *state,
     if(state == NULL || !state->host_session_active || direction == 0) {
         return false;
     }
+    /* The frame moves first. At the top, Up scrolls older content into the
+     * outline; at the bottom, Down scrolls back to the latest content. */
     if(direction < 0) {
-        if(state->host_focus_step == 0U) return false;
-        --state->host_focus_step;
+        if(state->host_focus_step > 0U) {
+            --state->host_focus_step;
+        } else if(state->host_focus_scroll < UINT16_MAX) {
+            ++state->host_focus_scroll;
+        } else {
+            return false;
+        }
     } else {
-        if(state->host_focus_step >= SV_DETAIL_HOST_FOCUS_STEP_COUNT) return false;
-        ++state->host_focus_step;
+        if(state->host_focus_step < SV_DETAIL_HOST_FOCUS_STEP_COUNT) {
+            ++state->host_focus_step;
+        } else if(state->host_focus_scroll > 0U) {
+            --state->host_focus_scroll;
+        } else {
+            return false;
+        }
     }
     return true;
 }

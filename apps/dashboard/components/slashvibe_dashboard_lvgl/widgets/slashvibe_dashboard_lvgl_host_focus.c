@@ -71,6 +71,17 @@ static bool create_lines(lv_obj_t *parent, bool bright)
     return true;
 }
 
+/* Children of an outline container are created in k_lines order. */
+static void offset_lines(lv_obj_t *container, int32_t offset)
+{
+    const uint32_t count = lv_obj_get_child_count(container);
+    for(uint32_t i = 0U; i < count && i < sizeof(k_lines) / sizeof(k_lines[0]); ++i) {
+        const int32_t y = ((int32_t)k_lines[i].y + offset) %
+            SV_DASHBOARD_LVGL_HOST_FOCUS_LINES_PERIOD;
+        lv_obj_set_y(lv_obj_get_child(container, (int32_t)i), y);
+    }
+}
+
 static void set_hidden(lv_obj_t *object, bool hidden)
 {
     if(object == NULL || lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN) == hidden) return;
@@ -270,10 +281,19 @@ void sv_dashboard_lvgl_host_focus_set_color(
 void sv_dashboard_lvgl_host_focus_set_step(
     sv_dashboard_lvgl_host_focus_t *focus,
     uint8_t step,
-    uint8_t step_count)
+    uint8_t step_count,
+    uint16_t scroll)
 {
     if(focus == NULL || focus->lens == NULL || step_count == 0U) return;
     if(step > step_count) step = step_count;
+    const int32_t step_px = SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL / step_count;
+    const int32_t offset = (int32_t)(((uint32_t)scroll * (uint32_t)step_px) %
+                                     SV_DASHBOARD_LVGL_HOST_FOCUS_LINES_PERIOD);
+    if(offset != focus->lines_offset) {
+        focus->lines_offset = offset;
+        offset_lines(focus->lines, offset);
+        offset_lines(focus->lens_lines, offset);
+    }
     int32_t y = SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TOP_Y +
         (SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL * step) / step_count;
     if(y == focus->frame_y) return;
