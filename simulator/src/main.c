@@ -3196,7 +3196,7 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     const uint32_t todo = sv_sim_plugin_switcher_id_of(plugins, "To-do");
 
     /* Chinese session titles: the list draws them with its CJK fallback, and
-     * the Agent Monitor face shows only counts, so neither shows a box. */
+     * the Agent Monitor face draws bars, so neither shows a box. */
     static const char k_title_a[] = "\xE4\xBF\xAE\xE5\xA4\x8D\xE7\x99\xBB\xE5\xBD\x95"
         "\xE9\xA1\xB5\xE7\x9A\x84\xE4\xB8\xAD\xE6\x96\x87\xE6\x98\xBE\xE7\xA4\xBA";
     static const char k_title_b[] = "\xE6\x95\xB4\xE7\x90\x86\xE5\x8D\x81\xE4\xBA\x8C"
@@ -3241,15 +3241,25 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
         lv_image_get_inner_align(view->cards[2].image) == LV_IMAGE_ALIGN_TOP_LEFT &&
         pivot.x == 0 && pivot.y == 0 &&
         face_w >= SV_PLUGIN_SWITCHER_ROW_CARD && face_w <= SV_PLUGIN_SWITCHER_ROW_CARD + 1);
-    ok &= plugin_report("3d Agent Monitor face: name and session counts, no titles",
-        view->agent_face_drawn && !view->cards[0].name_face &&
-        view->status_values.waiting + view->status_values.working +
-            view->status_values.ready + view->status_values.idle > 0U);
-    ok &= plugin_report("3e top bar: battery and clock on the right, no counts",
-        lv_obj_get_index(view->clock_group) == 0 &&
-        lv_obj_get_child_count(view->clock_group) == 2U &&
-        plugin_object_visible(view->battery) && plugin_object_visible(view->clock) &&
-        lv_obj_get_x(view->clock_group) > 400);
+    lv_area_t frame_area, image_area;
+    lv_obj_get_coords(view->cards[2].frame, &frame_area);
+    lv_obj_get_coords(view->cards[2].image, &image_area);
+    ok &= plugin_report("3f the outline does not shift the face",
+        image_area.x1 == frame_area.x1 && image_area.y1 == frame_area.y1);
+    ok &= plugin_report("3d Agent Monitor face drawn, not the plugin name face",
+        view->agent_face_drawn && !view->cards[0].name_face);
+    static const char *const k_states[4] = {"waiting", "working", "ready", "idle"};
+    const uint16_t states[4] = {view->status_values.waiting, view->status_values.working,
+                                view->status_values.ready, view->status_values.idle};
+    bool top_bar = plugin_object_visible(view->battery) && plugin_object_visible(view->clock) &&
+                   lv_obj_get_x(view->counts) + lv_obj_get_width(view->counts) <
+                       lv_obj_get_x(view->clock_group);
+    for(size_t i = 0U; i < 4U; ++i) {
+        char expected[24];
+        snprintf(expected, sizeof(expected), "%u %s", (unsigned)states[i], k_states[i]);
+        top_bar &= strcmp(lv_label_get_text(view->count_labels[i]), expected) == 0;
+    }
+    ok &= plugin_report("3e top bar: session counts left, battery and clock right", top_bar);
     ok &= plugin_capture(simulator, directory, "01-row-open", 0U);
 
     /* Row slide right, then wrap left past Agent Monitor to the last card. */
@@ -3334,14 +3344,20 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
     plugin_settle(simulator, 20U);
     ok &= plugin_capture(simulator, directory, "06-grid", 0U);
 
-    /* KEY4 back to the row, focus kept; KEY3 closes to Agent Monitor. */
+    /* KEY4 in the overview and KEY3 in the row close to Agent Monitor. */
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
-    plugin_settle(simulator, morph_ms + 20U);
-    ok &= plugin_report("10 KEY4 returns to the row, focus kept",
+    plugin_settle(simulator, 20U);
+    ok &= plugin_report("10 KEY4 in the overview closes to the page (event 2, 0)",
+        plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN &&
+        !plugins->streaming &&
+        simulator->scenario.state.page == SV_DASHBOARD_CORE_PAGE_LIST &&
+        sv_sim_plugin_switcher_last_event(plugins, SV_PLUGIN_SWITCHER_EVENT_CLOSED, 0U));
+    ok &= plugin_capture(simulator, directory, "07-grid-closed", 0U);
+    plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY4);
+    plugin_settle(simulator, 20U);
+    ok &= plugin_report("10b it opens again on the row",
         plugin_phase(simulator) == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW &&
-        plugin_focus_is(simulator, todo) &&
-        lv_obj_get_x(view->cards[4].frame) == SV_PLUGIN_SWITCHER_ROW_CENTER_X);
-    ok &= plugin_capture(simulator, directory, "07-row-back", 0U);
+        plugin_focus_is(simulator, 0U));
     plugin_press(simulator, SV_PLUGIN_SWITCHER_INPUT_KEY3);
     plugin_settle(simulator, 20U);
     ok &= plugin_report("11 KEY3 closes to the page it opened on (event 2, 0)",

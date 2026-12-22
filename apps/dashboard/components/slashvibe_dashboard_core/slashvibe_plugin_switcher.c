@@ -179,10 +179,8 @@ sv_plugin_switcher_result_t sv_plugin_switcher_handle(sv_plugin_switcher_t *swit
             bump(switcher);
             return SV_PLUGIN_SWITCHER_RESULT_TO_GRID;
         }
-        switcher->mode = SV_PLUGIN_SWITCHER_ROW;
-        switcher->first_row = 0U;
-        bump(switcher);
-        return SV_PLUGIN_SWITCHER_RESULT_TO_ROW;
+        sv_plugin_switcher_close(switcher);
+        return SV_PLUGIN_SWITCHER_RESULT_CLOSE;
     default:
         break;
     }

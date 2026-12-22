@@ -13,8 +13,9 @@ extern "C" {
 
 /* Plugin switcher flow: the switcher's rules on top of its model and view.
  *
- * KEY4 opens the row on the page that is showing. KEY3 closes back to it and
- * KEY2 enters the focused card. Agent Monitor returns to the session list. A
+ * KEY4 opens the row on the page that is showing, then the overview, then
+ * closes back to the page. KEY3 closes back to it from either view and KEY2
+ * enters the focused card. Agent Monitor returns to the session list. A
  * plugin keeps the switcher on screen until the host streams the plugin, at
  * most SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_STREAM_WAIT_MS; a plugin that cannot
  * start shows its Can't start page. Each step is reported to the host as a

@@ -12,8 +12,8 @@ enum {
     SCREEN_W = 800,
     SCREEN_H = 480,
     SIDE = SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE,
-    /* Root children before the first card: the battery and clock group. */
-    FIRST_IMAGE_INDEX = 1,
+    /* Root children before the first card image: counts and clock. */
+    FIRST_IMAGE_INDEX = 2,
     BAR_X = 30,
     BAR_Y = 20,
     BAR_GAP = 20,
@@ -36,9 +36,17 @@ enum {
     PAGE_PAD = 30,
     PAGE_GAP = 12,
     FACE_NAME_PAD = 14,
-    FACE_COUNT_Y = 64,
-    FACE_COUNT_PITCH = 38,
+    /* Agent Monitor face: a drawing of the session list. */
+    FACE_ROW_COUNT = 4,
+    FACE_ROW_X = 12,
+    FACE_ROW_Y = 11,
+    FACE_ROW_PITCH = 52,
+    FACE_ROW_H = 46,
+    FACE_ROW_RADIUS = 6,
+    FACE_STATUS_W = 36,
     FACE_DOT = 12,
+    FACE_LINE_X = 48,
+    FACE_LINE_H = 8,
     /* A plugin face is the left square of an 800 x 480 frame. */
     SOURCE_SIDE = 480,
 };
@@ -98,10 +106,16 @@ static lv_obj_t *flex_row(lv_obj_t *parent)
     return row;
 }
 
-/* Top bar: controller battery and host clock on the right. */
 static bool create_bar(sv_dashboard_lvgl_plugin_switcher_t *switcher)
 {
     const sv_dashboard_lvgl_plugin_switcher_config_t *config = &switcher->config;
+    switcher->counts = flex_row(switcher->root);
+    if(switcher->counts == NULL) return false;
+    lv_obj_set_pos(switcher->counts, BAR_X, BAR_Y);
+    for(size_t i = 0U; i < 4U; ++i) {
+        switcher->count_labels[i] = plain_label(switcher->counts, config->bar, k_count_colors[i]);
+        if(switcher->count_labels[i] == NULL) return false;
+    }
     switcher->clock_group = flex_row(switcher->root);
     if(switcher->clock_group == NULL) return false;
     lv_obj_align(switcher->clock_group, LV_ALIGN_TOP_RIGHT, -BAR_X, BAR_Y);
@@ -382,31 +396,31 @@ void sv_dashboard_lvgl_plugin_switcher_scale_face(const uint8_t *source, size_t 
     }
 }
 
-/* Agent Monitor face: the name and the session counts by state, no list. */
+/* Agent Monitor face: a fixed drawing of the session list. Bars stand in for
+ * the titles, which would be too small to read on a card. */
 static void draw_agent_face(sv_dashboard_lvgl_plugin_switcher_t *switcher)
 {
+    static const uint8_t line_widths[FACE_ROW_COUNT] = {124, 96, 136, 80};
     sv_dashboard_lvgl_plugin_switcher_card_t *card = &switcher->cards[0];
     if(!ensure_pixels(switcher, card)) return;
-    const sv_dashboard_lvgl_plugin_switcher_status_t *status = &switcher->status_values;
-    const uint16_t counts[4] = {status->waiting, status->working, status->ready, status->idle};
-    /* Label text must live until the layer finishes. */
-    char lines[4][24];
     lv_canvas_set_draw_buf(switcher->canvas, &card->buffer);
     lv_layer_t layer;
     lv_canvas_init_layer(switcher->canvas, &layer);
     fill(&layer, 0, 0, SIDE - 1, SIDE - 1, SV_DASHBOARD_LVGL_COLOR_SCREEN, 0);
-    text(&layer, "Agent Monitor", switcher->config.face_name, SV_DASHBOARD_LVGL_COLOR_TEXT,
-         FACE_NAME_PAD, FACE_NAME_PAD, SIDE - FACE_NAME_PAD, SIDE - 1);
-    const lv_font_t *font = switcher->config.bar;
-    const int32_t line_h = font != NULL ? lv_font_get_line_height(font) : 0;
-    for(size_t i = 0U; i < 4U; ++i) {
-        const int32_t y = FACE_COUNT_Y + (int32_t)i * FACE_COUNT_PITCH;
-        fill(&layer, FACE_NAME_PAD, y + (line_h - FACE_DOT) / 2,
-             FACE_NAME_PAD + FACE_DOT - 1, y + (line_h + FACE_DOT) / 2 - 1,
+    for(int32_t i = 0; i < FACE_ROW_COUNT; ++i) {
+        const int32_t y = FACE_ROW_Y + i * FACE_ROW_PITCH;
+        fill(&layer, FACE_ROW_X, y, SIDE - FACE_ROW_X - 1, y + FACE_ROW_H - 1,
+             SV_DASHBOARD_LVGL_COLOR_ROW, FACE_ROW_RADIUS);
+        fill(&layer, FACE_ROW_X, y, FACE_ROW_X + FACE_STATUS_W - 1, y + FACE_ROW_H - 1,
+             SV_DASHBOARD_LVGL_COLOR_STATUS_PANEL, FACE_ROW_RADIUS);
+        const int32_t dot_x = FACE_ROW_X + (FACE_STATUS_W - FACE_DOT) / 2;
+        const int32_t dot_y = y + (FACE_ROW_H - FACE_DOT) / 2;
+        fill(&layer, dot_x, dot_y, dot_x + FACE_DOT - 1, dot_y + FACE_DOT - 1,
              k_count_colors[i], FACE_DOT / 2);
-        snprintf(lines[i], sizeof(lines[i]), "%u %s", (unsigned)counts[i], k_count_words[i]);
-        text(&layer, lines[i], font, k_count_colors[i], FACE_NAME_PAD + FACE_DOT + 10, y,
-             SIDE - FACE_NAME_PAD, y + line_h);
+        const int32_t line_x = FACE_ROW_X + FACE_LINE_X;
+        const int32_t line_y = y + (FACE_ROW_H - FACE_LINE_H) / 2;
+        fill(&layer, line_x, line_y, line_x + line_widths[i] - 1, line_y + FACE_LINE_H - 1,
+             COLOR_LABEL, FACE_LINE_H / 2);
     }
     lv_canvas_finish_layer(switcher->canvas, &layer);
     card->name_face = false;
@@ -549,7 +563,10 @@ static void layout(sv_dashboard_lvgl_plugin_switcher_t *switcher)
         /* The outline dims with the face; the focus ring replaces it. */
         lv_obj_set_style_border_color(card->frame, lv_color_hex(card->dimmed ?
             COLOR_CARD_BORDER_DIM : SV_DASHBOARD_LVGL_COLOR_MARKER_INACTIVE), 0);
-        lv_obj_set_style_border_width(card->frame, i == view->focus ? 0 : CARD_BORDER_W, 0);
+        const int32_t border = i == view->focus ? 0 : CARD_BORDER_W;
+        lv_obj_set_style_border_width(card->frame, border, 0);
+        /* LVGL places children inside the border; the face fills the card. */
+        lv_obj_set_pos(card->image, -border, -border);
         set_hidden(card->frame, false);
         if(i == view->focus) focus_geometry = geometry;
         if(still) place_label(switcher, i, &geometry, row);
@@ -623,7 +640,6 @@ void sv_dashboard_lvgl_plugin_switcher_present(
                           phase == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH;
     const sv_plugin_switcher_t before = switcher->view;
     switcher->view = *model;
-    switcher->settled_first_row = model->first_row;
     const bool grid = model->mode == SV_PLUGIN_SWITCHER_GRID;
     if(!was_open) {
         set_hidden(switcher->page, true);
@@ -633,16 +649,11 @@ void sv_dashboard_lvgl_plugin_switcher_present(
                                  SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW;
         show_root(switcher);
     } else if(before.mode != model->mode) {
+        /* An open switcher only goes from the row to the overview. */
         switcher->slide_px = 0;
-        switcher->morph_from_q16 = switcher->progress_q16;
-        switcher->morph_to_q16 = grid ? Q16_ONE : 0U;
-        /* Fly back from the overview rows that were on screen. */
-        if(!grid) switcher->view.first_row = before.first_row;
         if(switcher->config.reduced_motion) {
-            switcher->progress_q16 = switcher->morph_to_q16;
-            switcher->view.first_row = model->first_row;
-            switcher->phase = grid ? SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_GRID :
-                                     SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW;
+            switcher->progress_q16 = Q16_ONE;
+            switcher->phase = SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_GRID;
         } else {
             switcher->morph_started_ms = now_ms;
             switcher->phase = SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH;
@@ -669,18 +680,14 @@ void sv_dashboard_lvgl_plugin_switcher_set_status(
        memcmp(&switcher->status_values, status, sizeof(*status)) == 0) {
         return;
     }
-    if(!switcher->status_set || switcher->status_values.waiting != status->waiting ||
-       switcher->status_values.working != status->working ||
-       switcher->status_values.ready != status->ready ||
-       switcher->status_values.idle != status->idle) {
-        switcher->agent_face_drawn = false;
-    }
     switcher->status_values = *status;
     switcher->status_set = true;
-    if(!switcher->agent_face_drawn && sv_dashboard_lvgl_plugin_switcher_is_visible(switcher)) {
-        draw_agent_face(switcher);
-    }
+    const uint16_t counts[4] = {status->waiting, status->working, status->ready, status->idle};
     char buffer[24];
+    for(size_t i = 0U; i < 4U; ++i) {
+        snprintf(buffer, sizeof(buffer), "%u %s", (unsigned)counts[i], k_count_words[i]);
+        set_text(switcher->count_labels[i], buffer);
+    }
     snprintf(buffer, sizeof(buffer), "%u%%", (unsigned)status->battery_percent);
     set_text(switcher->battery, buffer);
     set_hidden(switcher->battery, !status->battery_valid);
@@ -734,16 +741,10 @@ bool sv_dashboard_lvgl_plugin_switcher_step(
     bool running = false;
     bool changed = false;
     if(switcher->phase == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH) {
-        const uint16_t eased = progress_of(now_ms - switcher->morph_started_ms,
-                                           SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH_MS);
-        const int32_t span = (int32_t)switcher->morph_to_q16 - switcher->morph_from_q16;
-        switcher->progress_q16 = (uint16_t)(switcher->morph_from_q16 +
-            ((int64_t)span * eased) / Q16_ONE);
-        if(eased >= Q16_ONE) {
-            switcher->progress_q16 = switcher->morph_to_q16;
-            switcher->view.first_row = switcher->settled_first_row;
-            switcher->phase = switcher->morph_to_q16 == Q16_ONE ?
-                SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_GRID : SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW;
+        switcher->progress_q16 = progress_of(now_ms - switcher->morph_started_ms,
+                                             SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH_MS);
+        if(switcher->progress_q16 >= Q16_ONE) {
+            switcher->phase = SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_GRID;
         } else {
             running = true;
         }
@@ -765,10 +766,8 @@ void sv_dashboard_lvgl_plugin_switcher_settle(sv_dashboard_lvgl_plugin_switcher_
 {
     if(switcher == NULL) return;
     if(switcher->phase == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH) {
-        switcher->progress_q16 = switcher->morph_to_q16;
-        switcher->view.first_row = switcher->settled_first_row;
-        switcher->phase = switcher->morph_to_q16 == Q16_ONE ?
-            SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_GRID : SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW;
+        switcher->progress_q16 = Q16_ONE;
+        switcher->phase = SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_GRID;
     }
     switcher->slide_px = 0;
     if(sv_dashboard_lvgl_plugin_switcher_is_visible(switcher)) layout(switcher);

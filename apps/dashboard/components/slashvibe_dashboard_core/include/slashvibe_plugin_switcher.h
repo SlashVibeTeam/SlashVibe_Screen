@@ -64,10 +64,10 @@ typedef enum {
     SV_PLUGIN_SWITCHER_RESULT_AT_EDGE,
     SV_PLUGIN_SWITCHER_RESULT_MOVED,
     SV_PLUGIN_SWITCHER_RESULT_TO_GRID,
-    SV_PLUGIN_SWITCHER_RESULT_TO_ROW,
     /* KEY2: the switcher closed; enter the focused card. */
     SV_PLUGIN_SWITCHER_RESULT_ENTER,
-    /* KEY3: the switcher closed; return to the origin page. */
+    /* KEY3, or KEY4 in the overview: the switcher closed; return to the
+     * origin page. */
     SV_PLUGIN_SWITCHER_RESULT_CLOSE,
 } sv_plugin_switcher_result_t;
 
