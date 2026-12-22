@@ -12,11 +12,11 @@
 extern "C" {
 #endif
 
-/* Plugin switcher view: the row, the 5 x 3 overview and the morph between
- * them, drawn over the whole screen from a sv_plugin_switcher_t model.
+/* Plugin switcher view: the row, the 5 x 3 overview and the morph into
+ * it, drawn over the whole screen from a sv_plugin_switcher_t model.
  *
- * Every card face is a 224 x 224 RGB565 image. Agent Monitor shows its name
- * and the session counts by state, not the list. A plugin shows the host's
+ * Every card face is a 224 x 224 RGB565 image. Agent Monitor shows a
+ * fixed drawing of the session list, with bars for the titles. A plugin shows the host's
  * thumbnail, the left 480 x 480 of its frame scaled, or its name until one
  * arrives. The view also shows the full-screen Can't start page for a
  * plugin that cannot run. UI task only. */
@@ -54,9 +54,8 @@ typedef struct {
     void (*free_pixels)(void *pixels);
 } sv_dashboard_lvgl_plugin_switcher_config_t;
 
-/* Session counts for the Agent Monitor face, and the controller battery and
- * host clock for the top bar's right side. Invalid battery and clock values
- * are left out. */
+/* Top bar: session counts on the left, controller battery and host clock on
+ * the right. Invalid values are left out. */
 typedef struct {
     uint16_t waiting;
     uint16_t working;
@@ -91,6 +90,8 @@ typedef struct {
 typedef struct {
     sv_dashboard_lvgl_plugin_switcher_config_t config;
     lv_obj_t *root;
+    lv_obj_t *counts;
+    lv_obj_t *count_labels[4];
     lv_obj_t *clock_group;
     lv_obj_t *battery;
     lv_obj_t *clock;
@@ -103,7 +104,7 @@ typedef struct {
     lv_obj_t *page_caption;
     lv_obj_t *canvas;
     sv_dashboard_lvgl_plugin_switcher_card_t cards[SV_PLUGIN_SWITCHER_ITEM_MAX];
-    /* What is on screen; first_row trails the model during a morph. */
+    /* What is on screen. */
     sv_plugin_switcher_t view;
     sv_dashboard_lvgl_plugin_switcher_status_t status_values;
     sv_dashboard_lvgl_plugin_switcher_phase_t phase;
@@ -111,12 +112,8 @@ typedef struct {
     bool status_set;
     /* Card drawn above the focus ring, or -1. */
     int8_t raised_card;
-    /* Overview first row to restore once a morph to the row ends. */
-    uint8_t settled_first_row;
     /* Morph progress: 0 is the row, 65535 the overview. */
     uint16_t progress_q16;
-    uint16_t morph_from_q16;
-    uint16_t morph_to_q16;
     uint32_t morph_started_ms;
     /* Row slide after a focus move: card offset at the start, in px. */
     int32_t slide_from_px;
@@ -124,8 +121,7 @@ typedef struct {
     uint32_t slide_started_ms;
 } sv_dashboard_lvgl_plugin_switcher_t;
 
-/* Session counts for the Agent Monitor face. Battery and clock are left as
- * they are.
+/* Session counts for the top bar. Battery and clock are left as they are.
  * Waiting covers Input and Approve; Error and Unknown are not counted. */
 void sv_dashboard_lvgl_plugin_switcher_describe_workspace(
     const sv_app_workspace_t *workspace,
@@ -142,7 +138,7 @@ bool sv_dashboard_lvgl_plugin_switcher_create(
     const sv_dashboard_lvgl_plugin_switcher_config_t *config);
 void sv_dashboard_lvgl_plugin_switcher_destroy(sv_dashboard_lvgl_plugin_switcher_t *switcher);
 
-/* Draws the model. Opening shows the row at once; a row/overview change
+/* Draws the model. Opening shows the row at once; entering the overview
  * morphs; a row focus move slides. A closed model hides the overlay unless
  * it is held or showing the Can't start page. */
 void sv_dashboard_lvgl_plugin_switcher_present(
@@ -152,7 +148,7 @@ void sv_dashboard_lvgl_plugin_switcher_present(
 void sv_dashboard_lvgl_plugin_switcher_set_status(
     sv_dashboard_lvgl_plugin_switcher_t *switcher,
     const sv_dashboard_lvgl_plugin_switcher_status_t *status);
-/* Draws the Agent Monitor face when its counts changed, pulls new plugin
+/* Draws the Agent Monitor face once, pulls new plugin
  * thumbnails through source and draws the plugin name on cards without one.
  * Call after present; until then a new card shows its color. */
 void sv_dashboard_lvgl_plugin_switcher_refresh_faces(

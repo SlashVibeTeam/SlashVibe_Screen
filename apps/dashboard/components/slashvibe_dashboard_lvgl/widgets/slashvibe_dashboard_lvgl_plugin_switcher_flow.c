@@ -188,7 +188,6 @@ bool sv_dashboard_lvgl_plugin_switcher_flow_handle(
         break;
     case SV_PLUGIN_SWITCHER_RESULT_MOVED:
     case SV_PLUGIN_SWITCHER_RESULT_TO_GRID:
-    case SV_PLUGIN_SWITCHER_RESULT_TO_ROW:
         sv_dashboard_lvgl_plugin_switcher_present(&flow->view, &flow->model, now_ms);
         break;
     default:

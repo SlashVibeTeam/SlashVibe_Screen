@@ -148,7 +148,8 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   catalog keeps the old route; the row opens on the current page with the
   focused card centred; the row slides (200 ms) and wraps from three cards;
   the Can't start label; the 280 ms morph into the overview with focus kept;
-  overview edges; back to the row; KEY3 back to the page it opened on;
+  overview edges; KEY4 in the overview and KEY3 in the row back to the page it
+  opened on;
   KEY2 into a plugin with the hold until the stream; KEY4 over a plugin;
   the Can't start page; KEY2 on Agent Monitor to the session list; KEY4
   during Mac control; one plugin; twenty plugins with the scrollbar and the
@@ -160,9 +161,9 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   thumbnail as the Mac does: the left 480 x 480 of the frame, scaled to
   224 x 224. The card shows that whole thumbnail scaled to 220 px in the row
   and 108 px in the overview. Other plugins have no frame yet and show their
-  names. The Agent Monitor card shows its name and the session counts by
-  state, not the list. The top bar shows only the controller battery and the
-  host clock on the right. The capture renames two sessions to Chinese titles and
+  names. The Agent Monitor card shows a fixed drawing of the session list, with
+  bars in place of titles; the top bar shows the session counts by state. The
+  capture renames two sessions to Chinese titles and
   lists a plugin with a Chinese name, and checks that the list and label
   fonts, which fall back to the CJK font as on a device, have every glyph. Every card keeps a 2 px gray outline so it stands out from a black
   screen; the focus ring takes its place on the focused card, and a card

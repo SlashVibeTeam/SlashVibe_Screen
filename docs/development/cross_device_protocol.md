@@ -78,7 +78,7 @@ Example for Windows: `2B 01 02 00 00`.
 
 ### Plugin switcher
 
-plugin-switcher-v1 lets Screen show the plugin switcher: single-click KEY4 on any page opens a row of cards, KEY4 toggles a 3 × 5 overview, the joystick picks, KEY2 enters the focused card and KEY3 closes back to the page that was showing. The first card is Agent Monitor; the others are the enabled plugins the Mac lists. Screen owns the selection and reports it. The Mac owns plugin processes, frames and streaming. Status: Screen implementation on `fw/plugin-switcher`; Mac support pending.
+plugin-switcher-v1 lets Screen show the plugin switcher: single-click KEY4 on any page opens a row of cards, KEY4 again enlarges it to a 3 × 5 overview, the joystick picks, KEY2 enters the focused card, and KEY3 in either view or KEY4 in the overview closes back to the page that was showing. The first card is Agent Monitor; the others are the enabled plugins the Mac lists. Screen owns the selection and reports it. The Mac owns plugin processes, frames and streaming. Status: Screen implementation on `fw/plugin-switcher`; Mac support pending.
 
 **`2C` plugin catalog (Mac → P4).** One frame, at most 1310 B.
 
@@ -127,7 +127,7 @@ plugin-switcher-v1 lets Screen show the plugin switcher: single-click KEY4 on an
 | --- | --- | --- | --- |
 | 0 catalog accepted | 0 | Stored the catalog | From now on in this session, KEY4 in `0x19` no longer rotates sources |
 | 1 opened | Page shown before KEY4 | If it was streaming, Screen left streaming as a display exit (`display.mode.read` then reports `agent_monitor`) and now shows the switcher | Stop sending Vendor JPEG and treat the display mode as `agent_monitor`. Until event 2 or 3, ignore KEY1–KEY3 and the joystick in `0x19`: forward nothing to plugins and apply no key mapping. Send `2C` and fresh thumbnails |
-| 2 closed (KEY3) | Page to return to | Closed the switcher. For Agent Monitor it shows the page that was open. For a plugin it keeps the switcher on screen until streaming resumes | For a plugin, set `display.mode.set` `streaming` and send a full frame within 1 s. For 0, nothing |
+| 2 closed (KEY3, or KEY4 in the overview) | Page to return to | Closed the switcher. For Agent Monitor it shows the page that was open. For a plugin it keeps the switcher on screen until streaming resumes | For a plugin, set `display.mode.set` `streaming` and send a full frame within 1 s. For 0, nothing |
 | 3 selected (KEY2) | Chosen card | Agent Monitor: shows the session list. A startable plugin: waits for streaming as above. A plugin with `cannot_start`: shows its name and `Can’t start` | For a plugin, switch the source to it, set `streaming`, send a full frame within 1 s and update `shown`. For 0, set `agent_monitor`, stop the plugin stream and set `shown` to 0 |
 
 - Screen waits up to 1500 ms for streaming to start after events 2 and 3. If it does not, Screen shows Agent Monitor. Screen never enters streaming on its own; only `display.mode.set` does.

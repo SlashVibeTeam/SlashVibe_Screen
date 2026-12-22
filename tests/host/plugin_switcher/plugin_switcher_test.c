@@ -222,11 +222,12 @@ static void overview_scrolls_and_stops(void)
     for(int i = 0; i < 4; ++i) (void)sv_plugin_switcher_handle(&switcher, SV_PLUGIN_SWITCHER_INPUT_RIGHT);
     assert(switcher.focus == 19U);
     assert(sv_plugin_switcher_handle(&switcher, SV_PLUGIN_SWITCHER_INPUT_KEY4) ==
-           SV_PLUGIN_SWITCHER_RESULT_TO_ROW);
-    assert(switcher.focus == 19U && switcher.first_row == 0U);
-    assert(sv_plugin_switcher_handle(&switcher, SV_PLUGIN_SWITCHER_INPUT_KEY2) ==
-           SV_PLUGIN_SWITCHER_RESULT_ENTER);
+           SV_PLUGIN_SWITCHER_RESULT_CLOSE);
     assert(!sv_plugin_switcher_is_open(&switcher));
+    /* It opens again on the row, at the page it came from. */
+    sv_plugin_switcher_open(&switcher, 0U);
+    assert(switcher.mode == SV_PLUGIN_SWITCHER_ROW && switcher.focus == 0U &&
+           switcher.first_row == 0U);
 }
 
 static void catalog_change_keeps_focus(void)
