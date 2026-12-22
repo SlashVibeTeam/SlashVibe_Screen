@@ -12,8 +12,8 @@ enum {
     SCREEN_W = 800,
     SCREEN_H = 480,
     SIDE = SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE,
-    /* Root children before the first card image: counts and clock. */
-    FIRST_IMAGE_INDEX = 2,
+    /* Root children before the first card: the battery and clock group. */
+    FIRST_IMAGE_INDEX = 1,
     BAR_X = 30,
     BAR_Y = 20,
     BAR_GAP = 20,
@@ -98,16 +98,10 @@ static lv_obj_t *flex_row(lv_obj_t *parent)
     return row;
 }
 
+/* Top bar: controller battery and host clock on the right. */
 static bool create_bar(sv_dashboard_lvgl_plugin_switcher_t *switcher)
 {
     const sv_dashboard_lvgl_plugin_switcher_config_t *config = &switcher->config;
-    switcher->counts = flex_row(switcher->root);
-    if(switcher->counts == NULL) return false;
-    lv_obj_set_pos(switcher->counts, BAR_X, BAR_Y);
-    for(size_t i = 0U; i < 4U; ++i) {
-        switcher->count_labels[i] = plain_label(switcher->counts, config->bar, k_count_colors[i]);
-        if(switcher->count_labels[i] == NULL) return false;
-    }
     switcher->clock_group = flex_row(switcher->root);
     if(switcher->clock_group == NULL) return false;
     lv_obj_align(switcher->clock_group, LV_ALIGN_TOP_RIGHT, -BAR_X, BAR_Y);
@@ -686,12 +680,7 @@ void sv_dashboard_lvgl_plugin_switcher_set_status(
     if(!switcher->agent_face_drawn && sv_dashboard_lvgl_plugin_switcher_is_visible(switcher)) {
         draw_agent_face(switcher);
     }
-    const uint16_t counts[4] = {status->waiting, status->working, status->ready, status->idle};
     char buffer[24];
-    for(size_t i = 0U; i < 4U; ++i) {
-        snprintf(buffer, sizeof(buffer), "%u %s", (unsigned)counts[i], k_count_words[i]);
-        set_text(switcher->count_labels[i], buffer);
-    }
     snprintf(buffer, sizeof(buffer), "%u%%", (unsigned)status->battery_percent);
     set_text(switcher->battery, buffer);
     set_hidden(switcher->battery, !status->battery_valid);

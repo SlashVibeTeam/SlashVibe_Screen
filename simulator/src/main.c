@@ -3246,6 +3246,11 @@ static bool run_plugin_switcher_capture(simulator_t *simulator, const char *dire
         view->agent_face_drawn && !view->cards[0].name_face &&
         view->status_values.waiting + view->status_values.working +
             view->status_values.ready + view->status_values.idle > 0U);
+    ok &= plugin_report("3e top bar: battery and clock on the right, no counts",
+        lv_obj_get_index(view->clock_group) == 0 &&
+        lv_obj_get_child_count(view->clock_group) == 2U &&
+        plugin_object_visible(view->battery) && plugin_object_visible(view->clock) &&
+        lv_obj_get_x(view->clock_group) > 400);
     ok &= plugin_capture(simulator, directory, "01-row-open", 0U);
 
     /* Row slide right, then wrap left past Agent Monitor to the last card. */
