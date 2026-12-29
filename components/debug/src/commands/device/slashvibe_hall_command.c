@@ -3,6 +3,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "sdkconfig.h"
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+#include "hostlink/ctl1_worker.h"
+#endif
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -103,6 +107,11 @@ static bool maintenance_active(void)
 {
     slashvibe_ac710_pair_runtime_status_t pair;
     slashvibe_ac710_pair_runtime_get_status(&pair);
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+    if (sv_ctl1_tx_active()) {
+        return true;
+    }
+#endif
     return pair.active || slashvibe_rx_uart_ota_bridge_is_active() || usb_ota_session_runtime_is_active() ||
            slashvibe_tx_usb_ota_bridge_is_active();
 }
@@ -110,7 +119,7 @@ static bool maintenance_active(void)
 bool slashvibe_hall_command_active(void)
 {
     /* A new blocking maintenance command must also leave room for the pending reply. */
-    return s_hall_in_use;
+    return s_hall_in_use || slashvibe_mic_control_hall_active();
 }
 
 static void format_reply(char *line, size_t size, hall_operation_t op, esp_err_t result,
@@ -232,6 +241,10 @@ esp_err_t slashvibe_hall_command_run(const char *arg, const slashvibe_debug_comm
     if (request.op == HALL_INVALID || (request.op == HALL_RANGE && !request.value) ||
         ((request.op == HALL_LED || request.op == HALL_STREAM) && request.value > 1)) {
         result = ESP_ERR_INVALID_ARG;
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+    } else if (request.op != HALL_QUERY && request.op != HALL_LED) {
+        result = ESP_ERR_NOT_SUPPORTED;
+#endif
     } else if (maintenance_active()) {
         result = ESP_ERR_INVALID_STATE;
     } else if (request.op == HALL_SAMPLE) {

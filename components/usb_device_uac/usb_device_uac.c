@@ -19,6 +19,8 @@
 #include "uac_descriptors.h"
 #include "uac_speaker_period.h"
 #include "uac_speaker_ring.h"
+#include "uac_speaker.h"
+#include "uac_clock_control.h"
 
 static const char *TAG = "usbd_uac";
 
@@ -29,6 +31,19 @@ static atomic_uint mic_rejected;
 static atomic_uint mic_complete_empty;
 static atomic_uint mic_failed;
 static atomic_uint mic_data_packets;
+static atomic_uint s_mic_short_reads;
+static atomic_bool s_mic_fifo_reset;
+
+/* Only the IN completion path can discard queued PCM without racing its reader. */
+bool sv_uac_mic_take_fifo_reset(void)
+{
+    return atomic_exchange_explicit(&s_mic_fifo_reset, false, memory_order_acq_rel);
+}
+
+void sv_uac_mic_note_short_read(void)
+{
+    atomic_fetch_add_explicit(&s_mic_short_reads, 1, memory_order_relaxed);
+}
 
 void sv_uac_mic_note_submit(bool accepted)
 {
@@ -50,13 +65,49 @@ uac_mic_transfer_stats_t uac_device_mic_transfer_stats(void)
         .complete_empty = atomic_load_explicit(&mic_complete_empty, memory_order_relaxed),
         .failed = atomic_load_explicit(&mic_failed, memory_order_relaxed),
         .data_packets = atomic_load_explicit(&mic_data_packets, memory_order_relaxed),
+        .short_reads = atomic_load_explicit(&s_mic_short_reads, memory_order_relaxed),
     };
 }
 
 static atomic_uint speaker_usb_bytes;
+static atomic_uint s_spk_failed;
+static atomic_uint s_spk_empty;
+static atomic_uint s_spk_rearm_failed;
+static atomic_uint s_spk_overwritten_frames;
+static atomic_uint s_spk_expanded;
+static atomic_uint s_spk_compressed;
 
-#if CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL && SPEAK_CHANNEL_NUM
+void sv_uac_spk_note_transfer(bool success, uint16_t bytes, bool rearmed)
+{
+    if (!success) {
+        atomic_fetch_add_explicit(&s_spk_failed, 1, memory_order_relaxed);
+    } else if (!bytes) {
+        atomic_fetch_add_explicit(&s_spk_empty, 1, memory_order_relaxed);
+    }
+    if (!rearmed) {
+        atomic_fetch_add_explicit(&s_spk_rearm_failed, 1, memory_order_relaxed);
+    }
+}
+
+uac_spk_transfer_stats_t uac_device_spk_transfer_stats(void)
+{
+    return (uac_spk_transfer_stats_t){
+        .failed = atomic_load_explicit(&s_spk_failed, memory_order_relaxed),
+        .empty = atomic_load_explicit(&s_spk_empty, memory_order_relaxed),
+        .rearm_failed = atomic_load_explicit(&s_spk_rearm_failed, memory_order_relaxed),
+        .overwritten_frames = atomic_load_explicit(&s_spk_overwritten_frames, memory_order_relaxed),
+        .expanded = atomic_load_explicit(&s_spk_expanded, memory_order_relaxed),
+        .compressed = atomic_load_explicit(&s_spk_compressed, memory_order_relaxed),
+    };
+}
+
+#if CONFIG_SLASHVIBE_BOARD_SCREEN_P4 && SPEAK_CHANNEL_NUM
 #include "bsp/speaker_playback.h"
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL && defined(UAC_SPK_RING_BYTES)
+#define UAC_SPK_CLOCK_CONTROL 1
+#else
+#define UAC_SPK_CLOCK_CONTROL 0
+#endif
 enum { SPK_PERIOD_FRAMES = SV_SPEAKER_DMA_FRAMES, SPK_PERIOD_BYTES = SPK_PERIOD_FRAMES * CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX };
 _Static_assert(SPK_PERIOD_BYTES <= UAC_SPK_SERVICE_WINDOW_BYTES, "playback period must fit the PCM staging block");
 #if defined(UAC_SPK_RING_BYTES)
@@ -134,6 +185,9 @@ typedef struct {
     uint8_t *mic_buf_write;                                      // Pointer to the buffer to write to
     uint8_t *mic_buf_read;                                       // Pointer to the buffer to read from
     int mic_data_size;
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+    uint16_t mic_threshold;
+#endif
     int spk_itf_num;
     int mic_itf_num;
     uint8_t mic_resolution;
@@ -148,6 +202,7 @@ typedef struct {
     uint32_t mic_generation;
     bool mic_active;
     bool mic_suspended;
+    bool mic_resume_live;
 } uac_device_t;
 
 #if MIC_CHANNEL_NUM
@@ -162,6 +217,22 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 #define UAC_ENTER_CRITICAL()    portENTER_CRITICAL(&s_mux)
 #define UAC_EXIT_CRITICAL()     portEXIT_CRITICAL(&s_mux)
 
+/* Alt changes, reset and suspend all invalidate the previous batch.
+ * The caller holds s_mux. Worker notifications stay outside the lock. */
+static void reset_mic_batch_locked(void)
+{
+    s_uac_device->mic_data_size = 0;
+    ++s_uac_device->mic_generation;
+}
+
+static void reset_speaker_batch_locked(void)
+{
+    ++s_uac_device->spk_generation;
+#if defined(UAC_SPK_RING_BYTES)
+    s_spk_ring = (uac_speaker_ring_t){0};
+#endif
+}
+
 #if defined(UAC_SPK_RING_BYTES)
 /* The USB ISR and playback task copy at most one packet or period per lock.
  * Alt setting and suspend transitions clear the ring under this same lock. */
@@ -171,7 +242,13 @@ uint16_t sv_uac_spk_ring_receive_isr(const uint8_t *pcm, uint16_t bytes)
     if (s_uac_device->spk_active && !s_uac_device->spk_suspended &&
         bytes > 0 && bytes <= CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX &&
         bytes % CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX == 0) {
-        sv_uac_spk_fifo_note_write((uint32_t)(s_spk_ring.count + bytes));
+        const size_t needed = s_spk_ring.count + bytes;
+        sv_uac_spk_fifo_note_write((uint32_t)needed);
+        if (needed > sizeof(s_spk_ring_pcm)) {
+            const unsigned lost = (needed - sizeof(s_spk_ring_pcm)) /
+                                  CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX;
+            atomic_fetch_add_explicit(&s_spk_overwritten_frames, lost, memory_order_relaxed);
+        }
         uac_speaker_ring_write(&s_spk_ring, s_spk_ring_pcm, sizeof(s_spk_ring_pcm), pcm, bytes);
         atomic_store_explicit(&spk_last_packet_tick, xTaskGetTickCountFromISR(), memory_order_relaxed);
     }
@@ -188,10 +265,11 @@ void uac_device_mic_reset(void)
 {
     if (!s_uac_device) return;
     UAC_ENTER_CRITICAL();
-    s_uac_device->mic_data_size = 0;
     s_uac_device->mic_active = false;
     s_uac_device->mic_suspended = false;
-    ++s_uac_device->mic_generation;
+    s_uac_device->mic_resume_live = false;
+    atomic_store_explicit(&s_mic_fifo_reset, false, memory_order_release);
+    reset_mic_batch_locked();
     UAC_EXIT_CRITICAL();
     if (s_uac_device->mic_task_handle) xTaskNotifyGive(s_uac_device->mic_task_handle);
 }
@@ -200,9 +278,16 @@ void uac_device_mic_suspend(bool suspended)
 {
     if (!s_uac_device) return;
     UAC_ENTER_CRITICAL();
+    if (s_uac_device->mic_suspended == suspended) {
+        UAC_EXIT_CRITICAL();
+        return;
+    }
+    if (suspended && s_uac_device->mic_active) {
+        atomic_store_explicit(&s_mic_fifo_reset, true, memory_order_release);
+    }
+    s_uac_device->mic_resume_live = !suspended && s_uac_device->mic_active;
     s_uac_device->mic_suspended = suspended;
-    s_uac_device->mic_data_size = 0;
-    ++s_uac_device->mic_generation;
+    reset_mic_batch_locked();
     UAC_EXIT_CRITICAL();
     if (s_uac_device->mic_task_handle) xTaskNotifyGive(s_uac_device->mic_task_handle);
 }
@@ -221,10 +306,7 @@ void uac_device_spk_reset(void)
     UAC_ENTER_CRITICAL();
     s_uac_device->spk_active = false;
     s_uac_device->spk_suspended = false;
-    ++s_uac_device->spk_generation;
-#if defined(UAC_SPK_RING_BYTES)
-    s_spk_ring = (uac_speaker_ring_t){0};
-#endif
+    reset_speaker_batch_locked();
     UAC_EXIT_CRITICAL();
     if (s_uac_device->spk_task_handle) xTaskNotifyGive(s_uac_device->spk_task_handle);
 }
@@ -233,11 +315,12 @@ void uac_device_spk_suspend(bool suspended)
 {
     if (!s_uac_device) return;
     UAC_ENTER_CRITICAL();
+    if (s_uac_device->spk_suspended == suspended) {
+        UAC_EXIT_CRITICAL();
+        return;
+    }
     s_uac_device->spk_suspended = suspended;
-    ++s_uac_device->spk_generation;
-#if defined(UAC_SPK_RING_BYTES)
-    s_spk_ring = (uac_speaker_ring_t){0};
-#endif
+    reset_speaker_batch_locked();
     UAC_EXIT_CRITICAL();
     if (s_uac_device->spk_task_handle) xTaskNotifyGive(s_uac_device->spk_task_handle);
 }
@@ -473,21 +556,33 @@ static bool tud_audio_feature_unit_set_request(uint8_t rhport, audio_control_req
     TU_VERIFY(request->bRequest == AUDIO_CS_REQ_CUR);
 
     if (request->bControlSelector == AUDIO_FU_CTRL_MUTE) {
-        TU_VERIFY(request->wLength == sizeof(audio_control_cur_1_t));
-        s_uac_device->mute[request->bChannelNumber] = ((audio_control_cur_1_t const *)buf)->bCur;
+        TU_VERIFY(tu_le16toh(request->wLength) == sizeof(audio_control_cur_1_t));
+        TU_VERIFY(buf[0] <= 1);
+        s_uac_device->mute[request->bChannelNumber] = buf[0];
         TU_LOG1("Set speaker channel %d Mute: %d\r\n", request->bChannelNumber, s_uac_device->mute[request->bChannelNumber]);
         if (s_uac_device->user_cfg.set_mute_cb) {
-            s_uac_device->user_cfg.set_mute_cb(s_uac_device->mute[request->bChannelNumber], s_uac_device->user_cfg.cb_ctx);
+            bool muted = buf[0] != 0;
+#if SPEAK_CHANNEL_NUM == 1
+            muted = uac_speaker_mute(s_uac_device->mute);
+#endif
+            s_uac_device->user_cfg.set_mute_cb(muted, s_uac_device->user_cfg.cb_ctx);
         }
 
         return true;
     } else if (request->bControlSelector == AUDIO_FU_CTRL_VOLUME) {
-        TU_VERIFY(request->wLength == sizeof(audio_control_cur_2_t));
-        s_uac_device->volume[request->bChannelNumber] = ((audio_control_cur_2_t const *)buf)->bCur;
-        int volume_db = s_uac_device->volume[request->bChannelNumber] / 256; // Convert to dB
-        int volume = (volume_db + 50) * 2; // Map to range 0 to 100
-        TU_LOG1("Set speaker channel %d volume: %d dB (%d)\r\n", request->bChannelNumber, volume_db, volume);
+        TU_VERIFY(tu_le16toh(request->wLength) == sizeof(audio_control_cur_2_t));
+        const int16_t value = (int16_t)tu_le16toh(tu_unaligned_read16(buf));
+        TU_VERIFY(uac_speaker_volume_valid(value));
+        s_uac_device->volume[request->bChannelNumber] = value;
+#if SPEAK_CHANNEL_NUM == 1
+        if (s_uac_device->user_cfg.set_gain_q15_cb) {
+            uint16_t gain = uac_speaker_gain_q15(s_uac_device->volume[0], s_uac_device->volume[1]);
+            s_uac_device->user_cfg.set_gain_q15_cb(gain, s_uac_device->user_cfg.cb_ctx);
+            return true;
+        }
+#endif
         if (s_uac_device->user_cfg.set_volume_cb) {
+            const unsigned volume = value == INT16_MIN ? 0u : (unsigned)(value / 256 + 50) * 2u;
             s_uac_device->user_cfg.set_volume_cb(volume, s_uac_device->user_cfg.cb_ctx);
         }
         return true;
@@ -575,10 +670,7 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *p_reques
     if (s_uac_device->spk_itf_num == itf && alt == 1) {
         UAC_ENTER_CRITICAL();
         s_uac_device->spk_active = true;
-        ++s_uac_device->spk_generation;
-#if defined(UAC_SPK_RING_BYTES)
-        s_spk_ring = (uac_speaker_ring_t){0};
-#endif
+        reset_speaker_batch_locked();
         UAC_EXIT_CRITICAL();
         xTaskNotifyGive(s_uac_device->spk_task_handle);
     }
@@ -587,10 +679,11 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *p_reques
 #if MIC_CHANNEL_NUM
     if (s_uac_device->mic_itf_num == itf && alt == 1) {
         UAC_ENTER_CRITICAL();
-        s_uac_device->mic_data_size = 0;
-        ++s_uac_device->mic_generation;
+        atomic_store_explicit(&s_mic_fifo_reset, false, memory_order_release);
+        reset_mic_batch_locked();
         s_uac_device->mic_resolution = mic_resolutions_per_format[alt - 1];
         s_uac_device->mic_active = true;
+        s_uac_device->mic_resume_live = false;
         s_uac_device->mic_bytes_per_ms = UAC_MIC_SAMPLE_RATE / 1000 *
             CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_TX;
         UAC_EXIT_CRITICAL();
@@ -627,7 +720,7 @@ bool tud_audio_rx_done_isr(uint8_t rhport, uint16_t n_bytes_received, uint8_t fu
     (void)func_id;
     (void)ep_out;
     (void)cur_alt_setting;
-#if CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
+#if CONFIG_SLASHVIBE_BOARD_SCREEN_P4
     if (!n_bytes_received) return true;
 #if defined(UAC_SPK_RING_BYTES)
     portENTER_CRITICAL_ISR(&s_mux);
@@ -665,6 +758,12 @@ bool tud_audio_tx_done_isr(uint8_t rhport, uint16_t n_bytes_sent, uint8_t func_i
     bool consumed = false;
     UAC_ENTER_CRITICAL();
     if (s_uac_device->mic_data_size > 0) {
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+        /* Only the IN completion path updates the live TinyUSB selector. */
+        if (s_uac_device->mic_threshold) {
+            tud_audio_n_set_ep_in_fifo_threshold(func_id, s_uac_device->mic_threshold);
+        }
+#endif
         tud_audio_n_write(func_id, s_uac_device->mic_buf_read, s_uac_device->mic_data_size);
         s_uac_device->mic_data_size = 0;
         consumed = true;
@@ -680,14 +779,19 @@ bool tud_audio_tx_done_isr(uint8_t rhport, uint16_t n_bytes_sent, uint8_t func_i
 }
 
 #if SPEAK_CHANNEL_NUM
-#if CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
+#if CONFIG_SLASHVIBE_BOARD_SCREEN_P4
 static void usb_spk_task(void *pvParam)
 {
     (void)pvParam;
     const TickType_t close_ticks = pdMS_TO_TICKS(CONFIG_UAC_SPK_NEW_PLAY_INTERVAL);
     uint8_t *pcm = (uint8_t *)s_uac_spk_pcm;
-    bool playing = false;
-    unsigned generation = 0;
+    uac_speaker_route_t route = {0};
+#if UAC_SPK_CLOCK_CONTROL
+    _Static_assert(CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX == sizeof(int16_t) &&
+                   SPK_PERIOD_BYTES + sizeof(int16_t) <= sizeof(s_uac_spk_pcm), "V7 mono staging");
+    uac_speaker_clock_t clock = {0};
+#endif
+    bool release_requested = false;
     TickType_t last_output_tick = 0;
     for (;;) {
         /* Arm before reading the FIFO. A completion racing with the wait leaves
@@ -713,40 +817,73 @@ static void usb_spk_task(void *pvParam)
         configASSERT(period_ticks > 0);
         /* After a backlog drains, allow the last period in DMA to play. */
         const bool drained = !available && idle_ticks >= close_ticks && now - last_output_tick >= close_ticks;
-        if (playing && (!active || generation != current || drained)) {
-            if (s_uac_device->user_cfg.spk_close_cb)
-                s_uac_device->user_cfg.spk_close_cb(s_uac_device->user_cfg.cb_ctx);
-            playing = false;
-        }
-        generation = current;
-        if (active && s_uac_device->user_cfg.output_cb) {
-            uint16_t count = uac_speaker_period_read(available, SPK_PERIOD_BYTES,
-                CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX, idle_ticks, period_ticks);
-            if (count) {
-                s_uac_device->output_generation = current;
-#if defined(UAC_SPK_RING_BYTES)
-                UAC_ENTER_CRITICAL();
-                if (s_uac_device->spk_generation == current) {
-                    uac_speaker_ring_read(&s_spk_ring, s_spk_ring_pcm, sizeof(s_spk_ring_pcm), pcm, count);
-                } else {
-                    count = 0;
-                }
-                UAC_EXIT_CRITICAL();
-#endif
-                if (uac_device_spk_batch_current()) {
-#if !defined(UAC_SPK_RING_BYTES)
-                    count = tud_audio_read(pcm, count);
-#endif
-                    if (count) {
-                        playing = true;
-                        s_uac_device->user_cfg.output_cb(pcm, count, s_uac_device->user_cfg.cb_ctx);
-                        last_output_tick = xTaskGetTickCount();
-                    }
-                }
-                continue;
+        if (!uac_speaker_route_ready(&route, current, !active || drained || release_requested,
+                                     s_uac_device->user_cfg.spk_close_cb,
+                                     s_uac_device->user_cfg.cb_ctx)) {
+            if (route.close_failures < UAC_SPEAKER_CLOSE_LIMIT) {
+                vTaskDelay(period_ticks);
+            } else {
+                /* Stop packet-driven wakes until a lifecycle transition. */
+                atomic_store_explicit(&spk_wake_queued, true, memory_order_relaxed);
+                ulTaskNotifyTake(pdTRUE, close_ticks);
             }
+            continue;
         }
-        ulTaskNotifyTake(pdTRUE, active ? period_ticks : close_ticks);
+        release_requested = false;
+        if (!active || !s_uac_device->user_cfg.output_cb) {
+            ulTaskNotifyTake(pdTRUE, active ? period_ticks : close_ticks);
+            continue;
+        }
+
+        uint16_t count = uac_speaker_period_read(available, SPK_PERIOD_BYTES,
+            CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX, idle_ticks, period_ticks);
+#if UAC_SPK_CLOCK_CONTROL
+        int skew = 0;
+        if (!route.playing || idle_ticks >= period_ticks) {
+            clock.streak = 0;
+            /* Prime one additional period, but release even short tails. */
+            if (!route.playing && available < 2 * SPK_PERIOD_BYTES && idle_ticks < period_ticks) {
+                count = 0;
+            }
+        } else if (count == SPK_PERIOD_BYTES) {
+            skew = uac_speaker_adjust(&clock, available / sizeof(int16_t), SPK_PERIOD_FRAMES);
+            count = (uint16_t)((SPK_PERIOD_FRAMES + skew) * sizeof(int16_t));
+        }
+#endif
+        if (!count) {
+            ulTaskNotifyTake(pdTRUE, period_ticks);
+            continue;
+        }
+        s_uac_device->output_generation = current;
+#if defined(UAC_SPK_RING_BYTES)
+        UAC_ENTER_CRITICAL();
+        if (s_uac_device->spk_generation == current) {
+            uac_speaker_ring_read(&s_spk_ring, s_spk_ring_pcm, sizeof(s_spk_ring_pcm), pcm, count);
+        } else {
+            count = 0;
+        }
+        UAC_EXIT_CRITICAL();
+#endif
+        if (!count || !uac_device_spk_batch_current()) {
+            continue;
+        }
+#if !defined(UAC_SPK_RING_BYTES)
+        count = tud_audio_read(pcm, count);
+        if (!count) {
+            continue;
+        }
+#elif UAC_SPK_CLOCK_CONTROL
+        if (skew) {
+            uac_speaker_interpolate((int16_t *)pcm, SPK_PERIOD_FRAMES, skew);
+            count = SPK_PERIOD_BYTES;
+            atomic_fetch_add_explicit(skew < 0 ? &s_spk_expanded : &s_spk_compressed,
+                                      1, memory_order_relaxed);
+        }
+#endif
+        route.playing = true;
+        esp_err_t result = s_uac_device->user_cfg.output_cb(pcm, count, s_uac_device->user_cfg.cb_ctx);
+        release_requested = result == ESP_ERR_NOT_ALLOWED;
+        last_output_tick = xTaskGetTickCount();
     }
 }
 #else
@@ -757,38 +894,36 @@ static void usb_spk_task(void *pvParam)
         CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX;
     const uint16_t start_bytes = SPK_INTERVAL_MS * packet_bytes / 2;
     uint8_t *pcm = (uint8_t *)s_uac_spk_pcm;
-    bool playing = false;
-    unsigned generation = 0;
+    uac_speaker_route_t route = {0};
     for (;;) {
         bool notified = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(CONFIG_UAC_SPK_NEW_PLAY_INTERVAL)) != 0;
         UAC_ENTER_CRITICAL();
         bool active = s_uac_device->spk_active && !s_uac_device->spk_suspended;
         unsigned current_generation = s_uac_device->spk_generation;
         UAC_EXIT_CRITICAL();
-        if (playing && (!active || !notified || current_generation != generation)) {
-            if (s_uac_device->user_cfg.spk_close_cb)
-                s_uac_device->user_cfg.spk_close_cb(s_uac_device->user_cfg.cb_ctx);
-            playing = false;
+        if (!uac_speaker_route_ready(&route, current_generation, !active || !notified,
+                                     s_uac_device->user_cfg.spk_close_cb,
+                                     s_uac_device->user_cfg.cb_ctx)) {
+            continue;
         }
-        generation = current_generation;
         if (!active || !notified || !s_uac_device->user_cfg.output_cb) continue;
         uint16_t available = tu_min16(tud_audio_available(), UAC_SPK_SERVICE_WINDOW_BYTES);
-        uint16_t threshold = playing ? packet_bytes : start_bytes;
+        uint16_t threshold = route.playing ? packet_bytes : start_bytes;
         if (available < threshold) continue;
         uint16_t bytes = start_bytes;
-        if (playing) {
+        if (route.playing) {
             bytes = available >= start_bytes / 2 + packet_bytes ?
                 available - start_bytes / 2 : packet_bytes;
         }
         bytes -= bytes % CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX;
         bytes = tud_audio_read(pcm, bytes);
         if (!bytes) continue;
-        playing = true;
-        s_uac_device->output_generation = generation;
+        route.playing = true;
+        s_uac_device->output_generation = current_generation;
         s_uac_device->user_cfg.output_cb(pcm, bytes, s_uac_device->user_cfg.cb_ctx);
     }
 }
-#endif /* V6 period batching */
+#endif /* Screen P4 period batching */
 #endif
 
 #if MIC_CHANNEL_NUM
@@ -801,12 +936,14 @@ static void usb_mic_task(void *pvParam)
         UAC_ENTER_CRITICAL();
         uint32_t current = s_uac_device->mic_generation;
         bool active = s_uac_device->mic_active && !s_uac_device->mic_suspended;
+        const bool resume_live = s_uac_device->mic_resume_live;
         size_t wanted = MIC_INTERVAL_MS * s_uac_device->mic_bytes_per_ms;
         bool pending = s_uac_device->mic_data_size > 0;
         UAC_EXIT_CRITICAL();
         if (current != generation) {
             if (s_uac_device->user_cfg.mic_close_cb &&
-                s_uac_device->user_cfg.mic_close_cb(s_uac_device->user_cfg.cb_ctx) != ESP_OK) {
+                s_uac_device->user_cfg.mic_close_cb(s_uac_device->user_cfg.cb_ctx,
+                                                    resume_live) != ESP_OK) {
                 vTaskDelay(interval);
                 continue;
             }
@@ -827,11 +964,23 @@ static void usb_mic_task(void *pvParam)
             s_uac_device->user_cfg.input_cb(s_uac_device->mic_buf_write, wanted, &bytes,
                                              s_uac_device->user_cfg.cb_ctx) == ESP_OK &&
             bytes > 0 && bytes <= wanted) {
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+            _Static_assert(UAC_MIC_SAMPLE_RATE == 32000 && MIC_INTERVAL_MS == 10 &&
+                           CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_TX == 2, "V7 mic format");
+            uint16_t threshold = 0;
+            if (s_uac_device->user_cfg.mic_buffered_samples) {
+                threshold = uac_mic_threshold_bytes(s_uac_device->user_cfg.mic_buffered_samples(),
+                                                   CFG_TUD_AUDIO_FUNC_1_EP_IN_SW_BUF_SZ);
+            }
+#endif
             UAC_ENTER_CRITICAL();
             if (s_uac_device->mic_active && generation == s_uac_device->mic_generation) {
                 uint8_t *previous = s_uac_device->mic_buf_read;
                 s_uac_device->mic_buf_read = s_uac_device->mic_buf_write;
                 s_uac_device->mic_buf_write = previous;
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+                s_uac_device->mic_threshold = threshold;
+#endif
                 s_uac_device->mic_data_size = bytes;
             }
             UAC_EXIT_CRITICAL();

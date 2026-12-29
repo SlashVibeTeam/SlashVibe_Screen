@@ -2,6 +2,7 @@
 #include "hostlink/ctl1_settings.h"
 #include "hostlink/ctl1_mic.h"
 #include "hostlink/ctl1_worker.h"
+#include "ctl1_v7.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -127,6 +128,9 @@ static const char *display_mode_set(const sv_ctl1_device_t *d, sv_ctl1_value_t a
     return display_mode_reply(out, size, enable);
 }
 
+/* Only requests sent to the radio worker use a transaction timeout.
+ * Synchronous snapshots and events keep their zero timeout. */
+#define TX_REQUEST(name, handler) {"TX", name, sv_ctl1_tx_##handler, SV_CTL1_TX_BUDGET_MS}
 static const sv_ctl1_method_t methods[] = {
     {"ESP32P4", "diag.board_led.read", board_led, 0},
     {"ESP32P4", "diag.device.read", device_status, 0},
@@ -134,6 +138,9 @@ static const sv_ctl1_method_t methods[] = {
     {"ESP32P4", "diag.hostlink.read", hostlink_status, 0},
 #if CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE
     {"ESP32P4", "diag.i2s.read", sv_ctl1_i2s, 0},
+#if SV_CTL1_V7_TX
+    {"ESP32P4", "diag.imu.read", sv_ctl1_imu_diag, 0},
+#endif
 #endif
     {"ESP32P4", "diag.input.read", input_status, 0},
     {"ESP32P4", "diag.memory.read", memory_status, 0},
@@ -153,11 +160,40 @@ static const sv_ctl1_method_t methods[] = {
     {"ESP32P4", "sys.protocol.hello", sv_ctl1_hello, 0},
     {"ESP32P4", "sys.protocol.list", sv_ctl1_list, 0},
 #if CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE && CONFIG_SLASHVIBE_MIC_AC710_COMPAT
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+    TX_REQUEST("diag.cursor.read", cursor),
+    TX_REQUEST("diag.link.ping", ping),
+    TX_REQUEST("haptic.custom.play", play_custom),
+    TX_REQUEST("haptic.effect.play", play),
+    TX_REQUEST("haptic.effect.read", haptic),
+    TX_REQUEST("haptic.effect.stop", stop),
+    TX_REQUEST("imu.calibration.cancel", cancel),
+    TX_REQUEST("imu.calibration.read", calibration),
+    TX_REQUEST("imu.calibration.restart", recalibrate),
+    TX_REQUEST("imu.calibration.start", calibrate),
+    {"TX", SV_CTL1_IMU_EVENT, NULL, 0},
+    {"TX", "imu.sample.read", sv_ctl1_tx_sample, 0},
+    TX_REQUEST("imu.stream.close", close),
+    TX_REQUEST("imu.stream.open", open),
+    TX_REQUEST("imu.stream.read", stream),
+    TX_REQUEST("settings.haptic.read", haptic_enabled),
+    TX_REQUEST("settings.haptic.set", haptic_set),
+    TX_REQUEST("settings.inactivity.read", inactivity),
+    TX_REQUEST("settings.inactivity.set", inactivity_set),
+    TX_REQUEST("settings.led.read", led),
+    TX_REQUEST("settings.led.set", led_set),
+#endif
     {"TX", SV_CTL1_TX_BATTERY_EVENT, NULL, 0},
     {"TX", "status.battery.read", sv_ctl1_tx_battery, 0},
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+    TX_REQUEST("status.battery.refresh", battery_refresh),
+    TX_REQUEST("status.voltage.read", voltage),
+#else
     {"TX", "status.hall.read", sv_ctl1_tx_hall, 0},
 #endif
+#endif
 };
+#undef TX_REQUEST
 
 static bool read_recovery_evidence(bool *recovered, const char **last_invalid)
 {

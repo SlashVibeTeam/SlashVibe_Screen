@@ -20,6 +20,9 @@ typedef struct {
     bool (*periodic_suppressed)(void);
     bool (*streaming_active)(void);
     esp_err_t (*set_streaming)(bool streaming);
+    /* The CDC reader and worker can read the V7 display generation without
+     * blocking. Zero means streaming is inactive. */
+    uint32_t (*streaming_session)(void);
 } usb_ctl1_platform_t;
 /* During the startup phase, serial binding is performed. Strings and callbacks remain valid throughout the entire operation. */
 esp_err_t usb_ctl1_configure_platform(const usb_ctl1_platform_t *platform);

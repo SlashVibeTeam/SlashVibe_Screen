@@ -7,11 +7,12 @@ menu "SlashVibe microphone device"
         default y
 
     config SLASHVIBE_MIC_AC710_COMPAT
-        bool "Use AC710 RX UART channels 1/3/4"
+        bool "Use AC710 RX UART"
         depends on SLASHVIBE_MIC_CONTROL_ENABLE
         default y
         help
-            Select AC710 RX control and pairing on UART channels 1/3/4.
+            Select AC710 control, OTA, power and pairing on UART 1..4.
+            V7 additionally routes IMU on 5 and haptic feedback on 6.
             Disable for legacy UART channels 1/2. Select the I2S input
             rate independently to match the receiver's audio profile.
 

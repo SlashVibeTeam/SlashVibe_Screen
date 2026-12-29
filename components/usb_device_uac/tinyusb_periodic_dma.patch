@@ -51,3 +51,21 @@
    if(dma_device_enabled(dwc2)) {
      gintmsk |= GINTMSK_OEPINT;
      dma_setup_prepare(rhport);
+@@ -1042,6 +1054,17 @@
+       dwc2_dep_t* epout = &dwc2->epout[epnum];
+       xfer_ctl_t* xfer = XFER_CTL_BASE(epnum, TUSB_DIR_OUT);
+
++      // PTI reports dropped isochronous OUT packets as XFRC with PktDrpSts.
++      // The remaining byte count is not valid PCM evidence in that case.
++      // See TinyUSB 93aa62b, handle_epout_dma().
++      if (doepint_bm.iso_packet_drop) {
++        const dwc2_depctl_t ctl = {.value = epout->doepctl};
++        if (ctl.type == DEPCTL_EPTYPE_ISOCHRONOUS) {
++          dcd_event_xfer_complete(rhport, epnum, 0, XFER_RESULT_FAILED, true);
++          return;
++        }
++      }
++
+       // determine actual received bytes in this packet
+       const dwc2_ep_tsize_t tsiz = {.value = epout->tsiz};
+       const uint16_t remain = tsiz.xfer_size;

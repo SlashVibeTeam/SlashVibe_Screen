@@ -33,11 +33,11 @@ def init_git_excludes():
     print(f"Generated file exclusions are configured in {exclude}.")
 
 
-def verify_config(config):
+def verify_config(config, board):
     if config.is_symlink():
         raise ValueError(f"Build configuration is a symbolic link ({config}).")
     required = {
-        "CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL=y",
+        f"CONFIG_SLASHVIBE_BOARD_REAL_{board.upper()}_BOE_3_97_NO_SMALL=y",
         'CONFIG_IDF_TARGET="esp32p4"',
         'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"',
         "CONFIG_PARTITION_TABLE_CUSTOM=y",
@@ -66,7 +66,7 @@ def build(args):
         raise ValueError(f"Expected {IDF_VERSION}. Detected {detected}.")
 
     build_root = ROOT / ".build"
-    build_dir = build_root / "idf-v5.5.4-real-v6"
+    build_dir = build_root / f"idf-v5.5.4-real-{args.board}"
     config = build_dir / "sdkconfig"
     if any(path.is_symlink() for path in (build_root, build_dir, config)):
         raise ValueError(f"Build paths must be real directories or files ({build_dir}).")
@@ -77,14 +77,20 @@ def build(args):
         "commit": commit,
         "dirty": dirty,
         "dirty_owner": dirty_owner if dirty else None,
-        "hardware_profile": "v6",
+        "hardware_profile": args.board,
         "partition_sha256": hashlib.sha256((ROOT / "partitions.csv").read_bytes()).hexdigest(),
         "idf_version": detected,
         "build_dir": str(build_dir),
         "project": args.app,
         "pid": os.getpid(),
     }
-    command = idf + ["-B", str(build_dir), "-D", f"SDKCONFIG={config}", "-D", "SDKCONFIG_DEFAULTS=sdkconfig.defaults"]
+    defaults = "sdkconfig.defaults"
+    if args.board == "v6":
+        defaults += ";sdkconfig.defaults.v6"
+    command = idf + [
+        "-B", str(build_dir), "-D", f"SV_BOARD={args.board}",
+        "-D", f"SDKCONFIG={config}", "-D", f"SDKCONFIG_DEFAULTS={defaults}",
+    ]
     command += ["-D", f"SV_APP={args.app}", "-D", f"SV_V6_SMOKE={'ON' if args.smoke else 'OFF'}"]
 
     lock = build_root / f"{build_dir.name}.owner.lock"
@@ -98,9 +104,9 @@ def build(args):
             owner.write(plan + "\n")
         print(plan, flush=True)
         if config.exists():
-            verify_config(config)
+            verify_config(config, args.board)
         subprocess.run(command + ["reconfigure"], cwd=ROOT, check=True)
-        verify_config(config)
+        verify_config(config, args.board)
         if not args.configure_only:
             subprocess.run(command + ["build"], cwd=ROOT, check=True)
             print(f"Build output is in {build_dir}.")
@@ -110,12 +116,15 @@ def build(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--board", choices=("v6", "v7"), default="v7", help="Screen board profile (default: v7)")
     parser.add_argument("--app", default="dashboard", help="application directory under apps/ (default: dashboard)")
     parser.add_argument("--smoke", action="store_true", help="enable the board smoke checks for the application")
     parser.add_argument("--configure-only", action="store_true", help="configure the build without compiling")
     parser.add_argument("--dirty-owner", help="identify the owner of local source changes")
     parser.add_argument("--init-git-excludes", action="store_true", help="configure local Git excludes for generated files and exit")
     args = parser.parse_args()
+    if args.smoke and args.board != "v6":
+        parser.error("--smoke requires --board v6")
     try:
         checkout = Path(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\r\n"))).resolve()
         if checkout != ROOT:

@@ -122,8 +122,11 @@ static bool s_logical_disconnect_applied;
 static slashvibe_tx_usb_ota_status_cb_t s_ota_status_callback;
 static void *s_ota_status_context;
 
-/* 1/2 Keep the original PING/LOG requests; local identifiers greater than 3 distinguish queue items from expired ones.
- * All probe states are protected by s_lock; the caller retains only one synchronization wait instance. */
+/* One explicit LOG read at a time, below maintenance and heartbeat traffic. */
+static uint64_t s_log_queued_until_us;
+
+/* ID 1 requests PING. Local IDs starting at 3 distinguish stale queue entries.
+ * s_lock protects the probe state. Only one synchronous caller may wait at a time. */
 static uint32_t s_ping_probe_next = 2;
 static struct {
     bsp_mic_tx_usb_ping_receipt_t receipt;
@@ -505,6 +508,7 @@ static esp_err_t service_close(void)
     if (device != NULL && !s_logical_disconnect_applied) {
         s_status.dtr_rts_asserted = false;
         slashvibe_tx_usb_session_on_disconnected(&s_session);
+        s_log_queued_until_us = 0;
         s_ota_active = false;
         s_ota_last_request_id = 0u;
         s_ota_query_until_us = 0u;
@@ -872,12 +876,10 @@ static void worker(void *context)
             if (request >= 3u) {
                 send = ping_probe_encode(request, wire, &wire_length);
                 if(send) probe_request = request;
-            } else if (request == 2u)
-                send = slashvibe_tx_usb_session_request_log(
-                    &s_session, (uint64_t)esp_timer_get_time(), wire, sizeof(wire), &wire_length);
-            else
+            } else {
                 send = slashvibe_tx_usb_session_request_ping(
                     &s_session, (uint64_t)esp_timer_get_time(), wire, &wire_length);
+            }
             s_status.session = s_session.status;
             portEXIT_CRITICAL(&s_lock);
         }
@@ -905,6 +907,15 @@ static void worker(void *context)
         portENTER_CRITICAL(&s_lock);
         const bool heartbeat_timed_out =
             s_session.status.ping_timeouts != timeouts_before;
+        if (!send && s_log_queued_until_us) {
+            const uint64_t now = esp_timer_get_time();
+            if (now < s_log_queued_until_us && !s_status.pair_active && !s_ota_active &&
+                !s_ota_pending && now >= s_ota_query_until_us) {
+                send = slashvibe_tx_usb_session_request_log(
+                    &s_session, now, wire, sizeof(wire), &wire_length);
+            }
+            s_log_queued_until_us = 0;
+        }
         portEXIT_CRITICAL(&s_lock);
         if (heartbeat_timed_out) {
             /* A protocol timeout is not a physical disconnect. Keep the CDC
@@ -1144,13 +1155,25 @@ esp_err_t bsp_mic_tx_usb_probe_ping(uint32_t timeout_ms, bsp_mic_tx_usb_ping_rec
 
 esp_err_t slashvibe_tx_usb_runtime_request_log(void)
 {
+    if (!s_platform.write_formatted) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if (s_platform.other_maintenance_active && s_platform.other_maintenance_active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
     portENTER_CRITICAL(&s_lock);
+    const uint64_t now = esp_timer_get_time();
     const bool ready = s_status.runtime_started && s_session.ac710_compat &&
-        s_session.status.protocol_ready && !atomic_load(&s_stop_requested);
+        s_session.status.protocol_ready && !atomic_load(&s_stop_requested) &&
+        !atomic_load(&s_close_pending) && !atomic_load(&s_disconnect_pending) &&
+        !s_status.pair_active && !s_ota_active && !s_ota_pending && now >= s_ota_query_until_us &&
+        now >= s_log_queued_until_us && !s_session.log_rx_count &&
+        (!s_session.log_replies_left || now >= s_session.log_deadline_us);
+    if (ready) {
+        s_log_queued_until_us = now + 1000000u;
+    }
     portEXIT_CRITICAL(&s_lock);
     if (!ready) return ESP_ERR_INVALID_STATE;
-    const uint32_t request = 2u;
-    if (xQueueSend(s_ping_queue, &request, 0u) != pdTRUE) return ESP_ERR_NO_MEM;
     xTaskNotifyGive(s_worker_task);
     return ESP_OK;
 }
@@ -1266,6 +1289,9 @@ void slashvibe_tx_usb_runtime_set_pair_callback(
 
 esp_err_t slashvibe_tx_usb_runtime_request_shipping(uint8_t operation)
 {
+    if (!SLASHVIBE_TX_USB_SHIPPING_SUPPORTED) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     if (operation > SLASHVIBE_TX_USB_SHIP_CANCEL) return ESP_ERR_INVALID_ARG;
     if (s_platform.other_maintenance_active == NULL || s_platform.other_maintenance_active())
         return ESP_ERR_INVALID_STATE;

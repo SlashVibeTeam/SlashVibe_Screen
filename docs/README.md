@@ -5,6 +5,7 @@ Start with the [SDK setup guide](../README.md) and [board configuration](../comp
 | Topic | References |
 | --- | --- |
 | Architecture | [Screen design and implementation boundaries](DESIGN.md) |
+| Board profiles | [V7 defaults](../sdkconfig.defaults), [V6 overrides](../sdkconfig.defaults.v6), [pinout and verification](hardware/screen_v7.md) |
 | Application development | [Git and worktrees](development/git_workflow.md), [UI changes and hardware comparison](development/ui_style_workflow.md), [C and C++ standards](development/coding_standards.md) |
 | Installation and maintenance | [OTA](development/ota.md), [V6 ROM flashing](development/rom_flash_v6.md) |
 | Host communication | [Cross-device protocol](development/cross_device_protocol.md), [HDLC implementation](../components/sv_usb_hdlc/), [HostLink implementation](../components/sv_hostlink/), [TX USB receive recovery](development/ota.md#usb-in-receive-recovery) |

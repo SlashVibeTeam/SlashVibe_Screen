@@ -21,7 +21,7 @@ typedef bool (*slashvibe_ac710_pair_send_t)(void *context,
 typedef struct {
     slashvibe_ac710_pair_state_t state;
     uint16_t transaction;
-    uint32_t hall_range_mv; /* TX START only; zero retains the default wire form. */
+    uint32_t hall_range_mv; /* Only V6 TX START accepts a nonzero range. */
     uint8_t error; /* AC710 reasons: invalid1 busy2 VM3 SDK4 transport5 timeout6 stale7 */
     bool rx_complete;
     bool tx_complete;

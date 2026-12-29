@@ -269,6 +269,9 @@ bool slashvibe_tx_usb_session_encode_pair(slashvibe_tx_usb_session_t *session,
 bool slashvibe_tx_usb_session_request_shipping(slashvibe_tx_usb_session_t *session,
     uint8_t operation, uint64_t now_us)
 {
+    if (!SLASHVIBE_TX_USB_SHIPPING_SUPPORTED) {
+        return false;
+    }
     if (session == NULL || operation > SLASHVIBE_TX_USB_SHIP_CANCEL ||
         !session->ac710_compat || !session->status.protocol_ready ||
         !session->status.enumerated || !session->status.power_ready) return false;

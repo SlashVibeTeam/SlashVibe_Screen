@@ -3,6 +3,19 @@
 Run the public host suite with `sh tools/verify_sdk.sh` on macOS or Linux.
 For a source-distribution check, see [SDK release verification](../docs/development/sdk_verification.md).
 
+The suite includes two standalone V7 checks. Both use a host C11 compiler
+with AddressSanitizer and UndefinedBehaviorSanitizer.
+
+- `python3 components/sv_mic/tests/run_v7.py` covers V6 and V7 pairing,
+  audio clock control, speaker routing, I2S capture, IMU and haptic commands.
+- `python3 components/sv_hostlink/tests/run_v7_ctl1.py` exercises CTL1
+  requests, streaming sessions, cancellation and event delivery.
+
+After an ESP-IDF build has populated `managed_components`, run
+`sh components/usb_device_uac/tests/tinyusb_host/run.sh` to verify the
+patched TinyUSB audio transfers. See the [board checks](../docs/hardware/screen_v7.md)
+for pin assignments, image revisions and partition verification.
+
 For hardware checks covering display, RX, PCM, physical input, speaker, or POGO,
 build the normal V6 firmware with ESP-IDF `v5.5.4` and `SV_V6_SMOKE=ON`.
 Verify the firmware, board, and partition before forwarding requests and
@@ -27,8 +40,9 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
   exercises the Dashboard interaction and layout.
 - The host suite compiles and runs the [USB speaker ring test](../components/usb_device_uac/tests/speaker_ring_test.c)
   for overflow, wraparound and partial reads. With the ESP-IDF Python
-  environment active, run `python components/usb_device_uac/tests/v6_audio_descriptors.py .build/idf-v5.5.4-real-v6/lvgl_demo_v9.elf`
+  environment active, run `python components/usb_device_uac/tests/v6_audio_descriptors.py --board v7 .build/idf-v5.5.4-real-v7/lvgl_demo_v9.elf`
   to validate the linked full-speed and high-speed USB audio descriptors.
+  Use `--board v6` and the V6 ELF for the V6 transfer intervals.
 - Run `sh tests/host/recording_cues/run.sh` to verify dictation-round
   deduplication on address 1 and PCM worker behavior during microphone
   activity, output contention, OTA, and generation changes.

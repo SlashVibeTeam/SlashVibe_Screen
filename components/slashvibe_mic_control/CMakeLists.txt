@@ -1,5 +1,6 @@
 set(SLASHVIBE_MIC_CONTROL_SRCS
     slashvibe_ac710_power.c
+    sv_ac710_aux.c
     slashvibe_mic_hall.c
     slashvibe_mic_audio.c
     slashvibe_mic_control_state.c

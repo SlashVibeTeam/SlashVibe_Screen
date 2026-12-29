@@ -1,18 +1,20 @@
-# Screen V6 cross-device protocol
+# Screen V6 and V7 cross-device protocol
 
-This reference covers the normal Screen application on `real_v6_boe_3_97_no_small` with ESP-IDF `v5.5.4`. It describes the wire behavior of Screen source revision `f4f60d4a6fdada8bfa511e5c29d7e45a757ec1d7`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
+This reference covers the normal Screen application at source revision `3fefdee9f7984838eddb642e619a84f831aa9f40` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
 
 ## Transport topology
+
+The SDK defaults to [V7](../hardware/screen_v7.md) (`real_v7_boe_3_97_no_small`). V6 (`real_v6_boe_3_97_no_small`) uses the same outer framing. Check the `board` field in `sys.protocol.hello` and the profile at offset 44 of the extended `0x85` capabilities response. Both profiles have the same partition digest. A V6 update must reject a different device profile, an image manifest for another board or a P4 v3.x image. Verify Mac identification, TX USB and RX UART/I²S on a V7 board.
 
 | Link | Transport | Traffic |
 | --- | --- | --- |
 | Mac ↔ P4 | High-speed USB CDC, Pigweed HDLC | HostLink tasks and input, CTL1, diagnostics, OTA and maintenance |
 | Mac → P4 | USB Vendor Bulk OUT | Full-screen Baseline JPEG |
 | Mac ↔ P4 | USB UAC2 | RX microphone PCM to the Mac and speaker PCM to Screen |
-| P4 ↔ RX | UART | Controller control, status, pairing and RX OTA |
+| P4 ↔ RX | UART | Input, power, LED, wired pairing and RX OTA. V6 adds Hall sensing, V7 adds six-axis IMU and haptics |
 | RX → P4 | I²S | Microphone PCM |
-| P4 ↔ TX | POGO full-speed USB host, TX CDC | Maintenance, TX OTA, pairing, logs and shipping mode |
-| TX → RX | Internal 2.4 GHz radio | Controller input and wireless audio |
+| P4 ↔ TX | POGO full-speed USB host, TX CDC | Maintenance, TX OTA, pairing, logs and V6 shipping mode |
+| TX ↔ RX | Internal 2.4 GHz radio | Controller input, wireless audio and bidirectional control |
 
 Match CDC, Vendor, and CoreAudio endpoints by physical USB topology. CDC has one reader and one serialized writer. Tools acquire the port only after the app releases it. Workers hand bounded messages or snapshots to the sole LVGL UI task.
 
@@ -143,9 +145,111 @@ Increment nonzero IDs across targets and methods within the connection. Replies 
 | `settings.screen.read` / `settings.screen.apply` | Read returns `revision`, `values`, and `persistence`. Apply takes `expected_revision` and nonempty `changes` |
 | `diag.firmware.read` | Version, ESP-IDF and ELF SHA-256 |
 | `maint.ota.inspect` | `app`, `version`, `running`, `configured`, `health`, `pending_verify`, `recovered`, `last_invalid` |
-| `TX/status.battery.read` / `status.hall.read` | Battery or Hall status from the RX link. Battery updates can arrive as `status.battery.changed` |
+| `TX/status.battery.read` / `status.hall.read` | Battery or V6 Hall status from the RX link. Battery updates can arrive as `status.battery.changed` |
 
 The firmware bounds display mode changes at 1500 ms and settings writes at 3000 ms. [Registered queries](../../components/sv_hostlink/src/control/runtime/ctl1_queries.c)
+
+### V7 RX audio diagnostics
+
+The RX drives BCLK on PA2, WS on PA0 and serial data on PB11, connected to P4 GPIO43, GPIO42 and GPIO41. I²S0 receives Philips-format frames with two 16-bit slots. At 32 kHz, 32 clocks per frame give a 1.024 MHz BCLK. RX IIS channel 1 identifies the data line. RX duplicates mono audio in both slots and P4 uses the left slot.
+
+`ESP32P4/diag.i2s.read` returns the configured `rate_hz` and cumulative frame pairs in `frames` for this generation. V7 may add a read-only `window` measured before slot selection, resampling and USB zero fill.
+
+```jsonl
+{"id":2,"target":"ESP32P4","method":"diag.i2s.read","args":{}}
+{"id":2,"target":"ESP32P4","method":"diag.i2s.read","ok":{"generation":7,"rate_hz":32000,"frames":320000,"timeouts":0,"errors":0,"window":{"duration_us":500000,"frames":16000,"dma_hz":32000,"age_ms":3,"left_peak":36,"right_peak":36,"left_rms_milli":1200,"right_rms_milli":1200,"different_frames":0}}}
+```
+
+The window spans about 500 ms. A gap over 100 ms between reads resets the baseline. Accept an absent window on V6, older firmware, incomplete measurement, a read error, a generation change or a snapshot at least one second old.
+
+| Window fields | Meaning |
+| --- | --- |
+| `duration_us`, `frames`, `dma_hz`, `age_ms` | Elapsed time, sample pairs, DMA frame rate estimated from monotonic time, and time since the window ended. Scheduling affects the estimate. Measure the physical clock and phase at the pins. |
+| `left_peak`, `right_peak` | Absolute S16 peak for each slot, 0–32768 |
+| `left_rms_milli`, `right_rms_milli` | RMS rounded after multiplying by 1000. A value of 1200 represents 1.2 PCM counts. |
+| `different_frames` | Frames with different left and right samples. Both duplicated audio and silence can yield zero. |
+
+### V7 controller commands
+
+Use CTL1 address 2 with `target="TX"`. Enumerate methods with `sys.protocol.list` and read device state before issuing a command. A listed method can still encounter an offline or incompatible controller. The baseline peers are [RX 1501a003](https://github.com/SlashVibeTeam/SV_MIC_V2_RX/tree/1501a003cf9a7124b3f2bf1cbdcf1ee23f3eb943) and [TX 61eb6e50](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/tree/61eb6e50f06b300a3967196c07b220ab3a335692). Numbers in this table are decimal. Use empty arguments unless specified.
+
+| Method | Arguments and result |
+| --- | --- |
+| `diag.cursor.read` | Pass `channel` 1 for LED, 5 for IMU or 6 for haptics. The reply includes `channel` and the last ordinary transaction `cursor`. Zero means no history. Query the actual result separately. |
+| `diag.link.ping` | A wireless round trip through RX returns a nonzero `token`. Use `TXUSB PING` for the dock connection. |
+| `status.battery.refresh` | A matching wireless report returns `valid`, `flags` and, for a valid reading, `percent`. |
+| `status.battery.read` / `status.battery.changed` | Cached reading or event. With a sample, `flags` bits 0, 1, 2, 3, 4 and 6 indicate valid, external power, charging, full, low battery and weak external power. |
+| `status.voltage.read` | Returns `valid` and, when true, `voltage_mv`. |
+| `settings.inactivity.read` / `.set` | Set `minutes` to an integer from 0 to 255. Both methods return the value confirmed by TX. |
+| `settings.led.read` / `.set` | Set or read the TX LED setting as Boolean `enabled`. P4 has a separate board LED. |
+| `settings.haptic.read` / `.set` | Set or read Boolean `enabled`. Disabling stops playback. Re-enabling leaves previous effects stopped. |
+| `imu.stream.read` / `.open` / `.close` | Read `result` 16 closed, 17 warming up, 18 running or 19 fault. Open returns 1 during warm-up or 0 if running. Close returns 0 and cancels calibration. |
+| `imu.calibration.start` / `.restart` / `.cancel` / `.read` | Start or restart returns 1 when accepted. Start can return 0 when bias is already available. Cancel returns 0. Read returns 0–99 percent, 100 success, 101 timeout, 102 sampling error, 103 cancelled or 104 uncalibrated. |
+| `haptic.effect.read` / `.play` / `.stop` | Read returns 16 idle, 17 starting, 18 playing, 19 fault or 20 unconfigured. Set `effect` to 1 single tap, 2 double tap, 3 confirmation or 4 reminder. Play returns 1 for acceptance. Stop returns 0. Haptics and stationary calibration are mutually exclusive. |
+| `haptic.custom.play` | Supply five integers. Use `strength` 1–100%, `frequency_hz` 165–185, `duration_ms` 10–45 per pulse, `count` 1–3 and `interval_ms` 0 for one pulse or 45–250 otherwise. A result of 1 confirms acceptance. Query `haptic.effect.read` for the final state. |
+| `imu.sample.read` / `imu.sample.changed` | Latest cached sample or event. `freshness` is `no_sample` without axes, `fresh` or `stale` after 100 ms. `age_ms` starts when P4 receives the sample. |
+
+The persistent motor switch and custom patterns use [TX 1.1.0.123](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/tree/8228a325e9d369fb17cc47f2def3310d01f3936b) and [RX 1.0.0.46](https://github.com/SlashVibeTeam/SV_MIC_V2_RX/tree/8104d2addc0b34a51f944edca97cbb509d7b0efc). A disabled motor rejects both playback methods with `haptic_disabled` (AUX `85`, nonretryable). Older peers may time out or reject custom playback. Never substitute a preset or retry unconfirmed playback with a new ID.
+
+```jsonl
+{"id":7,"target":"TX","method":"settings.haptic.read","args":{}}
+{"id":7,"target":"TX","method":"settings.haptic.read","ok":{"enabled":true}}
+{"id":8,"target":"TX","method":"haptic.custom.play","args":{"strength":100,"frequency_hz":170,"duration_ms":30,"count":3,"interval_ms":70}}
+{"id":8,"target":"TX","method":"haptic.custom.play","ok":{"result":1}}
+```
+
+Remote actions share one worker, serialized UART writes and a 1700 ms board deadline. Battery and IMU snapshot reads use local state. If a write was issued and delivery is uncertain, read the actual state after `outcome_unknown`. AUX errors `80`–`84` map to `invalid_argument`, `unsupported_method`, `busy`, `device_failed` and `stale_transaction`. Inactivity errors 1–3 map to `invalid_argument`, `apply_failed` and `persist_failed`.
+
+#### IMU events and Streaming ownership
+
+Open the IMU stream explicitly on each CDC connection. P4 starts forwarding fresh samples after successfully sending the Open reply. Repeating Open preserves the cursor. Display streaming, input, audio, haptics and reading cached samples do not start sampling. A snapshot owned by an earlier CDC stream returns `no_sample`. On reconnect, query TX state before opening again.
+
+Each line below is a separate frame. A sample event can arrive while a haptic request awaits its reply. Match replies by connection, ID, target and method. Events use ID zero.
+
+```jsonl
+{"id":2,"target":"TX","method":"imu.stream.open","args":{}}
+{"id":2,"target":"TX","method":"imu.stream.open","ok":{"result":1}}
+{"id":3,"target":"TX","method":"haptic.effect.play","args":{"effect":1}}
+{"id":0,"target":"TX","method":"imu.sample.changed","seq":1,"event":{"freshness":"fresh","age_ms":3,"sample_sequence":42,"received":1,"gaps":0,"ax":100,"ay":-200,"az":1000,"gx":125,"gy":-1250,"gz":0}}
+{"id":3,"target":"TX","method":"haptic.effect.play","ok":{"result":1}}
+{"id":4,"target":"TX","method":"imu.stream.close","args":{}}
+{"id":4,"target":"TX","method":"imu.stream.close","ok":{"result":0}}
+```
+
+`seq` spans the CTL1 connection. TX `sample_sequence` wraps modulo 256. Acceleration `ax/ay/az` is in mg including gravity. Angular velocity `gx/gy/gz` is in units of 0.01 degrees/s. Deduplicate by `received` within an acquisition period. Calibration pauses reporting. Closing or reopening the stream, calibration, a source change or a sampling gap of at least 500 ms resets the sequence baseline.
+
+TX samples nominally at 50 Hz. P4 sends at most one event per CDC poll and checks the 40 ms age limit again after encoding. Age starts at UART decode and excludes preceding wireless and UART delays. Pending replies take priority. Events can interleave with haptic playback, stop, ping and selected reads. Stream changes, calibration operations, mode changes and maintenance can defer them.
+
+- With exactly two pending consecutive samples and no new sequence gap, P4 can send the older one first if it is still fresh and the last successful send was under 60 ms ago. P4 then shortens the next poll wait. Samples decoded at 0 and 20 ms can arrive at 25 and 26 ms. Accept both even though arrivals are less than 20 ms apart.
+- With more backlog, a sequence gap or a stall of at least 60 ms, P4 skips to the latest sample. Only a busy result with zero bytes written permits retry, after 2, 5 and 10 ms. A newer sample supersedes the previous one. Expiry or retry exhaustion retires the candidate. A partial write quarantines the connection. Only successful writes advance the event sequence.
+
+The first Open in a Streaming session checks TX state. A stream already warming up or running is borrowed. Screen takes ownership of a newly opened stream only after confirming that calibration is idle. Repeating `streaming` or changing plugins within a session preserves ownership. A plugin should close its stream when done. Inactivity, KEY4 and a pause in JPEG traffic do not end the subscription.
+
+On display exit or CDC loss, Screen fences old events and asynchronously queries TX. It stops only session-owned effects that are starting or playing and closes only a session-owned stream with idle calibration. Explicit Close cancels calibration. Display mode replies confirm display state only. During cleanup, remote requests can return `busy`. A different controller or a new display session prevents old cleanup from affecting new resources. Unconfirmed cleanup after bounded retries increments the failure counter. [Delivery policy](../../components/sv_hostlink/src/control/runtime/ctl1_v7.c) · [Ownership](../../components/sv_hostlink/src/control/runtime/ctl1_mode.c)
+
+#### IMU delivery diagnostics
+
+Discover `ESP32P4/diag.imu.read` on V7. This local query leaves the stream and counters intact. Older firmware may omit fields or lack the delivery and cleanup behavior above.
+
+```jsonl
+{"id":9,"target":"ESP32P4","method":"diag.imu.read","args":{}}
+{"id":9,"target":"ESP32P4","method":"diag.imu.read","ok":{"generation":8,"streaming":true,"received":1490,"gaps":10,"published":1488,"coalesced":2,"usb_busy":0,"worker_deferred":0,"max_interval_ms":40,"cleanup_pending":false,"cleanup_failures":0}}
+```
+
+| Fields | Scope and meaning |
+| --- | --- |
+| `generation`, `streaming` | CDC generation and eligibility for IMU events. Check `display.mode.read` for the display mode and `imu.stream.read` for TX state. |
+| `received`, `gaps` | Valid samples received by P4 and estimated missing TX periods within the acquisition period |
+| `published`, `coalesced` | Successful event writes and received samples skipped between those writes on this CDC connection |
+| `usb_busy`, `worker_deferred` | Busy attempts and worker deferrals, counted separately from sample loss |
+| `recovered`, `skipped`, `expired` | Successful predecessor sends, backlog skips and expired candidates. These overlap with `coalesced`. |
+| `exhausted`, `failed` | Exhausted busy retries and other event failures on this connection |
+| `uart_single`, `uart_double`, `uart_burst` | UART reads delivering one, two or at least three valid samples since link reset |
+| `uart_max_bytes`, `uart_max_us` | Largest such read and longest read duration, including the wait for its first byte |
+| `max_interval_ms` | Maximum interval between successful writes within one acquisition period on this connection |
+| `cleanup_pending`, `cleanup_failures` | Pending resource cleanup and cumulative unconfirmed cleanups since boot. Recheck both the failure count and device state after exit. |
+
+Take fresh unsigned 32-bit counter baselines on reconnect, reboot or acquisition restart. Measure delivery at the host using only fresh, unique events in the same interval. Exclude synchronous reads and stale frames. [Diagnostics](../../components/sv_hostlink/src/control/runtime/ctl1_cdc.c) · [Host tests](../../components/sv_hostlink/tests/v7_ctl1_test.c)
 
 ### Device speaker volume
 
@@ -193,7 +297,7 @@ A request starts with operation u8, nonzero sequence u16 and argument u32, then 
 
 ### Firmware admission and rollback
 
-Both V6 application slots have 8128 KiB (`0x007F0000`). Screen validates and hashes 3072 B of partition data at `0x8000`. The layout SHA-256 is `dd46f8c28cfa1d5383f756166531fd25f1d62ae55772b3f506ab6d6764aa3da3`. Verify the image hash, layout hash, profile and slot capacity against fresh `01 arg0=1` /`85` results in the current exclusive connection. Migrate 6 MiB and earlier layouts through standard ESP-IDF ROM flashing, which preserves NVS.
+V6 and V7 each have two 8128 KiB (`0x007F0000`) application slots. Screen validates and hashes 3072 B of partition data at `0x8000`. The layout SHA-256 is `dd46f8c28cfa1d5383f756166531fd25f1d62ae55772b3f506ab6d6764aa3da3`. Verify the image hash, layout hash, profile and slot capacity against fresh `01 arg0=1` /`85` results in the current exclusive connection. Migrate 6 MiB and earlier layouts through standard ESP-IDF ROM flashing, which preserves NVS.
 
 When DATA acknowledgment is missing, reconcile with STATUS. Persist the activation journal before END. END acknowledgment and DONE establish the transport outcome. After reconnect, confirm identity, version, ELF hash, both slots and healthy boot. Keep the journal and pause new writes if the result is unknown. An in-flight transfer expires after 15 seconds without progress.
 
@@ -223,7 +327,9 @@ AudioControl uses interface 2. Both directions carry mono S16LE PCM and use Audi
 | Speaker | 3, isochronous OUT `03` and feedback IN `85` | `05` | 48 kHz default, 44.1 kHz selectable |
 | Microphone | 4, isochronous IN `84` | `04` | 32 kHz fixed |
 
-Speaker `GET_RANGE` returns both discrete rates in ascending order. Set the rate with `SET_CUR` in alternate setting 0 before switching to alternate setting 1. While streaming, the speaker only accepts its current rate. Feedback tracks the selected speaker rate. The microphone packet size remains fixed for 32 kHz.
+Speaker `GET_RANGE` returns both discrete rates in ascending order. Set the rate with `SET_CUR` in alternate setting 0 before switching to alternate setting 1. While streaming, the speaker only accepts its current rate. Feedback tracks the selected speaker rate. The microphone clock stays at 32 kHz.
+
+At high speed, V7 speaker OUT `03` uses `bInterval=4` (1 ms), compared with V6 `bInterval=1` (125 µs). The V7 nominal packet at 48 kHz is 96 B, with a maximum of 98 B. Most packets at 44.1 kHz are 88 or 90 B. High-speed feedback IN `85` is polled every millisecond and reports samples per 125 µs microframe. Both boards use a 1 ms full-speed interval. Read the descriptors on each enumeration.
 
 | Request | Setup bytes | Data bytes |
 | --- | --- | --- |
@@ -231,11 +337,48 @@ Speaker `GET_RANGE` returns both discrete rates in ascending order. Set the rate
 | Select 44.1 kHz | `21 01 00 01 02 05 04 00` | `44 AC 00 00` |
 | Read microphone clock | `A1 01 00 01 02 04 04 00` | `00 7D 00 00` |
 
-Older V6 versions share clock `04` at 32 kHz. Plugin application PCM still reaches the Mac at 32 kHz. The Mac's USB playback follows the negotiated device format. Verify macOS enumeration, full duplex, and both speaker rates on the V6 candidate. [Descriptors](../../components/usb_device_uac/tusb_uac/uac_descriptors.h) · [Clock control and receive ring](../../components/usb_device_uac/usb_device_uac.c)
+Older V6 versions share clock `04` at 32 kHz. Plugin application PCM still reaches the Mac at 32 kHz. The Mac's USB playback follows the negotiated device format. Verify enumeration, startup latency, audio quality, both speaker rates and sustained full duplex on each board. [Descriptors](../../components/usb_device_uac/tusb_uac/uac_descriptors.h) · [Clock control and receive ring](../../components/usb_device_uac/usb_device_uac.c)
+
+### Speaker controls and microphone capture
+
+Both profiles expose speaker Feature Unit `02`. Master channel 0 and mono channel 1 store separate mute and volume settings. Muting either silences output. Combine both attenuations before applying device gain. Each volume is signed in 1/256 dB units, accepting whole steps from −50 through 0 dB and `00 80` for negative infinity. Invalid writes leave the previous value intact. Setting the same value twice applies it once.
+
+| Control | Setup bytes | Data bytes and expected result |
+| --- | --- | --- |
+| Mute master | `21 01 00 01 02 02 01 00` | `01`, output muted |
+| Unmute mono channel | `21 01 01 01 02 02 01 00` | `00`, master still muted |
+| Master −10 dB | `21 01 00 02 02 02 02 00` | `00 F6`, mute state preserved |
+| Mono channel −51 dB | `21 01 01 02 02 02 02 00` | `00 CD`, rejected |
+
+The microphone reads 10 ms batches by default with one 15 ms wait budget per batch. Missing samples are padded with silence. While USB alternate setting 1 stays active, Screen sends silence during maintenance and reacquires capture afterward. Suspend and resume discard software FIFO data and old preroll. Packets already submitted to DMA may still arrive. The first normal stream retains preroll.
+
+### V7 clock drift compensation
+
+Screen reserves I²S RX resources at startup and enables DMA immediately before creating the capture task. The microphone worker forwards the remaining PCM sample count after each batch. The IN completion path uses that count to adjust the TinyUSB FIFO threshold without reading task queues in the interrupt. At 32 kHz, a 1 ms packet can contain 31, 32 or 33 complete mono samples (62, 64 or 66 B).
+
+Speaker playback uses asynchronous feedback and primes two periods of 192 samples. A short tail can drain after one idle period. If the buffer stays below 240 samples or above 432 samples for 16 consecutive full periods, the worker consumes 191 or 193 samples respectively and linearly interpolates 192 samples for I²S. It then resets the streak. Ordinary periods pass through unchanged. This correction preserves USB packet sizes. `uac_rx` and `uac_written` count corrected frames delivered to the playback task and written to the device. Use `uac_usb_bytes` for USB input volume. [Clock adjustment](../../components/usb_device_uac/tusb_uac/uac_clock_control.h)
+
+### Audio diagnostics
+
+Address 4 command `SVDBG:HOSTLINK AUDIO_DIAGNOSTICS` exposes these cumulative counters. Compare unsigned 32-bit deltas within one boot. Reads leave counters intact. Older firmware may omit fields.
+
+| Counter | Meaning |
+| --- | --- |
+| `i2s_rx_queue_overflows` | Full I²S capture DMA completion queues |
+| `mic_zero_samples` | Mono zeros inserted during capture, including startup and maintenance silence. Excludes initial USB prefill. |
+| `mic_short_reads` | USB IN reads shorter than requested. Only complete samples are submitted. |
+| `spk_failed`, `spk_empty` | Failed OUT transfers and successful zero-length packets |
+| `spk_rearm_failed` | Failed submission of the next OUT receive, which can coincide with a failed transfer |
+| `spk_overwritten_frames` | Old PCM frames overwritten when the ring fills. Excludes tails discarded on close. |
+| `spk_expand`, `spk_shrink` | Batches expanded or reduced by one sample during drift correction |
+
+On V7, `SVDBG:MIC` counts `i2s_frames` in 5 ms blocks of 160 samples at 32 kHz. `diag.i2s.read` already counts frame pairs. `SVDBG:STATUS AUDIO` reports `uac_tx_queue_overflows` over the I²S TX driver's entire boot. Measure USB losses and audible dropouts independently.
+
+Run `python3 -B components/sv_mic/tests/run_v7.py` for PCM, maintenance recovery, speaker controls, close retries and diagnostic output. After ESP-IDF resolves the pinned TinyUSB dependency, run `sh components/usb_device_uac/tests/tinyusb_host/run.sh` to check short reads, suspend cleanup and OUT error handling in TinyUSB Audio and FIFO code.
 
 ## RX and TX
 
-The RX UART operates at 1,000,000 baud, 8N1. V6 uses AC710-compatible codecs for RX UART and TX USB. Each version-1 COBS record ends with a zero delimiter. Decoded fields are version and channel u8, nonzero sequence and payload size u16, payload, and CRC32C u32 covering header and payload.
+The RX UART operates at 1,000,000 baud, 8N1. Each board selects its AC710-compatible codecs separately for RX UART and TX USB. Each version-1 COBS record ends with a zero delimiter. Decoded fields are version and channel u8, nonzero sequence and payload size u16, payload, and CRC32C u32 covering header and payload.
 
 | Channel | P4 ↔ RX UART | P4 ↔ TX USB CDC |
 | --- | --- | --- |
@@ -243,13 +386,52 @@ The RX UART operates at 1,000,000 baud, 8N1. V6 uses AC710-compatible codecs for
 | 2 | 1–197 B OTA payload | Up to 197 B outbound, up to 13 B status inbound |
 | 3 | 4 B battery and status | Battery uses the RX path |
 | 4 | 8 B wired pairing | 8 B wired pairing |
-| 5 / 6 | — | Debug logs / shipping mode |
+| 5 | V7 IMU, 4 B controls or 13 B samples from RX | Debug logs |
+| 6 | V7 haptics, 4 B requests or 8 B custom playback requests and 4 B replies | V6 shipping mode only |
 
 RX control carries a version/type byte with one nibble each, a nonzero internal sequence, event ID and event value. Type 1 is control and 2 is status. Battery query is `11 <seq> 00 00` on channel 3. Reports and change events use `12` and `13`, followed by sequence, percentage and status bits. Bit 0 indicates a valid sample. Invalid percentage is `FF`.
 
-P4 asserts DTR/RTS after TX enumeration and requires two valid PING replies. The bridge matches each response to the current request and connection. Verify DATA with `next_offset` and query before retrying an uncertain END. Bridge deadlines are 7 seconds for ordinary requests, 8 for BEGIN and 9 for END. Shipping mode confirms the final result with `SHIP_STATUS` for the original operation. [RX control](../../components/slashvibe_mic_control/README.md) · [TX maintenance](../../components/slashvibe_tx_usb_maintenance/README.md)
+P4 asserts DTR/RTS after TX enumeration and requires two valid PING replies. The bridge matches each response to the current request and connection. Verify DATA with `next_offset` and query before retrying an uncertain END. Bridge deadlines are 7 seconds for ordinary requests, 8 for BEGIN and 9 for END. On V6, `queued` acknowledges admission to shipping mode. Confirm the final result with `SHIP_STATUS` for the original operation. [RX control](../../components/slashvibe_mic_control/README.md) · [TX maintenance](../../components/slashvibe_tx_usb_maintenance/README.md)
 
 The receiver delivers the controller input baseline on connection or source change. Subsequent samples include the full KEY1–KEY4 state and one of five joystick positions. Last-key release and joystick centering count as changes. A steady hold may remain silent. Report source invalidation explicitly. P4 sends no per-input acknowledgment.
+
+### V7 controller commands over RX UART
+
+These hexadecimal payloads use UART v1 framing. Each channel and direction has its own nonzero outer sequence. `lo hi` encodes a little-endian u16 transaction ID unless the table specifies a measurement. Channel 2 accepts 1–197 B outbound and 13 B inbound. Input reports use channel 1 payload `11 seq id value`, independently of control replies.
+
+| Channel | P4 to RX | RX to P4 |
+| --- | --- | --- |
+| 1 | `1E token A5 5A` with a nonzero token | `1F token A5 5A` |
+| 1 | LED read `40 lo hi 00`, write `41 lo hi on` | Same action and transaction ID, then `10` off or `11` on |
+| 1, 5, 6 | `4F 00 00 tag` with a P4-generated tag | `4F lo hi tag` updates the cursor without replaying the last action |
+| 3 | Battery `11 seq 00 00` | Only matching `12 seq percent flags` completes refresh. Background polls share the sequence counter. Events `13 seq percent flags` independently update the cache. |
+| 3 | Voltage `14 seq 00 00` | `15 seq lo hi` in mV, `FF FF` invalid |
+| 3 | Inactivity read `16 seq 00 00`, write `18 seq min 00` | `17 seq min 00` or `19 seq min err`. Match action, sequence and written value. Battery reports cannot complete this request. |
+| 4 | Pair using 8 B on TX USB and RX UART. Set START value to zero on both. | Both endpoints confirm pairing. |
+| 5 | Actions `20`–`26` read, open or close the stream, start, restart or cancel calibration, or read calibration, respectively. Append `lo hi 00`. | Same action and transaction ID, then result. Samples arrive independently. |
+| 6 | State `30 lo hi 00`, play `31 lo hi effect`, stop `32 lo hi 00` | Same action and transaction ID, then result |
+| 6 | Motor permission `33 lo hi FF`. Replace `FF` with `00` to disable or `01` to enable. | `33 lo hi 10` disabled, `33 lo hi 11` enabled or an error |
+| 6 | `34 lo hi strength frequency_hz duration_ms count interval_ms`, one byte per field | `34 lo hi 01` accepted or an error |
+
+For transaction 3, the three-pulse example above encodes as `34 03 00 64 AA 1E 03 46` and receives `34 03 00 01`. Only the channel 6 outbound `34` command uses an 8 B haptic payload. P4 validates argument types and ranges, allocates transaction IDs and constructs the UART frame. Reusing a CTL1 ID with changed arguments produces `id_reused`. Reusing a TX transaction ID with changed arguments produces `84`.
+
+LED, IMU and haptics each use an independent cursor. Synchronize before the first command, after exhausted retries, a source change or `84`. Match the channel and nonzero tag, including its high bit. Cursor zero means no history. Ordinary transaction IDs advance from 1 through 65535 and wrap to 1. RX supplies no radio connection generation. Reconnecting TX clears its duplicate cache.
+
+Retry cursor synchronization, queries and idempotent actions with identical bytes every 250 ms, up to three sends including the first. Send playback and calibration start or restart once. After 250 ms without confirmation, treat the outcome as unknown and query state. Send ping and power requests once with a 750 ms timeout. [AUX codec](../../components/slashvibe_mic_control/sv_ac710_aux.c) · [V7 link](../../components/sv_mic/src/device/v7_link.c)
+
+Each IMU sample has one modulo-256 sequence byte and six signed little-endian 16-bit axes. `2A 64 00 38 FF E8 03 7D 00 1E FB 00 00` encodes sample 42 above. TX targets a 20 ms cadence without application ACKs. Opening the stream with `21 01 00 00` on channel 5 at outer sequence 1 produces `04 01 05 01 02 04 03 21 01 01 05 A8 F9 92 56 00`.
+
+V7 omits `status.hall.read`. Legacy `SVDBG:HALL QUERY` and `SVDBG:HALL LED 0|1` map to LED reads and writes with Hall disabled and measurements invalid. Hall START, CANCEL, RANGE, STREAM and SAMPLE are unsupported. `TXUSB PAIR` accepts an omitted range or zero. `PAIR_STATUS` omits `requested_hall_range_mv`. Shipping commands return the legacy `TXUSB usage=` response without forwarding a shipping request. V6 retains Hall and shipping mode.
+
+### V7 docked TX logs
+
+V7 enables `CONFIG_SLASHVIBE_TX_USB_LOG_READ` by default. P4 forwards channel 5 only on request. If this option and `CONFIG_DEBUG_LOG_ENABLE` are both disabled, `SVDBG:TXUSB LOG` returns `queued=0 result=ESP_ERR_NOT_SUPPORTED`. TX must run a `prepare-iic` build with `TCFG_SV_IIC_DEBUG_ENABLE`, which is disabled in ordinary builds. Check the actual build options independently of the version. RX is outside this path. [TX debug configuration at dfea253c](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/blob/dfea253cb54edf9a9a4f1d0c6231581d7f713c2d/tools/README.md)
+
+On address 4, confirm `TXUSB STATUS` reports `state=READY usb_now=1 protocol=1`, then send `SVDBG:TXUSB LOG`. A response of `queued=1 result=ESP_OK` admits one batch. Read data from `SVDBG:TXLOG`. Pairing, upgrades and heartbeats take priority. USB request `01 4C 4F 47` returns at most eight frames with the same request sequence. Each 13 B response contains `81 count flags dropped_lo dropped_hi data[8]`. Consume only the first `count` bytes. Flag bits 0 and 1 mean more data and a prior buffer overflow respectively. Reading drains the TX buffer. A timeout leaves its contents unknown.
+
+For example, `hex=5b4442475d5b4949` contains only `[DBG][II`. Assemble complete lines across batches. For U31 `[DBG][IIC]` lines, interpret CHRG_N/STDBY_N only when CFG=3, POL=0 and input bits agree. Values 0/1 indicate charging, 1/0 complete, 1/1 inconclusive external power and 0/0 an abnormal combination. IN_ERR or negative CFG or POL signals a failed read. Measure charging current separately.
+
+Run `python3 components/sv_hostlink/tests/run_v7_ctl1.py` for offline CTL1 checks. Verify radio disconnects, motor response, stationary calibration, sustained recording with IMU active and concurrent USB traffic on V7 hardware.
 
 ## Wire examples
 

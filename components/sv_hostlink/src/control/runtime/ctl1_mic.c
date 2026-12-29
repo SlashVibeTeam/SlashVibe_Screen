@@ -1,5 +1,8 @@
 #include "hostlink/ctl1_mic.h"
 
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 #include <inttypes.h>
 #include <stdio.h>
 #include "sv_mic/sv_mic_hall.h"
@@ -21,9 +24,13 @@ static const char *battery_json(const sv_mic_tx_battery_t *power, char *out, siz
     } else {
         char percent[24] = "";
         if(power->valid) snprintf(percent, sizeof(percent), ",\"percent\":%u", (unsigned)power->percent);
-        n = snprintf(out, size, "{\"freshness\":\"%s\",\"valid\":%s%s,\"charging\":%s,"
+        char flags[16] = "";
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+        snprintf(flags, sizeof(flags), ",\"flags\":%u", (unsigned)power->flags);
+#endif
+        n = snprintf(out, size, "{\"freshness\":\"%s\",\"valid\":%s%s%s,\"charging\":%s,"
             "\"external_power\":%s,\"age_ms\":%" PRIu32 "}", freshness(power->sample.freshness),
-            power->valid ? "true" : "false", percent, power->charging ? "true" : "false",
+            power->valid ? "true" : "false", percent, flags, power->charging ? "true" : "false",
             power->external_power ? "true" : "false", power->sample.age_ms);
     }
     return n >= 0 && (size_t)n < size ? NULL : "too_large";
@@ -62,6 +69,9 @@ static bool same_power(const sv_mic_tx_battery_t *a, const sv_mic_tx_battery_t *
 {
     return a->sample.epoch == b->sample.epoch && a->sample.freshness == b->sample.freshness &&
            a->valid == b->valid && a->percent == b->percent && a->charging == b->charging &&
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+           a->flags == b->flags &&
+#endif
            a->external_power == b->external_power;
 }
 

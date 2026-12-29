@@ -7,6 +7,7 @@
 #include "slashvibe_mic_ota_channel.h"
 #include "slashvibe_ota_display_events.h"
 #include "sv_hostlink_maintenance.h"
+#include "hostlink/ctl1_worker.h"
 #include "display_lifecycle.h"
 #include "usb_device_diag.h"
 #include "sv_debug_usb.h"
@@ -16,11 +17,19 @@
 #if SV_V6_SMOKE
 #include "sv_smoke_runner.h"
 static bool maintenance_system_busy(void) { return usb_ota_session_runtime_is_active() || sv_smoke_busy(); }
-static bool maintenance_settings_busy(void) { return slashvibe_hall_command_active() || sv_smoke_busy(); }
 #else
 #define maintenance_system_busy usb_ota_session_runtime_is_active
-#define maintenance_settings_busy slashvibe_hall_command_active
 #endif
+
+static bool maintenance_settings_busy(void)
+{
+#if SV_V6_SMOKE
+    if (sv_smoke_busy()) {
+        return true;
+    }
+#endif
+    return slashvibe_hall_command_active() || sv_ctl1_tx_active();
+}
 
 static bool other_update_active(void)
 {
@@ -31,7 +40,7 @@ esp_err_t sv_device_maintenance_bindings_start(void)
 {
     static const bsp_mic_tx_usb_platform_t tx = {
         .other_maintenance_active = other_update_active,
-#if CONFIG_DEBUG_LOG_ENABLE
+#if CONFIG_DEBUG_LOG_ENABLE || CONFIG_SLASHVIBE_TX_USB_LOG_READ
         .write_formatted = sv_debug_usb_printf,
 #endif
     };

@@ -76,6 +76,8 @@ static bool read_uac(sv_uac_diagnostics_t *out)
     *out = (sv_uac_diagnostics_t){
         .frames = stats.i2s_frames, .underflows = stats.uac_underflows,
         .discontinuities = stats.uac_discontinuities, .streaming = usb_audio_runtime_is_active(),
+        .i2s_rx_queue_overflows = stats.i2s_rx_queue_overflows,
+        .mic_zero_samples = stats.uac_zero_samples,
     };
 #if CONFIG_SLASHVIBE_USB_AUDIO_ENABLE
     const uac_mic_transfer_stats_t mic = uac_device_mic_transfer_stats();
@@ -84,6 +86,14 @@ static bool read_uac(sv_uac_diagnostics_t *out)
     out->mic_complete_empty = mic.complete_empty;
     out->mic_failed = mic.failed;
     out->mic_data_packets = mic.data_packets;
+    out->mic_short_reads = mic.short_reads;
+    const uac_spk_transfer_stats_t spk = uac_device_spk_transfer_stats();
+    out->spk_failed = spk.failed;
+    out->spk_empty = spk.empty;
+    out->spk_rearm_failed = spk.rearm_failed;
+    out->spk_overwritten_frames = spk.overwritten_frames;
+    out->spk_expand = spk.expanded;
+    out->spk_shrink = spk.compressed;
 #endif
     return true;
 }

@@ -101,6 +101,7 @@ const char *sv_ctl1_poll_action(sv_ctl1_session_t *s, uint32_t now)
         code = s->worker->abandon(s->ticket) ? "outcome_unknown" : "timeout";
     }
     s->worker = NULL;
+    s->worker_handle = NULL;
     return finish(s, s->ticket.id, s->inflight_request, code);
 }
 
@@ -174,9 +175,11 @@ const char *sv_ctl1_request(sv_ctl1_session_t *s, const char *body, const sv_ctl
             s->ticket = (sv_ctl1_ticket_t){s->generation, id, now};
             strcpy(s->inflight_request, s->normalized);
             s->worker = device->worker;
+            s->worker_handle = entry->handle;
             code = s->worker->start(device, entry, s->ticket, args);
             if(!code) return NULL;
             s->worker = NULL;
+            s->worker_handle = NULL;
         }
     } else {
         code = entry->handle(device, args, s->transient, sizeof(s->transient));

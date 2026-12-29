@@ -1,4 +1,4 @@
-/* The license file for the V6 display module is located in the parent directory. */
+/* The display module license is in the parent directory. */
 #include <assert.h>
 #include "bsp/display.h"
 #include "esp_log.h"
@@ -12,7 +12,7 @@ static esp_lcd_panel_io_handle_t io_handle;
 static lv_display_t *bsp_display_lcd_init(const bsp_display_cfg_t *cfg)
 {
     assert(cfg != NULL);
-    const bsp_display_config_t *display_config = bsp_display_v6_profile();
+    const bsp_display_config_t *display_config = bsp_display_boe_3_97_profile();
     esp_err_t display_ret = bsp_display_new(display_config, &panel_handle, &io_handle);
     if(display_ret != ESP_OK) {
         ESP_LOGE(TAG, "LCD initialization failed closed: %s", esp_err_to_name(display_ret));

@@ -15,6 +15,11 @@ esp_err_t slashvibe_mic_control_audio_prepare(void)
     return ESP_ERR_NOT_SUPPORTED;
 }
 
+esp_err_t slashvibe_mic_control_audio_start(void)
+{
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
 void slashvibe_mic_control_set_input_sink(sv_mic_input_sink_t sink) { (void)sink; }
 
 bool slashvibe_mic_control_runtime_is_started(void)
@@ -39,6 +44,7 @@ slashvibe_mic_audio_frame_t *sv_mic_pcm_pool_take(uint32_t timeout_ms)
 }
 
 void sv_mic_pcm_pool_limit_preroll(bool incoming) { (void)incoming; }
+void sv_mic_pcm_pool_discard_preroll(void) {}
 bool sv_mic_pcm_pool_ready(void)
 {
     return false;
@@ -69,6 +75,11 @@ bool sv_mic_pcm_pool_return(slashvibe_mic_audio_frame_t *frame)
 }
 
 void slashvibe_mic_control_note_uac_underflow(void) {}
+
+void slashvibe_mic_control_note_uac_zero_samples(size_t samples)
+{
+    (void)samples;
+}
 
 void slashvibe_mic_control_note_uac_discontinuity(void) {}
 
@@ -150,4 +161,29 @@ esp_err_t sv_mic_rx_uart_stats(sv_mic_rx_uart_stats_t *out)
 esp_err_t sv_mic_capture_stats(sv_mic_capture_stats_t *out)
 {
     return out ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_INVALID_ARG;
+}
+
+esp_err_t sv_mic_v7_exchange(uint8_t action, uint8_t arg,
+    const slashvibe_mic_exchange_context_t *exchange, sv_mic_v7_reply_t *reply, bool *issued)
+{
+    (void)action; (void)arg; (void)exchange; (void)reply;
+    if (issued) *issued = false;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+esp_err_t sv_mic_v7_play_custom(const sv_ac710_haptic_custom_t *custom,
+    const slashvibe_mic_exchange_context_t *exchange, sv_mic_v7_reply_t *reply, bool *issued)
+{
+    (void)custom;
+    return sv_mic_v7_exchange(SV_AC710_AUX_HAPTIC_PLAY_CUSTOM, 0, exchange, reply, issued);
+}
+
+uint32_t sv_mic_v7_source_generation(void)
+{
+    return 0;
+}
+
+esp_err_t sv_mic_imu_read(sv_mic_imu_snapshot_t *out)
+{
+    (void)out;
+    return ESP_ERR_NOT_SUPPORTED;
 }

@@ -73,13 +73,14 @@ python tools/firmware/build.py --init-git-excludes
 python tools/firmware/build.py
 ```
 
-Run the first command once per checkout. It stores rules for generated files in the local Git excludes. The build command selects Dashboard by default and uses the board settings in [sdkconfig.defaults](sdkconfig.defaults) and the standard [partition layout](partitions.csv). Run `python tools/firmware/build.py --help` for all options.
+Run the first command once per checkout. It stores rules for generated files in the local Git excludes. The default build targets **Dashboard on V7** and uses the board settings in [sdkconfig.defaults](sdkconfig.defaults) and the standard [partition layout](partitions.csv). Run `python tools/firmware/build.py --help` for all options.
 
 The build produces `lvgl_demo_v9.bin` and its `lvgl_demo_v9.elf` symbol file. Fonts, UI resources, and built-in sounds are embedded in the application image. The command reports the output directory, and [version.txt](version.txt) supplies the application version.
 
+- V7 uses `.build/idf-v5.5.4-real-v7`. For V6, run `python tools/firmware/build.py --board v6` to build in `.build/idf-v5.5.4-real-v6`. Each board has its own configuration, ESP32-P4 revision range and pin assignments. [Board profiles and checks](docs/hardware/screen_v7.md)
 - Use `--app recorder` or `--app task_reader` to build an example. Switching applications reuses the build directory, so copy any images you need before rebuilding.
 - Use `--configure-only` to check configuration without compiling.
-- Add `--dirty-owner "local app edits"` when building with intentional local source changes. For an unpacked source archive, use the [direct ESP-IDF build commands](tools/firmware/flash_blank_board.md).
+- Add `--dirty-owner "local app edits"` when building with intentional local source changes. For an unpacked source archive, use the direct ESP-IDF commands for [V7](docs/hardware/screen_v7.md#build-and-verify) or [V6](tools/firmware/flash_blank_board.md).
 
 ### 4. Start developing
 
@@ -158,8 +159,9 @@ Use the arrow keys to move focus and open or close task details. Pass `--capture
 
 ## Install firmware on SlashVibe Screen
 
-Confirm the board, partition layout, and Mac app compatibility before writing firmware. The V6 layout provides two 8128 KiB application slots and stores UI and audio assets in the application image. [Partition layout](partitions.csv)
+Confirm the board, partition layout, and Mac app compatibility before writing firmware. V6 and V7 share two 8128 KiB application slots and store UI and audio assets in the application image. The partition layout alone cannot identify the board. Use an image built for the exact hardware profile. [Partition layout](partitions.csv)
 
+- **V7.** Verify the V7 profile and chip revision before installation. The V7 hardware checks are pending. [V7 board guide](docs/hardware/screen_v7.md)
 - **Provisioned V6 with a matching layout.** Use Mac app-owned OTA. After reboot, confirm the expected application, version and ELF identity, running and configured slots, and `OTA_HEALTH state=valid pending_verify=0`. Keep the activation journal if the result is uncertain. [OTA workflow](docs/development/ota.md)
 - **Blank V6, older partition layout, or two unusable application slots.** Use the standard ESP-IDF ROM flashing workflow. [V6 ROM flashing](docs/development/rom_flash_v6.md)
 
@@ -176,13 +178,13 @@ The complete communication protocol is public. The screen-side code in this repo
 
 ## Verify changes
 
-Run the SDK host checks on macOS or Linux. They require a host C11/C++20 toolchain, CMake, and Python 3, and cover Dashboard commands, recording cues, settings, CDC reconnection and the USB speaker receive ring.
+Run the SDK host checks on macOS or Linux with C11/C++20, AddressSanitizer, UndefinedBehaviorSanitizer, CMake and Python 3. They cover Dashboard commands, recording cues, settings, CDC reconnection, Waiting, USB audio, pairing and V7 controller commands.
 
 ```sh
 sh tools/verify_sdk.sh
 ```
 
-Verify display output, physical inputs, audio, and TX connections on SlashVibe Screen hardware. Enable the board smoke checks with `python tools/firmware/build.py --smoke` and run the tests through the existing CDC connection owner. Record the repository, commit, clean or dirty source state, hardware profile, and installed partition with test results. [Test entry points](tests/README.md) / [SDK release verification](docs/development/sdk_verification.md)
+Verify display output, physical inputs, audio, and TX connections on the matching hardware. For V6 smoke checks, build with `python tools/firmware/build.py --board v6 --smoke` and run the tests through the existing CDC connection owner. Record the repository, commit, clean or dirty source state, hardware profile, and installed partition with test results. [Test entry points](tests/README.md) / [SDK release verification](docs/development/sdk_verification.md)
 
 ## Source index
 
@@ -191,7 +193,7 @@ Verify display output, physical inputs, audio, and TX connections on SlashVibe S
 | Path | Where to look |
 | --- | --- |
 | [CMakeLists.txt](CMakeLists.txt), [main/CMakeLists.txt](main/CMakeLists.txt) | Firmware project definition, application selection, component dependencies, and source registration. |
-| [sdkconfig.defaults](sdkconfig.defaults), [dependencies.lock](dependencies.lock), [partitions.csv](partitions.csv), [version.txt](version.txt) | Board defaults, locked dependencies, flash layout, and firmware version. |
+| [sdkconfig.defaults](sdkconfig.defaults), [sdkconfig.defaults.v6](sdkconfig.defaults.v6), [dependencies.lock](dependencies.lock), [partitions.csv](partitions.csv), [version.txt](version.txt) | V7 defaults, V6 overrides, locked dependencies, flash layout, and firmware version. |
 | [main/main.c](main/main.c), [main/slashvibe_app_runtime.c](main/slashvibe_app_runtime.c) | Boot sequence, service startup, and selected application wiring. |
 | [main/ui/](main/ui/), [main/hostlink/](main/hostlink/), [main/maintenance/](main/maintenance/) | Board-to-UI bindings, CDC transport integration, and device maintenance commands. See also [audio](main/audio/), [settings](main/settings/), and [OTA](main/ota/) bindings. |
 | [apps/include/sv_app.h](apps/include/sv_app.h) | Application descriptor and lifecycle hooks. |

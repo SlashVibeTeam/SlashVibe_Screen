@@ -21,6 +21,8 @@ set(SV_HOSTLINK_RUNTIME_SOURCES
     src/control/runtime/ctl1_cdc.c
     src/control/runtime/ctl1_capture.c
     src/control/runtime/ctl1_mic.c
+    src/control/runtime/ctl1_mode.c
+    src/control/runtime/ctl1_v7.c
     src/control/runtime/ctl1_queries.c
     src/control/runtime/ctl1_settings.c
     src/control/runtime/ctl1_worker.c

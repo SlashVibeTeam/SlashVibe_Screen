@@ -61,6 +61,7 @@ typedef struct {
     uint32_t high_id;
     uint32_t generation;
     const sv_ctl1_worker_t *worker;
+    sv_ctl1_method_fn worker_handle; /* CDC reader only, valid while worker != NULL. */
     sv_ctl1_ticket_t ticket;
     uint32_t timeout_ms;
     char inflight_request[SV_CTL1_JSON_MAX + 1];

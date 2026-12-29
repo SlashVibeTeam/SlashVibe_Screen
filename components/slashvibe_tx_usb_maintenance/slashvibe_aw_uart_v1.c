@@ -39,8 +39,9 @@ static bool payload_length_is_valid(uint8_t channel,
                                     bool ac710_usb)
 {
     if (ac710_usb && channel == SLASHVIBE_AW_UART_CHANNEL_POWER) return false;
-    if (ac710_usb && channel == SLASHVIBE_AW_UART_CHANNEL_SHIPPING)
-        return payload_length == 4u;
+    if (ac710_usb && channel == SLASHVIBE_AW_UART_CHANNEL_SHIPPING) {
+        return SLASHVIBE_TX_USB_SHIPPING_SUPPORTED && payload_length == 4u;
+    }
     if (ac710_usb && channel == SLASHVIBE_AW_UART_CHANNEL_DEBUG_LOG)
         return payload_length == 4u || payload_length == 13u;
     if (ac710_usb && channel == SLASHVIBE_AW_UART_CHANNEL_WIRED_PAIR)
@@ -209,6 +210,12 @@ bool slashvibe_aw_uart_pair_frame_encode(uint16_t sequence,
     const uint8_t payload[SLASHVIBE_AW_UART_PAIR_PAYLOAD_SIZE],
     uint8_t *wire, size_t wire_capacity, size_t *wire_length)
 {
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+    /* V7 TX accepts the legacy format but ignores the range. Reject a nonzero range before START. */
+    if (payload != NULL && payload[1] == 1u && read_u32_le(payload + 4) != 0u) {
+        return false;
+    }
+#endif
     uint8_t decoded[18];
     return frame_encode_with_scratch(SLASHVIBE_AW_UART_CHANNEL_WIRED_PAIR,
         sequence, payload, SLASHVIBE_AW_UART_PAIR_PAYLOAD_SIZE,

@@ -50,7 +50,20 @@ esp_err_t bsp_mic_rx_uart_close(void)
 int bsp_mic_rx_uart_read(uint8_t *bytes, size_t capacity, uint32_t timeout_ms)
 {
     if(!owned || !bytes) return -1;
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+    /* IDF repeats the timeout for each chunk. Only the first byte may wait. */
+    if (!capacity) {
+        return 0;
+    }
+    int first = uart_read_bytes(CONFIG_SLASHVIBE_AW_UART_NUM, bytes, 1, pdMS_TO_TICKS(timeout_ms));
+    if (first <= 0 || capacity == 1) {
+        return first;
+    }
+    int rest = uart_read_bytes(CONFIG_SLASHVIBE_AW_UART_NUM, bytes + 1, capacity - 1, 0);
+    return rest < 0 ? rest : first + rest;
+#else
     return uart_read_bytes(CONFIG_SLASHVIBE_AW_UART_NUM, bytes, capacity, pdMS_TO_TICKS(timeout_ms));
+#endif
 }
 
 int bsp_mic_rx_uart_write_fifo(const uint8_t *bytes, size_t length)

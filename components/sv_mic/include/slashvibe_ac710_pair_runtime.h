@@ -45,7 +45,7 @@ typedef struct {
     uint8_t bridge_error;
     uint32_t queue_drops;
     uint32_t elapsed_ms;
-    uint32_t requested_hall_range_mv; /* Normalized request, not a readback of TX thresholds. */
+    uint32_t requested_hall_range_mv; /* Requested V6 range in mV. Always zero on V7. */
     esp_err_t result;
 } slashvibe_ac710_pair_runtime_status_t;
 
@@ -53,7 +53,8 @@ typedef struct {
 esp_err_t slashvibe_ac710_pair_runtime_init(void);
 /* Explicit request; one transaction, at most 30 s including USB enumeration. */
 esp_err_t slashvibe_ac710_pair_runtime_start(void);
-/* Zero uses 15 mV; custom range is 1..3290 mV. TX calibrates the closed position. */
+/* Shares the asynchronous start path. V6 accepts 1..3290 mV and defaults to 15 mV.
+ * V7 rejects nonzero values before enqueueing. COMPLETE confirms pairing on both peers. */
 esp_err_t slashvibe_ac710_pair_runtime_start_with_hall_range(uint32_t hall_range_mv);
 void slashvibe_ac710_pair_runtime_get_status(slashvibe_ac710_pair_runtime_status_t *status);
 

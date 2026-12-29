@@ -6,7 +6,8 @@ This component includes JL RX control messages, encoding and decoding of AC710 b
 
 | Work | The code attribution |
 | --- | --- |
-| Change the RX UART pin, baud rate, I²S RX port and initialization | [V6 BSP options](../bsp/Kconfig) and [native ports](../bsp/include/bsp/mic_rx.h) |
+| Check RX UART pins, baud rate and I²S inputs | [BSP options](../bsp/Kconfig), [V7 pinout](../../docs/hardware/screen_v7.md) and [native ports](../bsp/include/bsp/mic_rx.h) |
+| Handle V7 IMU and haptic transactions | [AUX state machine](sv_ac710_aux.c) and [V7 link](../sv_mic/src/device/v7_link.c) |
 | Process JL frames, payloads, or audio sampling formats. | The codec corresponding to this directory |
 | Start receiving tasks, manage audio frames, save TX the latest samples | [Microphone device components](../sv_mic/CMakeLists.txt) |
 | Read power, Hall, and volume from the application or communication code | [Public API](../sv_mic/include/sv_mic/) |

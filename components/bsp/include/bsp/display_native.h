@@ -94,6 +94,9 @@ esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_hand
 esp_err_t bsp_display_new_with_handles(const bsp_display_config_t *config, bsp_lcd_handles_t *handles);
 /* Observe the normal display instance without borrowing diagnostic handles. */
 esp_lcd_panel_handle_t bsp_display_get_panel_handle(void);
+/* Any task may read the static profile without blocking. It lives for the entire application. */
+const bsp_display_config_t *bsp_display_boe_3_97_profile(void);
+/* Keep the existing entry point for V6 applications. */
 const bsp_display_config_t *bsp_display_v6_profile(void);
 /* Start layer serial binding; the same entry can be retried, and the panel binding does not change after creation. */
 esp_err_t bsp_display_set_diag_callback(void (*callback)(const char *));
