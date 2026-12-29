@@ -18,15 +18,21 @@ extern "C" {
 
 typedef struct {
     uint16_t sequence; /* Zero requests a P4-assigned wire sequence before transmission. */
-    uint8_t payload[SLASHVIBE_AW_UART_PAYLOAD_SIZE];
+    uint16_t payload_length;
+    uint8_t payload[SLASHVIBE_AW_UART_CONTROL_MAX_PAYLOAD];
 } slashvibe_tx_usb_control_frame_t;
 
 /* Check only reserved channel 1 formats. TX firmware interprets other opcodes. */
-static inline bool slashvibe_tx_usb_control_valid(const uint8_t payload[4])
+static inline bool slashvibe_tx_usb_control_valid(const slashvibe_tx_usb_control_frame_t *request)
 {
-    return payload && payload[0] != SLASHVIBE_TX_USB_PING_REPLY &&
+    if (!request || !request->payload_length || request->payload_length > sizeof(request->payload)) {
+        return false;
+    }
+    const uint8_t *payload = request->payload;
+    return payload[0] != SLASHVIBE_TX_USB_PING_REPLY &&
            (payload[0] != SLASHVIBE_TX_USB_PING_REQUEST ||
-            (payload[2] == SLASHVIBE_TX_USB_PING_MAGIC_0 &&
+            (request->payload_length == SLASHVIBE_AW_UART_PAYLOAD_SIZE &&
+             payload[2] == SLASHVIBE_TX_USB_PING_MAGIC_0 &&
              payload[3] == SLASHVIBE_TX_USB_PING_MAGIC_1));
 }
 

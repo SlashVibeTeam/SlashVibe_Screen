@@ -20,6 +20,9 @@ bool sv_ctl1_tx_is_query(sv_ctl1_method_fn handle);
 bool sv_ctl1_tx_allows_imu_events(sv_ctl1_method_fn handle);
 
 typedef const char *sv_ctl1_tx_handler_t(const sv_ctl1_device_t *, sv_ctl1_value_t, char *, size_t);
+/* The CDC reader sets the total budget before queueing, using the method default if omitted. */
+bool sv_ctl1_tx_usb_timeout(sv_ctl1_value_t args, uint32_t *timeout_ms);
+sv_ctl1_tx_handler_t sv_ctl1_tx_usb_capabilities;
 sv_ctl1_tx_handler_t sv_ctl1_tx_usb_exchange;
 sv_ctl1_tx_handler_t sv_ctl1_tx_cursor_read;
 sv_ctl1_tx_handler_t sv_ctl1_tx_ping;

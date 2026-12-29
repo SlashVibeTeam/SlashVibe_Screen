@@ -6,6 +6,7 @@
 
 /* Maximum bytes in one CTL1 request, response or event, without HDLC overhead. */
 enum { SV_CTL1_JSON_MAX = 1024 };
+enum { SV_CTL1_JSON_STRING_MAX = 64 };
 
 typedef struct {
     const char *text;

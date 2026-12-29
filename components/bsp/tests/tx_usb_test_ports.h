@@ -73,13 +73,14 @@ static bool xQueueReceive(QueueHandle_t q, void *item, unsigned wait)
 
 typedef struct {
     uint8_t *data;
-    size_t used;
+    size_t used, capacity;
 } StaticStreamBuffer_t, *StreamBufferHandle_t;
-#define xStreamBufferCreateStatic(n, step, buf, stream) (((stream)->data = (buf)), (stream))
+#define xStreamBufferCreateStatic(n, step, buf, stream) \
+    ((*(stream) = (StaticStreamBuffer_t){.data = (buf), .capacity = (n)}), (stream))
 #define xStreamBufferReset(stream) ((stream)->used = 0)
 static size_t xStreamBufferSend(StreamBufferHandle_t stream, const void *p, size_t n, unsigned wait)
 {
-    assert(!wait && n + stream->used <= 64);
+    assert(!wait && n + stream->used <= stream->capacity);
     memcpy(stream->data + stream->used, p, n);
     stream->used += n;
     return n;
@@ -87,10 +88,11 @@ static size_t xStreamBufferSend(StreamBufferHandle_t stream, const void *p, size
 
 static size_t xStreamBufferReceive(StreamBufferHandle_t stream, void *p, size_t n, unsigned wait)
 {
-    size_t used = stream->used;
-    assert(!wait && used <= n);
+    const size_t used = stream->used < n ? stream->used : n;
+    assert(!wait);
     memcpy(p, stream->data, used);
-    stream->used = 0;
+    stream->used -= used;
+    memmove(stream->data, stream->data + used, stream->used);
     return used;
 }
 

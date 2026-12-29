@@ -1,6 +1,6 @@
 # Screen V6 and V7 cross-device protocol
 
-This reference covers the normal Screen application at source revision `46281ff91e21eb594a6b9f06f42f012692e93140` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
+This reference covers the normal Screen application at source revision `9f475e298d219278a9afdea5f434edd5e5210742` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
 
 ## Transport topology
 
@@ -146,33 +146,62 @@ Increment nonzero IDs across targets and methods within the connection. Replies 
 | `diag.firmware.read` | Version, ESP-IDF and ELF SHA-256 |
 | `maint.ota.inspect` | `app`, `version`, `running`, `configured`, `health`, `pending_verify`, `recovered`, `last_invalid` |
 | `TX/status.battery.read` / `status.hall.read` | Battery or V6 Hall status from the RX link. Battery updates can arrive as `status.battery.changed` |
+| `TX/usb.control.capabilities` | Read the channel 1 formats, size limits, timeouts and current TX handshake status from Screen. |
 | `TX/usb.control.exchange` | Send one channel 1 control request to a docked TX and receive its matching reply. [Frame formats](#docked-tx-usb-control-exchange) |
 
 The firmware bounds display mode changes at 1500 ms and settings writes at 3000 ms. [Registered queries](../../components/sv_hostlink/src/control/runtime/ctl1_queries.c)
 
 ### Docked TX USB control exchange
 
-Use the existing Screen CDC connection. After `sys.protocol.hello`, check for `TX/usb.control.exchange` in `sys.protocol.list`. Dock TX and confirm `state=READY usb_now=1 protocol=1` with `SVDBG:TXUSB STATUS` on address 4. The first exchange can start the USB host and return `unavailable` while the handshake completes.
+Use the existing Screen CDC connection. After `sys.protocol.hello` on address 2, look up `TX/usb.control.capabilities` and `TX/usb.control.exchange` in `sys.protocol.list`. Screen advertises both methods when TX USB maintenance, AC710 USB compatibility and GPIO26/27 wiring confirmation are enabled. Wireless AUX, Hall sensing and shipping mode have separate capability flags. Neither method takes a board argument. Check `board` for device identification and OTA. [BSP capabilities](../../components/bsp/Kconfig) · [TX handlers](../../components/sv_hostlink/src/control/runtime/ctl1_tx_commands.c)
 
-Screen advertises this method when TX USB maintenance, AC710 USB compatibility and GPIO26/27 wiring confirmation are enabled. Wireless AUX, Hall sensing and shipping mode have separate capability flags. Identify the board for firmware updates. The exchange itself takes no board argument. [BSP capabilities](../../components/bsp/Kconfig) · [TX handlers](../../components/sv_hostlink/src/control/runtime/ctl1_tx_commands.c)
+#### Discover capabilities and connect
 
-Send one address 2 request with the next available ID. The example shows a PING followed by the TX reply.
+Send an empty argument object to read the bridge limits and handshake status. This query neither starts the USB host nor sends a command to TX. Use a new CTL1 ID for each refresh. Each example below shows a request followed by its reply.
 
 ```jsonl
-{"id":10,"target":"TX","method":"usb.control.exchange","args":{"wire_hex":"040101040204091e2aa55a52ade5e100"}}
-{"id":10,"target":"TX","method":"usb.control.exchange","ok":{"wire_hex":"040101030204091f2aa55aee02f9c600"}}
+{"id":10,"target":"TX","method":"usb.control.capabilities","args":{}}
+{"id":10,"target":"TX","method":"usb.control.capabilities","ok":{"version":2,"channel":1,"max_request_bytes":32,"max_reply_bytes":32,"max_wire_request_bytes":32,"max_wire_reply_bytes":44,"min_timeout_ms":100,"default_timeout_ms":1000,"max_timeout_ms":3000,"variable_length":true,"connected":true}}
 ```
 
-Choose one argument. Hexadecimal digits are case-insensitive. Omit spaces and the `0x` prefix.
+- Bridge version 2 supports variable-length payloads. The inner TX USB frame remains version 1. `connected=true` means the current maintenance handshake has completed. TX firmware determines which commands it supports.
+- Dock TX and issue `SVDBG:TXUSB STATUS` on address 4 to start the USB host. Wait for `state=READY usb_now=1 protocol=1`. The first valid exchange can also start the host and return `unavailable` while the handshake completes.
+- If an older Screen lists only `exchange`, use fixed 4 B requests and replies. Older controllers may respond only to PING. Probe read-only commands first. A timeout leaves command support and execution uncertain.
 
-- `wire_hex` contains 32 hex digits for one complete 16 B COBS record, including CRC32C and the trailing `00`. Screen checks version 1, channel 1, a nonzero sequence and a 4 B payload. TX assigns its own PONG sequence, 3 in this example, even though the request used 4. Screen matches `1E token A5 5A` to `1F token A5 5A` by token, preserves the reply sequence and keeps this exchange separate from the heartbeat.
-- With `"args":{"hex":"1e2aa55a"}`, Screen assigns the sequence and returns only the payload in `"ok":{"hex":"1f2aa55a"}`. The host cannot send PONG. Use the existing maintenance operations for OTA, pairing, logs and shipping mode.
+#### Request and reply formats
 
-One exchange can be outstanding. Its 1000 ms budget includes queueing, transmission and reply time. Maintenance contention returns `busy`, and malformed input returns `invalid_argument`. Same-ID retries use the CTL1 cache. Screen never resends an unanswered request automatically. A timeout or disconnect can produce `timeout`, `unavailable` or `outcome_unknown`. Check actual device state before repeating a potentially applied action. Replies from a previous connection are discarded.
+Prefer `hex` for payloads. Screen assigns the TX USB sequence and handles framing. This device information query sends 4 B and receives 15 B. [V7 TX 1.1.0.131 maintenance protocol](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/blob/958e8ba5dae729dd1404e5376846bc49eca44a64/docs/development/V7_TX_USB%E7%BB%B4%E6%8A%A4%E5%8D%8F%E8%AE%AE.md)
 
-The verified [V6 TX](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/tree/cdb25ebde2e00b2badb0a3228e8c755852486bd2) and [V7 TX](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/tree/3c4a38ecee6608c11c8daeea8831d4e1efc77a98) revisions handle only PING on USB channel 1. LED, IMU and haptic commands travel through RX. Other 4 B commands require support in TX firmware. For those extensions Screen accepts a channel 1 reply with the same sequence and reserves `1E` and `1F` for the handshake. After each TX enumeration the first extension sequence may be any nonzero u16. Advance by 1–32767 modulo 65536 and skip zero. The short format shares this sequence, so keep one format per enumeration. An `ok` reply confirms receipt of a matching frame. Interpret the result according to the command.
+```jsonl
+{"id":11,"target":"TX","method":"usb.control.exchange","args":{"hex":"18010000","timeout_ms":1000}}
+{"id":11,"target":"TX","method":"usb.control.exchange","ok":{"hex":"190141433731305458008300010107"}}
+```
 
-Run the [CTL1 checks](../../components/sv_hostlink/tests/run_v7_ctl1.py) and [USB worker checks](../../components/bsp/tests/run_tx_usb_worker.py) offline. Verify physical POGO exchanges and hot plugging on both boards.
+Use `wire_hex` for complete frames. Screen checks COBS encoding, version 1, channel 1, a nonzero sequence, the declared length and CRC32C. It preserves the request sequence and returns the actual TX reply sequence. Here PING uses sequence 4 and PONG uses sequence 3.
+
+```jsonl
+{"id":12,"target":"TX","method":"usb.control.exchange","args":{"wire_hex":"040101040204091e2aa55a52ade5e100"}}
+{"id":12,"target":"TX","method":"usb.control.exchange","ok":{"wire_hex":"040101030204091f2aa55aee02f9c600"}}
+```
+
+| Choose one format | Host to Screen | Screen to host |
+| --- | --- | --- |
+| `hex` | 1–32 B channel 1 payload | 1–32 B reply payload |
+| `wire_hex` | One 13–32 B frame with a 1–20 B payload | One 13–44 B frame with a 1–32 B payload |
+
+Use two hexadecimal digits per byte, in either case, without spaces or a `0x` prefix. Each CTL1 request string is limited to 64 characters. Framing adds 12 B at these sizes, including a single trailing `00` delimiter. Screen returns exactly the received bytes without padding or truncation.
+
+The optional integer `timeout_ms` ranges from 100 to 3000 and defaults to 1000. The budget includes queueing, transmission and waiting for the reply. Allow additional time on the host for CDC delivery and scheduling.
+
+#### Matching and extension rules
+
+- Only one exchange may be outstanding. Reserve opcodes `1E` and `1F` for the 4 B handshake. Screen matches `1E token A5 5A` to `1F token A5 5A` by token. TX assigns the PONG sequence. The host cannot send PONG. Passthrough PING does not replace the maintenance heartbeat.
+- TX and the caller can define other opcodes without registering them on Screen. The reply must echo the request sequence. Check the opcode, group, transaction ID, length and command result at the caller. After each TX enumeration, the first extension sequence may be any nonzero u16. Advance by 1–32767 modulo 65536 and skip zero. Both formats share the extension sequence, so use one format per enumeration. OTA, pairing, logs and shipping mode retain their dedicated commands.
+- TX 1.1.0.131 accepts 4 B requests. For `18 group 00 00`, the reply is `19 group data`. Groups `01`–`05` return 15, 6, 12, 9 and 18 B respectively. A 2 B header alone means data is unavailable. For joystick calibration (`1C`/`1D`), the caller tracks the transaction and sample acknowledgments. Use a fresh CTL1 ID for each poll while keeping the same TX transaction ID.
+- An `ok` reply confirms receipt of a matching frame. Verify the final effect of system actions (`1A`/`1B`) separately. Confirm the target and obtain user confirmation through a trusted interface before clearing a binding or restoring factory settings. If TX restarts immediately, Screen can still deliver a complete reply received before disconnect to the original host connection. Disconnection alone leaves the result unknown.
+- Maintenance contention returns `busy`. Invalid arguments return `invalid_argument`. Oversized request strings cause a frame-level rejection. Repeating the same request ID uses the CTL1 cache. Screen pauses IMU events while waiting and does not automatically resend an unanswered request. After `outcome_unknown` or a lost reply, check the actual state before retrying any non-PING command that may have reached TX.
+
+Run the [CTL1 checks](../../components/sv_hostlink/tests/run_v7_ctl1.py), [codec and session checks](../../components/sv_mic/tests/run_v7.py) and [USB worker checks](../../components/bsp/tests/run_tx_usb_worker.py) offline. Verify variable-length POGO exchanges and hot plugging on both boards.
 
 ### V7 RX audio diagnostics
 
@@ -417,7 +446,7 @@ The RX UART operates at 1,000,000 baud, 8N1. Each board selects its AC710-compat
 
 | Channel | P4 ↔ RX UART | P4 ↔ TX USB CDC |
 | --- | --- | --- |
-| 1 | 4 B control | 4 B maintenance control, including PING and [CTL1 exchanges](#docked-tx-usb-control-exchange) |
+| 1 | 4 B control | [Control exchanges](#docked-tx-usb-control-exchange) with 1–32 B payloads. PING and PONG are each 4 B. |
 | 2 | 1–197 B OTA payload | Up to 197 B outbound, up to 13 B status inbound |
 | 3 | 4 B battery and status | Battery uses the RX path |
 | 4 | 8 B wired pairing | 8 B wired pairing |

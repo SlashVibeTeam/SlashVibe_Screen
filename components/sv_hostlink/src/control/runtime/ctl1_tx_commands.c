@@ -271,6 +271,48 @@ bool sv_ctl1_tx_allows_imu_events(sv_ctl1_method_fn handle)
 #endif
 
 #if SV_CTL1_TX_USB_ENABLED
+/* The CTL1 string limit applies to the whole hex string, including any framing bytes. */
+enum { USB_WIRE_REQUEST_MAX = SV_CTL1_JSON_STRING_MAX / 2 };
+_Static_assert(SLASHVIBE_AW_UART_CONTROL_MAX_PAYLOAD * 2 <= SV_CTL1_JSON_STRING_MAX,
+               "CH1 payload must fit a CTL1 hex string");
+
+bool sv_ctl1_tx_usb_timeout(sv_ctl1_value_t args, uint32_t *timeout_ms)
+{
+    const sv_ctl1_value_t field = sv_ctl1_json_member(args, "timeout_ms");
+    if (!field.size) {
+        return true;
+    }
+    uint32_t value;
+    if (!sv_ctl1_json_uint(field, &value) ||
+        value < BSP_MIC_TX_USB_CONTROL_MIN_TIMEOUT_MS ||
+        value > BSP_MIC_TX_USB_CONTROL_MAX_TIMEOUT_MS) {
+        return false;
+    }
+    *timeout_ms = value;
+    return true;
+}
+
+const char *sv_ctl1_tx_usb_capabilities(const sv_ctl1_device_t *device, sv_ctl1_value_t args,
+                                        char *out, size_t size)
+{
+    (void)device;
+    if (sv_ctl1_json_count(args)) {
+        return "invalid_argument";
+    }
+    /* Report P4 bridge capabilities. The host checks TX command support separately. */
+    int n = snprintf(out, size,
+        "{\"version\":2,\"channel\":%u,\"max_request_bytes\":%u,\"max_reply_bytes\":%u,"
+        "\"max_wire_request_bytes\":%u,\"max_wire_reply_bytes\":%u,"
+        "\"min_timeout_ms\":%u,\"default_timeout_ms\":%u,\"max_timeout_ms\":%u,"
+        "\"variable_length\":true,\"connected\":%s}",
+        SLASHVIBE_AW_UART_CHANNEL_CONTROL, SLASHVIBE_AW_UART_CONTROL_MAX_PAYLOAD,
+        SLASHVIBE_AW_UART_CONTROL_MAX_PAYLOAD, (unsigned)USB_WIRE_REQUEST_MAX,
+        SLASHVIBE_AW_UART_CONTROL_MAX_WIRE, (unsigned)BSP_MIC_TX_USB_CONTROL_MIN_TIMEOUT_MS,
+        (unsigned)BSP_MIC_TX_USB_CONTROL_TIMEOUT_MS, (unsigned)BSP_MIC_TX_USB_CONTROL_MAX_TIMEOUT_MS,
+        bsp_mic_tx_usb_control_connected() ? "true" : "false");
+    return n >= 0 && (size_t)n < size ? NULL : "too_large";
+}
+
 static int hex_digit(char c)
 {
     if (c >= '0' && c <= '9') {
@@ -285,63 +327,72 @@ static int hex_digit(char c)
     return -1;
 }
 
-static bool parse_hex(sv_ctl1_value_t hex, uint8_t *bytes, size_t length)
+static size_t parse_hex(sv_ctl1_value_t hex, uint8_t *bytes, size_t capacity)
 {
-    if (hex.size != 2 * length + 2 || hex.text[0] != '"' || hex.text[hex.size - 1] != '"') {
-        return false;
+    if (hex.size < 4 || hex.size % 2 || hex.text[0] != '"' || hex.text[hex.size - 1] != '"') {
+        return 0;
+    }
+    const size_t length = (hex.size - 2) / 2;
+    if (length > capacity) {
+        return 0;
     }
     for (size_t i = 0; i < length; ++i) {
         int hi = hex_digit(hex.text[2 * i + 1]);
         int lo = hex_digit(hex.text[2 * i + 2]);
         if (hi < 0 || lo < 0) {
-            return false;
+            return 0;
         }
         bytes[i] = (uint8_t)((hi << 4) | lo);
     }
-    return true;
+    return length;
 }
 
 static void copy_control_frame(const slashvibe_aw_uart_frame_t *frame, void *context)
 {
     slashvibe_tx_usb_control_frame_t *request = context;
     if (frame->channel == SLASHVIBE_AW_UART_CHANNEL_CONTROL &&
-        frame->payload_length == sizeof(request->payload)) {
+        frame->payload_length <= sizeof(request->payload)) {
         request->sequence = frame->sequence;
-        memcpy(request->payload, frame->payload, sizeof(request->payload));
+        request->payload_length = frame->payload_length;
+        memcpy(request->payload, frame->payload, frame->payload_length);
     }
 }
 
 static bool parse_usb_control(sv_ctl1_value_t args, slashvibe_tx_usb_control_frame_t *request)
 {
-    if (sv_ctl1_json_count(args) != 1) {
+    const bool has_timeout = sv_ctl1_json_member(args, "timeout_ms").size != 0;
+    if (sv_ctl1_json_count(args) != (has_timeout ? 2u : 1u)) {
         return false;
     }
     const sv_ctl1_value_t hex = sv_ctl1_json_member(args, "hex");
     if (hex.size) {
-        return parse_hex(hex, request->payload, sizeof(request->payload)) &&
-               slashvibe_tx_usb_control_valid(request->payload);
+        request->payload_length = (uint16_t)parse_hex(hex, request->payload, sizeof(request->payload));
+        return slashvibe_tx_usb_control_valid(request);
     }
-    /* Channel 1 carries a single 16-byte record. Use the device codec to validate
-     * the version, sequence and CRC32C. */
-    uint8_t wire[SLASHVIBE_AW_UART_MAX_WIRE];
-    if (!parse_hex(sv_ctl1_json_member(args, "wire_hex"), wire, sizeof(wire))) {
+    /* Require one complete frame with a single trailing delimiter, even if the parser can resync. */
+    uint8_t wire[USB_WIRE_REQUEST_MAX];
+    size_t length = parse_hex(sv_ctl1_json_member(args, "wire_hex"), wire, sizeof(wire));
+    if (!length || wire[length - 1] || memchr(wire, 0, length - 1)) {
         return false;
     }
     slashvibe_aw_uart_parser_t parser;
     slashvibe_aw_uart_parser_init_ac710_usb(&parser);
-    slashvibe_aw_uart_parser_feed(&parser, wire, sizeof(wire), copy_control_frame, request);
-    return request->sequence && slashvibe_tx_usb_control_valid(request->payload);
+    slashvibe_aw_uart_parser_feed(&parser, wire, length, copy_control_frame, request);
+    return request->sequence && slashvibe_tx_usb_control_valid(request);
 }
 
 static const char *format_usb_control(const slashvibe_tx_usb_control_frame_t *reply,
                                       bool framed, char *out, size_t size)
 {
     const uint8_t *bytes = reply->payload;
-    size_t length = sizeof(reply->payload);
-    uint8_t wire[SLASHVIBE_AW_UART_MAX_WIRE];
+    size_t length = reply->payload_length;
+    if (!reply->sequence || !length || length > sizeof(reply->payload)) {
+        return "invalid_response";
+    }
+    uint8_t wire[SLASHVIBE_AW_UART_CONTROL_MAX_WIRE];
     if (framed) {
-        if (!slashvibe_aw_uart_frame_encode(SLASHVIBE_AW_UART_CHANNEL_CONTROL, reply->sequence,
-                reply->payload, sizeof(reply->payload), wire, sizeof(wire), &length)) {
+        if (!slashvibe_aw_uart_control_frame_encode(reply->sequence, reply->payload,
+                reply->payload_length, wire, sizeof(wire), &length)) {
             return "invalid_response";
         }
         bytes = wire;

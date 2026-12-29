@@ -200,6 +200,7 @@ static const sv_ctl1_method_t methods[] = {
 #endif
 #endif
 #if SV_CTL1_TX_USB_ENABLED
+    {"TX", "usb.control.capabilities", sv_ctl1_tx_usb_capabilities, 0},
     {"TX", "usb.control.exchange", sv_ctl1_tx_usb_exchange, BSP_MIC_TX_USB_CONTROL_TIMEOUT_MS},
 #endif
 };
