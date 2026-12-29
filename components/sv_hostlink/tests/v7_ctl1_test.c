@@ -1,12 +1,15 @@
 /* Exercise the production CDC entry point, method table, JSON parser, session
  * cache, single worker and event sender offline. */
-#include "ctl1_v7.h"
-#include "ctl1_mode.h"
+#include "ctl1_tx_commands.h"
+#include "ctl1_imu_events.h"
+#include "ctl1_streaming_session.h"
 #include "hostlink/ctl1_cdc.h"
+#include "hostlink/ctl1_mic.h"
 #include "hostlink/ctl1_queries.h"
 #include "hostlink/ctl1_worker.h"
 #include "hostlink/usb_frame_tx.h"
 #include "bsp/board_led.h"
+#include "bsp/mic_tx_usb.h"
 #include "bsp/pogo_power.h"
 #include "slashvibe_ac710_pair_runtime.h"
 #include "slashvibe_action_input_port.h"
@@ -26,25 +29,37 @@
 #include <stdio.h>
 #include <string.h>
 
-static uint32_t s_now, s_generation;
-static unsigned s_sent, s_attempts, s_calls, s_reads;
+#define TEST_USB_CONTROL_ENABLED \
+    (CONFIG_SLASHVIBE_TX_USB_MAINTENANCE_ENABLE && CONFIG_SLASHVIBE_TX_USB_AC710_COMPAT && \
+     CONFIG_SLASHVIBE_TX_USB_GPIO26_27_CONFIRMED)
+
+static uint32_t s_now, s_generation, s_mode;
+static unsigned s_sent, s_attempts;
 static char s_last[SV_CTL1_JSON_MAX + 1];
-static esp_err_t s_writer, s_transport, s_sample_status;
+static esp_err_t s_writer;
+static sv_mic_tx_battery_t s_battery;
+static bool s_legacy_busy, s_pairing, s_updating;
+#if SV_CTL1_TX_CONTROL_ENABLED || TEST_USB_CONTROL_ENABLED
+static esp_err_t s_transport;
+static bool s_issued, s_disconnect;
+#endif
+#if SV_CTL1_TX_CONTROL_ENABLED
+static unsigned s_calls, s_reads;
+static esp_err_t s_sample_status;
 static uint8_t s_action, s_arg;
 static sv_ac710_haptic_custom_t s_custom;
-static sv_mic_v7_reply_t s_result;
+static sv_mic_tx_reply_t s_result;
 static sv_mic_imu_snapshot_t s_sample;
-static sv_mic_tx_battery_t s_battery;
-static bool s_legacy_busy;
-static bool s_issued, s_pairing, s_updating, s_disconnect, s_expire, s_late;
-static uint32_t s_source = 1, s_mode;
-static bool s_simulate;
+static bool s_expire, s_late;
+static uint32_t s_source = 1;
+static bool s_simulate, s_drop_open_ack;
 static uint8_t s_imu_state, s_motor_state, s_calibration;
 static unsigned s_op_count[256];
 static bool s_timeline;
 static void timeline_tick(void);
 static void timeline_frame(void);
-uint32_t sv_mic_v7_source_generation(void) { return s_source; }
+uint32_t sv_mic_tx_source_generation(void) { return s_source; }
+#endif
 static uint32_t display_session(void) { return s_mode; }
 
 int64_t esp_timer_get_time(void) { return (int64_t)s_now * 1000; }
@@ -59,11 +74,14 @@ uint32_t usb_cdc_runtime_connection_generation(void) { return s_generation; }
 bool usb_ota_session_runtime_is_active(void) { return s_updating; }
 bool slashvibe_rx_uart_ota_bridge_is_active(void) { return false; }
 bool slashvibe_tx_usb_ota_bridge_is_active(void) { return false; }
-static bool settings_active(void) { return s_legacy_busy || sv_ctl1_tx_active(); }
+static bool controller_command_active(void)
+{
+    return s_legacy_busy || sv_ctl1_tx_command_active();
+}
 const sv_hostlink_maintenance_platform_t *sv_hostlink_maintenance_platform(void)
 {
     static const sv_hostlink_maintenance_platform_t platform = {
-        .settings_command_active = settings_active,
+        .controller_command_active = controller_command_active,
     };
     return &platform;
 }
@@ -85,18 +103,58 @@ esp_err_t sv_usb_frame_write_bound(uint8_t address, const void *body, size_t siz
         memcpy(s_last, body, size);
         s_last[size] = 0;
         ++s_sent;
+#if SV_CTL1_TX_CONTROL_ENABLED
         if (s_timeline) {
             timeline_frame();
         }
+#endif
     }
     return s_writer;
 }
 
+#if TEST_USB_CONTROL_ENABLED
+static unsigned s_usb_init_calls, s_usb_calls;
+static esp_err_t s_usb_init_status;
+static slashvibe_tx_usb_control_frame_t s_usb_request, s_usb_reply;
+
+esp_err_t slashvibe_tx_usb_runtime_init(void)
+{
+    assert(sv_ctl1_tx_command_active());
+    ++s_usb_init_calls;
+    return s_usb_init_status;
+}
+
+esp_err_t bsp_mic_tx_usb_control_exchange(const slashvibe_tx_usb_control_frame_t *request,
+    uint32_t deadline_ms, uint32_t generation, bool (*is_current)(uint32_t),
+    slashvibe_tx_usb_control_frame_t *reply, bool *issued)
+{
+    sv_ctl1_ticket_t ticket;
+    uint32_t deadline;
+    assert(sv_ctl1_worker_ticket(&ticket, &deadline));
+    assert(deadline == deadline_ms && deadline_ms == ticket.started_ms + 1000);
+    assert(generation == s_generation && is_current(generation) && !is_current(generation + 1));
+    ++s_usb_calls;
+    s_usb_request = *request;
+    *issued = s_issued;
+    if (s_disconnect) {
+        ++s_generation;
+        assert(!is_current(generation) && !is_current(s_generation));
+        usb_ctl1_reset();
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_transport == ESP_OK) {
+        *reply = s_usb_reply;
+    }
+    return s_transport;
+}
+#endif
+
+#if SV_CTL1_TX_CONTROL_ENABLED
 static esp_err_t record_exchange(uint8_t action, uint8_t arg,
                                  const slashvibe_mic_exchange_context_t *exchange,
-                                 sv_mic_v7_reply_t *reply, bool *issued)
+                                 sv_mic_tx_reply_t *reply, bool *issued)
 {
-    assert(sv_ctl1_tx_active());
+    assert(sv_ctl1_tx_command_active());
     assert(exchange->connection_generation == s_generation && exchange->is_current(s_generation));
     assert(!exchange->is_current(s_generation + 1));
     sv_ctl1_ticket_t ticket;
@@ -105,7 +163,7 @@ static esp_err_t record_exchange(uint8_t action, uint8_t arg,
         assert(exchange->deadline_ms == ticket.started_ms + SV_CTL1_TX_BUDGET_MS);
         assert(exchange->deadline_ms == deadline && s_now - ticket.started_ms < SV_CTL1_TX_BUDGET_MS);
     } else {
-        assert(s_simulate && sv_ctl1_mode_pending());
+        assert(s_simulate && sv_ctl1_streaming_cleanup_pending());
     }
     ++s_calls;
     s_action = action;
@@ -114,11 +172,27 @@ static esp_err_t record_exchange(uint8_t action, uint8_t arg,
     *reply = s_result;
     if (s_simulate) {
         ++s_op_count[action];
-        *reply = (sv_mic_v7_reply_t){0};
+        *reply = (sv_mic_tx_reply_t){0};
         switch (action) {
         case 0x20: reply->value = s_imu_state; break;
-        case 0x21: reply->value = 1; s_imu_state = 17; break;
-        case 0x22: assert(s_calibration >= 100); s_imu_state = 16; break;
+        case SV_AC710_AUX_IMU_OPEN_STREAM:
+            if (s_imu_state != 18) {
+                reply->value = 1;
+                s_imu_state = 17;
+            }
+            if (s_drop_open_ack) {
+                *issued = true;
+                return ESP_ERR_TIMEOUT;
+            }
+            s_sample.streaming = true;
+            s_sample.stream_generation = s_generation;
+            break;
+        case SV_AC710_AUX_IMU_CLOSE_STREAM:
+            assert(s_calibration >= 100);
+            s_imu_state = 16;
+            s_sample.streaming = false;
+            s_sample.stamp.freshness = SV_MIC_NO_SAMPLE;
+            break;
         case 0x26: reply->value = s_calibration; break;
         case 0x30: reply->value = s_motor_state; break;
         case 0x31: reply->value = 1; s_motor_state = 18; break;
@@ -147,17 +221,17 @@ static esp_err_t record_exchange(uint8_t action, uint8_t arg,
     return s_transport;
 }
 
-esp_err_t sv_mic_v7_exchange(uint8_t action, uint8_t arg,
+esp_err_t sv_mic_tx_exchange(uint8_t action, uint8_t arg,
                              const slashvibe_mic_exchange_context_t *exchange,
-                             sv_mic_v7_reply_t *reply, bool *issued)
+                             sv_mic_tx_reply_t *reply, bool *issued)
 {
     assert(action != SV_AC710_AUX_HAPTIC_PLAY_CUSTOM);
     return record_exchange(action, arg, exchange, reply, issued);
 }
 
-esp_err_t sv_mic_v7_play_custom(const sv_ac710_haptic_custom_t *custom,
+esp_err_t sv_mic_tx_play_custom(const sv_ac710_haptic_custom_t *custom,
                                 const slashvibe_mic_exchange_context_t *exchange,
-                                sv_mic_v7_reply_t *reply, bool *issued)
+                                sv_mic_tx_reply_t *reply, bool *issued)
 {
     assert(sv_ac710_haptic_custom_valid(custom));
     s_custom = *custom;
@@ -171,6 +245,7 @@ esp_err_t sv_mic_imu_read(sv_mic_imu_snapshot_t *out)
     out->source = s_source;
     return s_sample_status;
 }
+#endif
 
 /* Hardware status, device settings and OTA stubs satisfy the linker without generating events. */
 esp_err_t sv_mic_tx_battery_read(sv_mic_tx_battery_t *out)
@@ -245,7 +320,7 @@ static void hello(void)
 {
     unsigned before = s_sent;
     feed("{\"id\":1,\"target\":\"ESP32P4\",\"method\":\"sys.protocol.hello\",\"args\":{}}");
-    assert(s_sent == before + 1 && strstr(s_last, "\"board\":\"real_v7_boe_3_97_no_small\""));
+    assert(s_sent == before + 1 && strstr(s_last, "\"board\":\"" TEST_BOARD "\""));
 }
 
 static void fresh_binding(void)
@@ -287,6 +362,142 @@ static void exchange(unsigned id, const char *method, const char *args, const ch
     expect_tx(id, method, body);
 }
 
+static void test_usb_control(void)
+{
+    fresh_binding();
+    const char *method = "usb.control.exchange";
+    const char *ping = "{\"hex\":\"1e2Aa55A\"}";
+#if TEST_USB_CONTROL_ENABLED
+    const char *invalid[] = {
+        "{}", "{\"hex\":1234567890}", "{\"hex\":\"1e2aa55\"}", "{\"hex\":\"1e2aa55a0\"}",
+        "{\"hex\":\"1e2Ga55a\"}", "{\"hex\":\" 12aa55a\"}", "{\"hex\":\"1e2aa55a\",\"channel\":1}",
+        "{\"hex\":\"1e2aa500\"}", "{\"hex\":\"1e2a005a\"}", "{\"hex\":\"1f2aa55a\"}",
+    };
+    unsigned id = 2;
+    s_pairing = true;
+    exchange(id++, method, ping, "busy");
+    s_pairing = false;
+    s_updating = true;
+    exchange(id++, method, ping, "busy");
+    s_updating = false;
+    s_legacy_busy = true;
+    exchange(id++, method, ping, "busy");
+    s_legacy_busy = false;
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        exchange(id++, method, invalid[i], "invalid_argument");
+    }
+    assert(!s_usb_init_calls && !s_usb_calls);
+    s_usb_reply.sequence = 3;
+    memcpy(s_usb_reply.payload, "\x1f\x2a\xa5\x5a", 4);
+    exchange(id, method, ping, "{\"hex\":\"1f2aa55a\"}");
+    assert(s_usb_request.sequence == 0);
+    assert(memcmp(s_usb_request.payload, "\x1e\x2a\xa5\x5a", 4) == 0);
+    exchange(id, method, ping, "{\"hex\":\"1f2aa55a\"}");
+    const char *command = "{\"hex\":\"ab00ff12\"}";
+    exchange(id++, method, command, "id_reused");
+    assert(s_usb_init_calls == 1 && s_usb_calls == 1);
+
+    memcpy(s_usb_reply.payload, "\x00\xfe\x22\x03", 4);
+    exchange(id++, method, command, "{\"hex\":\"00fe2203\"}");
+    assert(s_usb_request.sequence == 0);
+    assert(memcmp(s_usb_request.payload, "\xab\x00\xff\x12", 4) == 0);
+    s_usb_init_status = ESP_FAIL;
+    exchange(id++, method, command, "unavailable");
+    assert(s_usb_init_calls == 3 && s_usb_calls == 2);
+    s_usb_init_status = ESP_OK;
+    s_transport = ESP_ERR_NOT_FINISHED;
+    exchange(id++, method, command, "busy");
+    s_transport = ESP_ERR_INVALID_ARG;
+    exchange(id++, method, command, "invalid_argument");
+    s_transport = ESP_ERR_TIMEOUT;
+    exchange(id++, method, command, "timeout");
+    s_issued = true;
+    exchange(id++, method, ping, "timeout");
+    exchange(id, method, command, "outcome_unknown");
+    unsigned calls = s_usb_calls;
+    exchange(id++, method, command, "outcome_unknown");
+    assert(s_usb_calls == calls);
+    s_issued = false;
+    s_transport = ESP_OK;
+
+    request(id, method, command);
+    s_now += 1000;
+    assert(!usb_ctl1_poll());
+    expect_tx(id++, method, "timeout");
+    sv_ctl1_worker_run_one();
+    assert(s_usb_calls == calls);
+    s_disconnect = true;
+    unsigned sent = s_sent;
+    request(id, method, command);
+    sv_ctl1_worker_run_one();
+    assert(!usb_ctl1_poll() && s_sent == sent && s_usb_calls == calls + 1);
+    s_disconnect = false;
+    puts("PASS TX USB control payloads, replay, deadline, errors and generation");
+#else
+    exchange(2, method, ping, "unsupported_method");
+    puts("PASS unavailable TX USB control omitted");
+#endif
+}
+
+#if TEST_USB_CONTROL_ENABLED
+static void test_usb_control_wire(void)
+{
+    fresh_binding();
+    const char *method = "usb.control.exchange";
+    const char *ping = "{\"wire_hex\":\"040101040204091e2aa55a52ade5e100\"}";
+    const char *pong = "{\"wire_hex\":\"040101030204091f2aa55aee02f9c600\"}";
+    const char *invalid[] = {
+        /* Valid CRCs isolate channel, sequence, length, version, PING and direction checks. */
+        "{\"wire_hex\":\"040102040204091e2aa55a7ba14af800\"}",  /* OTA */
+        "{\"wire_hex\":\"04010504020409014c4f47bf2fe2a000\"}",  /* LOG */
+        "{\"wire_hex\":\"040106040204091e2aa55a4863852600\"}",  /* SHIP */
+        "{\"wire_hex\":\"030101010204091e2aa55a3f2ff8c000\"}",  /* zero sequence */
+        "{\"wire_hex\":\"040101040203091e2aa55aff51ac6700\"}",  /* declared length of 3 bytes */
+        "{\"wire_hex\":\"040201040204091e2aa55a4c57f3b900\"}",  /* version 2 */
+        "{\"wire_hex\":\"040101040204041e2aa505b95f22db00\"}",  /* PING magic */
+        pong,
+        "{\"wire_hex\":\"040101040204091e2aa55a52ade5e000\"}",  /* CRC */
+        "{\"wire_hex\":\"040101040204091e2aa55a52ade5e101\"}",  /* missing delimiter */
+        "{\"wire_hex\":\"040101040204091e2aa55a52ade5e1\"}",
+        "{\"wire_hex\":\"040101040204091e2aa55a52ade5e10000\"}",
+        "{\"wire_hex\":\"040101040204091e2aa55a52ade5e100040101040204091e2aa55a52ade5e100\"}",
+        "{\"wire_hex\":\"040101040204091e2aa55a52ade5e100\",\"hex\":\"1e2aa55a\"}",
+        "{\"wire_hex\":\"040101040204091e2aa55a52ade5e100\",\"seq\":4}",
+    };
+    unsigned id = 2;
+    const unsigned inits = s_usb_init_calls, calls = s_usb_calls;
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        exchange(id++, method, invalid[i], "invalid_argument");
+    }
+    assert(s_usb_init_calls == inits && s_usb_calls == calls);
+
+    /* TX assigns PONG sequence 3. Preserve it instead of using request sequence 4 or the CTL1 ID. */
+    s_usb_reply.sequence = 3;
+    memcpy(s_usb_reply.payload, "\x1f\x2a\xa5\x5a", 4);
+    exchange(id, method, ping, pong);
+    assert(s_usb_request.sequence == 4);
+    assert(memcmp(s_usb_request.payload, "\x1e\x2a\xa5\x5a", 4) == 0);
+    exchange(id, method, ping, pong);
+    exchange(id++, method, "{\"hex\":\"1e2aa55a\"}", "id_reused");
+    assert(s_usb_init_calls == inits + 1 && s_usb_calls == calls + 1);
+
+    const char *command = "{\"wire_hex\":\"0601018EFF0402AB07FF1253196B9500\"}";
+    s_usb_reply.sequence = 0xff8e;
+    memcpy(s_usb_reply.payload, "\x00\xfe\x22\x03", 4);
+    exchange(id++, method, command, "{\"wire_hex\":\"0601018eff040108fe2203ed24d4a900\"}");
+    assert(s_usb_request.sequence == 0xff8e);
+    assert(memcmp(s_usb_request.payload, "\xab\x00\xff\x12", 4) == 0);
+    s_transport = ESP_ERR_TIMEOUT;
+    s_issued = true;
+    exchange(id++, method, ping, "timeout");
+    exchange(id++, method, command, "outcome_unknown");
+    s_issued = false;
+    s_transport = ESP_OK;
+    puts("PASS TX USB wire CDC framing, strict channel, original sequences and replay");
+}
+#endif
+
+#if SV_CTL1_TX_CONTROL_ENABLED
 static void test_methods(void)
 {
     fresh_binding();
@@ -327,15 +538,15 @@ static void test_methods(void)
     unsigned id = 2;
     for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); ++i) {
         unsigned calls = s_calls;
-        s_result = (sv_mic_v7_reply_t){.value = vectors[i].value, .transaction = 42};
+        s_result = (sv_mic_tx_reply_t){.value = vectors[i].value, .transaction = 42};
         exchange(id++, vectors[i].method, vectors[i].args, vectors[i].body);
         assert(s_calls == calls + 1 && s_action == vectors[i].action && s_arg == vectors[i].arg);
     }
 
-    s_result = (sv_mic_v7_reply_t){.value = 83, .flags = 67};
+    s_result = (sv_mic_tx_reply_t){.value = 83, .flags = 67};
     exchange(id++, "status.battery.refresh", "{}", "{\"valid\":true,\"percent\":83,\"flags\":67}");
     assert(s_action == 0x11 && s_arg == 0);
-    s_result = (sv_mic_v7_reply_t){.value = 255, .flags = 2};
+    s_result = (sv_mic_tx_reply_t){.value = 255, .flags = 2};
     exchange(id++, "status.battery.refresh", "{}", "{\"valid\":false,\"flags\":2}");
     unsigned calls = s_calls;
     exchange(id++, "status.battery.refresh", "{\"seq\":1}", "invalid_argument");
@@ -361,17 +572,86 @@ static void test_methods(void)
     exchange(id++, "imu.sample.changed", "{}", "unsupported_method");
     exchange(id++, "status.hall.read", "{}", "unsupported_method");
     assert(s_calls == calls);
-    puts("PASS V7 method routing, payloads and argument bounds");
+    puts("PASS AUX method routing, payloads and argument bounds");
 }
 
-static void test_haptic_discovery(void)
+static void test_tx_command_policy(void)
+{
+    /* Check each registered asynchronous method, including reads and writes on opcode 0x33. */
+    static const struct {
+        const char *name;
+        bool read_only;
+        bool allow_imu;
+    } expected[] = {
+        {"diag.cursor.read", true, true},
+        {"diag.link.ping", true, true},
+        {"haptic.custom.play", false, true},
+        {"haptic.effect.play", false, true},
+        {"haptic.effect.read", true, true},
+        {"haptic.effect.stop", false, true},
+        {"imu.calibration.cancel", false, false},
+        {"imu.calibration.read", true, false},
+        {"imu.calibration.restart", false, false},
+        {"imu.calibration.start", false, false},
+        {"imu.stream.close", false, false},
+        {"imu.stream.open", false, false},
+        {"imu.stream.read", true, false},
+        {"settings.haptic.read", true, true},
+        {"settings.haptic.set", false, false},
+        {"settings.inactivity.read", true, true},
+        {"settings.inactivity.set", false, false},
+        {"settings.led.read", true, true},
+        {"settings.led.set", false, false},
+        {"status.battery.refresh", true, true},
+        {"status.voltage.read", true, true},
+#if TEST_USB_CONTROL_ENABLED
+        {"usb.control.exchange", false, false},
+#endif
+    };
+    sv_ctl1_device_t device;
+    usb_ctl1_describe_device(&device);
+    size_t count = 0;
+    for (size_t i = 0; i < device.method_count; ++i) {
+        const sv_ctl1_method_t *method = &device.methods[i];
+        if (!method->timeout_ms || strcmp(method->target, "TX") != 0) {
+            assert(!sv_ctl1_tx_allows_imu_events(method->handle));
+            assert(!sv_ctl1_tx_is_query(method->handle));
+            continue;
+        }
+        assert(count < sizeof(expected) / sizeof(expected[0]));
+        assert(strcmp(method->name, expected[count].name) == 0);
+        assert(sv_ctl1_tx_is_query(method->handle) == expected[count].read_only);
+        assert(sv_ctl1_tx_allows_imu_events(method->handle) == expected[count].allow_imu);
+        ++count;
+    }
+    assert(count == sizeof(expected) / sizeof(expected[0]));
+    puts("PASS independent TX access and IMU delivery policies for all registered methods");
+}
+#endif
+
+static void test_tx_discovery(void)
 {
     fresh_binding();
     const char *entries[] = {
+#if CONFIG_SLASHVIBE_MIC_TX_AUX
         "{\"target\":\"ESP32P4\",\"method\":\"diag.imu.read\"}",
         "{\"target\":\"TX\",\"method\":\"haptic.custom.play\"}",
         "{\"target\":\"TX\",\"method\":\"settings.haptic.read\"}",
         "{\"target\":\"TX\",\"method\":\"settings.haptic.set\"}",
+#endif
+        "{\"target\":\"TX\",\"method\":\"status.battery.read\"}",
+#if CONFIG_SLASHVIBE_MIC_TX_AUX
+        "{\"target\":\"TX\",\"method\":\"status.battery.refresh\"}",
+#endif
+#if CONFIG_SLASHVIBE_TX_HALL
+        "{\"target\":\"TX\",\"method\":\"status.hall.read\"}",
+#endif
+#if CONFIG_SLASHVIBE_MIC_TX_AUX
+        "{\"target\":\"TX\",\"method\":\"status.voltage.read\"}",
+#endif
+#if TEST_USB_CONTROL_ENABLED
+        "{\"target\":\"TX\",\"method\":\"usb.control.exchange\"}",
+#endif
     };
     uint32_t cursor = 0;
     unsigned found = 0;
@@ -384,6 +664,16 @@ static void test_haptic_discovery(void)
         sv_ctl1_value_t reply = {s_last, strlen(s_last)};
         sv_ctl1_value_t ok = sv_ctl1_json_member(reply, "ok");
         assert(ok.size);
+#if !CONFIG_SLASHVIBE_MIC_TX_AUX
+        assert(!strstr(s_last, "imu.") && !strstr(s_last, "haptic."));
+        assert(!strstr(s_last, "status.battery.refresh") && !strstr(s_last, "status.voltage.read"));
+#endif
+#if !CONFIG_SLASHVIBE_TX_HALL
+        assert(!strstr(s_last, "status.hall.read"));
+#endif
+#if !TEST_USB_CONTROL_ENABLED
+        assert(!strstr(s_last, "usb.control.exchange"));
+#endif
         for (unsigned i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
             if (strstr(s_last, entries[i])) {
                 assert(i == found);
@@ -398,9 +688,10 @@ static void test_haptic_discovery(void)
         assert(sv_ctl1_json_uint(next, &cursor) && cursor > previous && id < 32);
     }
     assert(found == sizeof(entries) / sizeof(entries[0]));
-    puts("PASS IMU diagnostics and haptic TX methods discoverable across protocol pages");
+    puts("PASS TX method discovery across protocol pages");
 }
 
+#if SV_CTL1_TX_CONTROL_ENABLED
 static void test_haptic(void)
 {
     fresh_binding();
@@ -413,7 +704,7 @@ static void test_haptic(void)
                             "\"strength\":100,\"frequency_hz\":185}";
     const char *accepted = "{\"result\":1}";
     unsigned calls = s_calls;
-    s_result = (sv_mic_v7_reply_t){.value = 1};
+    s_result = (sv_mic_tx_reply_t){.value = 1};
     exchange(2, play, minimum, accepted);
     assert(s_action == 0x34 && s_custom.strength == 1 && s_custom.frequency_hz == 165 &&
            s_custom.duration_ms == 10 && s_custom.count == 1 && s_custom.interval_ms == 0);
@@ -488,7 +779,7 @@ static void test_errors(void)
             exchange(id++, "haptic.effect.play", "{\"effect\":1}", errors[i].code);
         }
     }
-    s_result = (sv_mic_v7_reply_t){0};
+    s_result = (sv_mic_tx_reply_t){0};
     unsigned calls = s_calls;
     s_legacy_busy = true;
     exchange(id++, "settings.led.read", "{}", "busy");
@@ -531,7 +822,7 @@ static void test_replay_and_deadline(void)
     s_result.value = 1;
     request(2, play, arg);
     feed(reordered);
-    assert(s_sent == before && s_calls == calls && sv_ctl1_tx_active());
+    assert(s_sent == before && s_calls == calls && sv_ctl1_tx_command_active());
     request(2, play, "{\"effect\":1}");
     expect_tx(2, play, "id_reused");
     request(3, "imu.stream.open", "{}");
@@ -543,15 +834,15 @@ static void test_replay_and_deadline(void)
     expect_tx(2, play, "{\"result\":1}");
     request(2, play, "{\"effect\":3}");
     expect_tx(2, play, "id_reused");
-    assert(!sv_ctl1_tx_active() && s_calls == calls + 1 && s_sent == before + 5);
+    assert(!sv_ctl1_tx_command_active() && s_calls == calls + 1 && s_sent == before + 5);
 
     /* A queued job expires before it starts, even when the 32-bit clock wraps. */
     s_now = UINT32_MAX - 100;
     request(4, play, arg);
     s_now += SV_CTL1_TX_BUDGET_MS - 1;
-    assert(!usb_ctl1_poll() && sv_ctl1_tx_active());
+    assert(!usb_ctl1_poll() && sv_ctl1_tx_command_active());
     ++s_now;
-    assert(!usb_ctl1_poll() && !sv_ctl1_tx_active());
+    assert(!usb_ctl1_poll() && !sv_ctl1_tx_command_active());
     expect_tx(4, play, "timeout");
     sv_ctl1_worker_run_one();
     assert(s_calls == calls + 1);
@@ -573,6 +864,31 @@ static void test_replay_and_deadline(void)
     puts("PASS normalized duplicate IDs, queue timeout and late worker result");
 }
 
+static void test_request_cache_boundary(void)
+{
+    fresh_binding();
+    const unsigned calls = s_calls;
+    const char *play = "haptic.effect.play";
+    const char *args = "{\"effect\":2}";
+    /* Malformed arguments leave the ID free. An accepted ID cannot start a different method. */
+    request(2, play, "[]");
+    expect_tx(2, play, "bad_request");
+    s_result = (sv_mic_tx_reply_t){.value = 1};
+    exchange(2, play, args, "{\"result\":1}");
+    request(2, "haptic.effect.stop", "{}");
+    expect_tx(2, "haptic.effect.stop", "id_reused");
+    for (unsigned id = 3; id < 2 + SV_CTL1_CACHE_SLOTS; ++id) {
+        request(id, "diag.memory.read", "{}");
+        expect_tx(id, "diag.memory.read", "unsupported_target");
+    }
+    exchange(2, play, args, "{\"result\":1}");
+    request(2 + SV_CTL1_CACHE_SLOTS, "unknown.test.read", "{}");
+    request(2, play, args);
+    expect_tx(2, play, "expired_id");
+    assert(s_calls == calls + 1);
+    puts("PASS cached PLAY expires without replay or a second TX transaction");
+}
+
 static void test_pending_replay(void)
 {
     fresh_binding();
@@ -581,7 +897,7 @@ static void test_pending_replay(void)
     unsigned before = s_sent;
     unsigned calls = s_calls;
     uint32_t failures = usb_ctl1_tx_failures();
-    s_result = (sv_mic_v7_reply_t){.value = 57, .flags = 1};
+    s_result = (sv_mic_tx_reply_t){.value = 57, .flags = 1};
     s_writer = ESP_ERR_NOT_FINISHED;
     request(2, method, "{}");
     sv_ctl1_worker_run_one();
@@ -615,7 +931,7 @@ static void test_pending_replay(void)
     s_writer = ESP_ERR_NOT_FINISHED;
     request(3, method, "{}");
     request(4, method, "{}");
-    assert(sv_ctl1_tx_active());
+    assert(sv_ctl1_tx_command_active());
     request(3, method, "{}");
     sv_ctl1_worker_run_one();
     assert(usb_ctl1_poll());
@@ -638,7 +954,7 @@ static void test_pending_replay(void)
 static void test_generation(void)
 {
     fresh_binding();
-    s_result = (sv_mic_v7_reply_t){.value = 1};
+    s_result = (sv_mic_tx_reply_t){.value = 1};
     unsigned before = s_sent;
     unsigned calls = s_calls;
     request(2, "imu.stream.open", "{}");
@@ -654,7 +970,7 @@ static void test_generation(void)
     before = s_sent;
     request(2, "imu.stream.open", "{}");
     sv_ctl1_worker_run_one();
-    assert(!usb_ctl1_poll() && s_sent == before && !sv_ctl1_tx_active());
+    assert(!usb_ctl1_poll() && s_sent == before && !sv_ctl1_tx_command_active());
     s_disconnect = false;
     hello();
     exchange(2, "imu.stream.open", "{}", "{\"result\":1}");
@@ -686,6 +1002,17 @@ static void test_i2s(void)
                   "too_large") == 0);
     puts("PASS I2S capture window and legacy response");
 }
+#endif
+
+static void expect_battery_fields(void)
+{
+    assert(strstr(s_last, "\"percent\":87,"));
+#if CONFIG_SLASHVIBE_MIC_TX_AUX
+    assert(strstr(s_last, "\"flags\":3,"));
+#else
+    assert(!strstr(s_last, "\"flags\":"));
+#endif
+}
 
 static void test_battery(void)
 {
@@ -695,19 +1022,26 @@ static void test_battery(void)
         .valid = true, .percent = 87, .external_power = true, .flags = 3,
     };
     request(2, "status.battery.read", "{}");
-    assert(strstr(s_last, "\"flags\":3,") && strstr(s_last, "\"percent\":87,"));
+    expect_battery_fields();
     s_now += 250;
     assert(!usb_ctl1_poll() && strstr(s_last, "status.battery.changed"));
+    expect_battery_fields();
     unsigned before = s_sent;
     s_now += 250;
     assert(!usb_ctl1_poll() && s_sent == before);
     s_battery.flags |= 64;
     s_now += 250;
-    assert(!usb_ctl1_poll() && s_sent == before + 1 && strstr(s_last, "\"flags\":67,"));
+    assert(!usb_ctl1_poll());
+#if CONFIG_SLASHVIBE_MIC_TX_AUX
+    assert(s_sent == before + 1 && strstr(s_last, "\"flags\":67,"));
+#else
+    assert(s_sent == before);
+#endif
     s_battery = (sv_mic_tx_battery_t){0};
     puts("PASS battery flags and weak external power change");
 }
 
+#if SV_CTL1_TX_CONTROL_ENABLED
 static void test_samples(void)
 {
     fresh_binding();
@@ -1049,22 +1383,22 @@ static void test_streaming_ownership(void)
     exchange(4, "imu.stream.open", "{}", "{\"result\":1}");
     assert(s_op_count[0x20] == 1 && s_op_count[0x26] == 1);
     exchange(5, "haptic.effect.play", "{\"effect\":1}", "{\"result\":1}");
-    assert(!sv_ctl1_mode_pending());
+    assert(!sv_ctl1_streaming_cleanup_pending());
     s_mode = 0;
     s_pairing = true;
-    assert(!usb_ctl1_poll() && !sv_ctl1_tx_active() && sv_ctl1_mode_imu_blocked());
+    assert(!usb_ctl1_poll() && !sv_ctl1_tx_command_active() && sv_ctl1_streaming_imu_blocked());
     s_pairing = false;
-    assert(!usb_ctl1_poll() && sv_ctl1_tx_active());
+    assert(!usb_ctl1_poll() && sv_ctl1_tx_command_active());
     sv_ctl1_worker_run_one();
-    assert(s_op_count[0x22] == 1 && s_op_count[0x32] == 1 && !sv_ctl1_mode_pending());
-    assert(!usb_ctl1_poll() && !sv_ctl1_tx_active());
+    assert(s_op_count[0x22] == 1 && s_op_count[0x32] == 1 && !sv_ctl1_streaming_cleanup_pending());
+    assert(!usb_ctl1_poll() && !sv_ctl1_tx_command_active());
 
     /* A stream opened in monitor mode can be borrowed while still warming. */
     exchange(6, "imu.stream.open", "{}", "{\"result\":1}");
     s_mode = 2;
     exchange(7, "imu.stream.open", "{}", "{\"result\":1}");
     s_mode = 0;
-    assert(!usb_ctl1_poll() && !sv_ctl1_tx_active() && s_imu_state == 17);
+    assert(!usb_ctl1_poll() && !sv_ctl1_tx_command_active() && s_imu_state == 17);
     exchange(8, "imu.stream.close", "{}", "{\"result\":0}");
     s_mode = 3;
     s_calibration = 25;
@@ -1075,18 +1409,18 @@ static void test_streaming_ownership(void)
     s_calibration = 50;
     fresh_binding();
     sv_ctl1_worker_run_one();
-    assert(s_imu_state == 17 && sv_ctl1_mode_pending());
+    assert(s_imu_state == 17 && sv_ctl1_streaming_cleanup_pending());
     s_now += 501;
     s_calibration = 100;
     assert(!usb_ctl1_poll());
     sv_ctl1_worker_run_one();
-    assert(s_imu_state == 16 && !sv_ctl1_mode_pending());
+    assert(s_imu_state == 16 && !sv_ctl1_streaming_cleanup_pending());
 
     exchange(2, "imu.stream.open", "{}", "{\"result\":1}");
     ++s_source;
     assert(!usb_ctl1_poll());
     sv_ctl1_worker_run_one();
-    assert(s_imu_state == 17 && sv_ctl1_mode_imu_blocked() && sv_ctl1_mode_failures() == 1);
+    assert(s_imu_state == 17 && sv_ctl1_streaming_imu_blocked() && sv_ctl1_streaming_cleanup_failures() == 1);
     s_mode = 0;
     s_simulate = false;
     puts("PASS explicit ownership, borrowed warmup, pairing, CDC cleanup, calibration and source fence");
@@ -1095,20 +1429,19 @@ static void test_streaming_ownership(void)
 static void test_open_delivery(void)
 {
     fresh_binding();
-    s_sample = (sv_mic_imu_snapshot_t){0};
-    s_result = (sv_mic_v7_reply_t){.value = 1};
+    /* A running TX stream still needs an initial OPEN acknowledgment on this connection. */
+    s_sample = (sv_mic_imu_snapshot_t){.streaming = true, .stream_generation = s_generation};
+    s_result = (sv_mic_tx_reply_t){.value = 1};
     s_writer = ESP_ERR_NOT_FINISHED;
     request(2, "imu.stream.open", "{}");
     sv_ctl1_worker_run_one();
     assert(usb_ctl1_poll());
-    s_sample = (sv_mic_imu_snapshot_t){
-        .stamp = {.freshness = SV_MIC_FRESH}, .received = 1,
-        .streaming = true, .stream_generation = s_generation,
-    };
+    s_sample.stamp.freshness = SV_MIC_FRESH;
+    s_sample.received = 1;
     unsigned sent = s_sent, calls = s_calls;
     s_now += 251;
     s_writer = ESP_OK;
-    assert(!usb_ctl1_poll() && s_sent == sent && sv_ctl1_mode_imu_blocked());
+    assert(!usb_ctl1_poll() && s_sent == sent && sv_ctl1_streaming_imu_blocked());
     request(2, "imu.stream.open", "{}");
     expect_tx(2, "imu.stream.open", "{\"result\":1}");
     assert(!usb_ctl1_poll() && s_sent == sent + 1 && s_calls == calls);
@@ -1119,27 +1452,234 @@ static void test_open_delivery(void)
     puts("PASS dropped OPEN blocks events until the cached ACK reaches CDC");
 }
 
+static void start_streaming_test(void)
+{
+    fresh_binding();
+    s_simulate = true;
+    s_mode = 1;
+    s_calibration = 104;
+    s_imu_state = 16;
+    s_sample = (sv_mic_imu_snapshot_t){0};
+    memset(s_op_count, 0, sizeof(s_op_count));
+}
+
+static void expect_sample(bool published)
+{
+    unsigned before = s_sent;
+    s_now += 20;
+    if (s_sample.stamp.freshness == SV_MIC_NO_SAMPLE) {
+        ++s_sample.series;
+    }
+    s_sample.stamp = (sv_mic_sample_t){.freshness = SV_MIC_FRESH};
+    ++s_sample.received;
+    ++s_sample.axes.sequence;
+    assert(!usb_ctl1_poll());
+    assert(s_sent == before + published);
+    if (published) {
+        assert(strstr(s_last, SV_CTL1_IMU_EVENT));
+    }
+}
+
+static void expire_open_reply(unsigned id)
+{
+    s_writer = ESP_ERR_NOT_FINISHED;
+    request(id, "imu.stream.open", "{}");
+    sv_ctl1_worker_run_one();
+    assert(usb_ctl1_poll());
+    s_now += 251;
+    s_writer = ESP_OK;
+}
+
+static void lose_open_ack(unsigned id)
+{
+    s_drop_open_ack = true;
+    exchange(id, "imu.stream.open", "{}", "outcome_unknown");
+    s_drop_open_ack = false;
+}
+
+static void test_repeated_open_delivery(void)
+{
+    start_streaming_test();
+    exchange(2, "imu.stream.open", "{}", "{\"result\":1}");
+    s_imu_state = 18;
+    expect_sample(true);
+
+    /* Expiry of a repeated OPEN reply under a new ID must preserve confirmed delivery. */
+    expire_open_reply(3);
+    for (unsigned i = 0; i < 100; ++i) {
+        expect_sample(true);
+    }
+    exchange(3, "imu.stream.open", "{}", "{\"result\":0}");
+    assert(s_op_count[SV_AC710_AUX_IMU_OPEN_STREAM] == 2);
+    expect_sample(true);
+
+    /* A lost radio reply or reader timeout must preserve the current subscription. */
+    lose_open_ack(4);
+    expect_sample(true);
+    s_expire = true;
+    exchange(5, "imu.stream.open", "{}", "outcome_unknown");
+    s_expire = false;
+    expect_sample(true);
+    exchange(6, "imu.stream.close", "{}", "{\"result\":0}");
+
+    /* Reopening a closed stream requires a new successful acknowledgment. */
+    expire_open_reply(7);
+    expect_sample(false);
+    exchange(7, "imu.stream.open", "{}", "{\"result\":1}");
+    expect_sample(true);
+    exchange(8, "imu.stream.close", "{}", "{\"result\":0}");
+
+    /* The local monitor snapshot still exists, but TX reports a closed stream on entry. */
+    s_mode = 0;
+    exchange(9, "imu.stream.open", "{}", "{\"result\":1}");
+    s_imu_state = 16;
+    s_mode = 2;
+    expire_open_reply(10);
+    expect_sample(false);
+    exchange(11, "imu.stream.close", "{}", "{\"result\":0}");
+    s_mode = 0;
+    s_simulate = false;
+    puts("PASS repeated OPEN preserves confirmed delivery across USB and radio timeouts");
+}
+
+static void test_uncertain_open_cleanup(void)
+{
+    for (unsigned retry = 0; retry < 2; ++retry) {
+        start_streaming_test();
+        lose_open_ack(2);
+        assert(s_imu_state == 17);
+        if (retry) {
+            exchange(3, "imu.stream.read", "{}", "{\"result\":17}");
+            expect_sample(false);
+            exchange(4, "imu.stream.open", "{}", "{\"result\":1}");
+            s_imu_state = 18;
+            expect_sample(true);
+        } else {
+            s_calibration = 50;
+        }
+        s_mode = 0;
+        expect_sample(false);
+        assert(sv_ctl1_streaming_cleanup_pending());
+        if (!retry) {
+            sv_ctl1_worker_run_one();
+            assert(sv_ctl1_streaming_cleanup_pending() && !s_op_count[SV_AC710_AUX_IMU_CLOSE_STREAM]);
+            s_calibration = 100;
+            s_now += 501;
+            assert(!usb_ctl1_poll());
+        }
+        sv_ctl1_worker_run_one();
+        assert(s_imu_state == 16 && !sv_ctl1_streaming_cleanup_pending());
+        assert(s_op_count[SV_AC710_AUX_IMU_CLOSE_STREAM] == 1);
+        assert(!sv_ctl1_streaming_cleanup_failures());
+        /* After exit, even an old snapshot from this connection must remain fenced. */
+        s_sample.streaming = true;
+        s_sample.stream_generation = s_generation;
+        expect_sample(false);
+    }
+
+    /* Query without sending CLOSE if the peer never opened the stream. */
+    start_streaming_test();
+    lose_open_ack(2);
+    s_imu_state = 16;
+    s_mode = 0;
+    assert(!usb_ctl1_poll() && sv_ctl1_streaming_cleanup_pending());
+    sv_ctl1_worker_run_one();
+    assert(!sv_ctl1_streaming_cleanup_pending() && !s_op_count[SV_AC710_AUX_IMU_CLOSE_STREAM]);
+
+    /* An uncertain OPEN grants no right to close a pre-existing stream. */
+    start_streaming_test();
+    s_imu_state = 18;
+    lose_open_ack(2);
+    s_mode = 0;
+    assert(!usb_ctl1_poll() && !sv_ctl1_streaming_cleanup_pending());
+    assert(!s_op_count[SV_AC710_AUX_IMU_CLOSE_STREAM]);
+    s_simulate = false;
+    memset(s_op_count, 0, sizeof(s_op_count));
+    puts("PASS unknown OPEN reconciles on exit without closing borrowed streams");
+}
+
+static void test_late_open_replay(void)
+{
+    start_streaming_test();
+    expire_open_reply(2);
+    exchange(3, "imu.stream.close", "{}", "{\"result\":0}");
+    expire_open_reply(4);
+    /* Replaying a cached reply for an old ID cannot confirm a later subscription. */
+    exchange(2, "imu.stream.open", "{}", "{\"result\":1}");
+    expect_sample(false);
+    exchange(4, "imu.stream.open", "{}", "{\"result\":1}");
+    expect_sample(true);
+    assert(s_op_count[SV_AC710_AUX_IMU_OPEN_STREAM] == 2);
+    exchange(5, "imu.stream.close", "{}", "{\"result\":0}");
+    s_mode = 0;
+    s_simulate = false;
+    puts("PASS cached OPEN from a closed stream cannot authorize a later subscription");
+}
+
+static void test_cleanup_retry_limit(void)
+{
+    start_streaming_test();
+    const uint32_t failures = sv_ctl1_streaming_cleanup_failures();
+    exchange(2, "imu.stream.open", "{}", "{\"result\":1}");
+    s_transport = ESP_ERR_TIMEOUT;
+    s_mode = 0;
+    s_now = UINT32_MAX - 249;
+    for (unsigned i = 0; i < 4; ++i) {
+        if (i) {
+            s_now += 499;
+            assert(!usb_ctl1_poll() && !sv_ctl1_tx_command_active());
+            ++s_now;
+        }
+        assert(!usb_ctl1_poll() && sv_ctl1_tx_command_active());
+        sv_ctl1_worker_run_one();
+        assert(sv_ctl1_streaming_imu_blocked());
+        assert(sv_ctl1_streaming_cleanup_pending() == (i < 3));
+    }
+    s_transport = ESP_OK;
+    s_now += 500;
+    expect_sample(false);
+    assert(!sv_ctl1_tx_command_active());
+    assert(sv_ctl1_streaming_cleanup_failures() == failures + 1);
+    assert(!s_op_count[SV_AC710_AUX_IMU_CLOSE_STREAM]);
+    s_simulate = false;
+    puts("PASS cleanup retries remain bounded across clock wrap and fence old events");
+}
+
+#endif
+
 int main(void)
 {
     const usb_ctl1_platform_t platform = {
-        .board_name = "real_v7_boe_3_97_no_small", .reset_name = reset_name,
+        .board_name = TEST_BOARD, .reset_name = reset_name,
         .cdc_connected = yes, .display_ready = yes, .periodic_suppressed = no,
         .streaming_session = display_session,
     };
     assert(usb_ctl1_configure_platform(&platform) == ESP_OK);
+    test_tx_discovery();
+    test_battery();
+    test_usb_control();
+#if TEST_USB_CONTROL_ENABLED
+    test_usb_control_wire();
+#endif
+#if SV_CTL1_TX_CONTROL_ENABLED
     test_methods();
-    test_haptic_discovery();
+    test_tx_command_policy();
     test_haptic();
     test_errors();
     test_replay_and_deadline();
+    test_request_cache_boundary();
     test_pending_replay();
     test_generation();
     test_i2s();
-    test_battery();
     test_samples();
     test_imu_jitter();
     test_imu_schedule();
     test_open_delivery();
     test_imu_timeline();
+    test_repeated_open_delivery();
+    test_late_open_replay();
+    test_uncertain_open_cleanup();
     test_streaming_ownership();
+    test_cleanup_retry_limit();
+#endif
 }

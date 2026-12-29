@@ -187,13 +187,15 @@ def check_p4(build, rate):
         "SLASHVIBE_USB_AUDIO_SAMPLE_RATE_HZ": rate, "UAC_SAMPLE_RATE": rate,
         "UAC_MIC_CHANNEL_NUM": 1, "UAC_BYTES_PER_SAMPLE": 2, "UAC_BIT_RESOLUTION": 16,
     }
-    kconfig = source("bsp/Kconfig")
+    pins = "boards/v7/Kconfig.pins"
+    require_code("V7 pin selection", source("bsp/Kconfig"), f'if {V7} rsource "{pins}" endif')
+    kconfig = source("bsp/" + pins)
     for signal, (_, gpio) in NETS.items():
         key = f"SLASHVIBE_AW_I2S_{signal}_GPIO"
         expected[key] = gpio
         block = kconfig.split("config " + key + "\n", 1)[1].split("\n\n", 1)[0]
         expect(key + " default", next(line.strip() for line in block.splitlines()
-                                    if line.strip().startswith("default ")), f"default {gpio} if {V7}")
+                                    if line.strip().startswith("default ")), f"default {gpio}")
     if build is not None:
         path = build / "config/sdkconfig.json" if build.is_dir() else build
         config = json.loads(path.read_text(encoding="utf-8"))

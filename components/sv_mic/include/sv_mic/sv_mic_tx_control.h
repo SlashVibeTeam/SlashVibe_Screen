@@ -5,11 +5,11 @@
 
 /* Wire action IDs. P4 chooses the channel, UART payload and transaction ID. */
 enum {
-    SV_MIC_V7_BATTERY = 0x11,
-    SV_MIC_V7_VOLTAGE = 0x14,
-    SV_MIC_V7_INACTIVITY_GET = 0x16,
-    SV_MIC_V7_INACTIVITY_SET = 0x18,
-    SV_MIC_V7_PING = 0x1e,
+    SV_MIC_TX_BATTERY = 0x11,
+    SV_MIC_TX_VOLTAGE = 0x14,
+    SV_MIC_TX_INACTIVITY_GET = 0x16,
+    SV_MIC_TX_INACTIVITY_SET = 0x18,
+    SV_MIC_TX_PING = 0x1e,
 };
 
 typedef struct {
@@ -17,7 +17,7 @@ typedef struct {
     uint16_t value; /* Battery percent, voltage in mV, minutes, AUX result or cursor. */
     uint8_t flags;  /* Raw TX flags for a solicited battery report. */
     uint8_t error;  /* Success 0, power 1..3, AUX 0x80..0x84, haptics disabled 0x85. */
-} sv_mic_v7_reply_t;
+} sv_mic_tx_reply_t;
 
 typedef struct {
     sv_mic_sample_t stamp;

@@ -11,7 +11,7 @@
 #include "slashvibe_mic_control_state.h"
 #include "slashvibe_ac710_power.h"
 #include "slashvibe_mic_hall.h"
-#include "sv_mic/sv_mic_v7.h"
+#include "sv_mic/sv_mic_tx_control.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -128,21 +128,21 @@ esp_err_t slashvibe_mic_control_remote_exchange(uint8_t operation, uint16_t valu
     const slashvibe_mic_exchange_context_t *exchange, slashvibe_mic_remote_snapshot_t *snapshot);
 esp_err_t slashvibe_mic_control_remote_sample(slashvibe_mic_remote_snapshot_t *snapshot, uint32_t *age_ms);
 /* V6 Hall and V7 TX controls share a slot. Both OTA and pairing must check it. */
-bool slashvibe_mic_control_hall_active(void);
+bool slashvibe_mic_control_exchange_active(void);
 /* Call only from a worker with an absolute deadline. ESP_OK indicates a matching
  * reply. Check reply.error for the outcome. On failure, *issued means the action
  * may have been sent and must never be replayed with a new transaction ID. */
-esp_err_t sv_mic_v7_exchange(uint8_t action, uint8_t arg,
-    const slashvibe_mic_exchange_context_t *exchange, sv_mic_v7_reply_t *reply, bool *issued);
+esp_err_t sv_mic_tx_exchange(uint8_t action, uint8_t arg,
+    const slashvibe_mic_exchange_context_t *exchange, sv_mic_tx_reply_t *reply, bool *issued);
 /* Same worker/deadline and reply contract. No replay after issuing playback.
  * The parameters are copied for this exchange and never retained by reference. */
-esp_err_t sv_mic_v7_play_custom(const sv_ac710_haptic_custom_t *custom,
-    const slashvibe_mic_exchange_context_t *exchange, sv_mic_v7_reply_t *reply, bool *issued);
+esp_err_t sv_mic_tx_play_custom(const sv_ac710_haptic_custom_t *custom,
+    const slashvibe_mic_exchange_context_t *exchange, sv_mic_tx_reply_t *reply, bool *issued);
 /* Copy the latest six-axis snapshot without blocking or starting acquisition. */
 esp_err_t sv_mic_imu_read(sv_mic_imu_snapshot_t *out);
 /* Nonblocking generation for expiring old commands after a source change,
  * UART failure or RX firmware update. */
-uint32_t sv_mic_v7_source_generation(void);
+uint32_t sv_mic_tx_source_generation(void);
 /* The coordinator has RX confirmation of a peer change; discard old TX observations. */
 void slashvibe_mic_control_tx_peer_rebound(uint32_t expected_rx_epoch);
 void slashvibe_mic_control_runtime_get_stats(

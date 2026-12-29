@@ -37,8 +37,15 @@ def run_host_tests(out):
     # Disable the device USB worker while exercising the production command
     # dispatcher, channel codecs and pairing coordinator.
     (out / "sdkconfig.h").touch()
-    for board in ("v6", "v7", "v7_log"):
-        check(f"{board}_pair", TESTS / "v7_pair_test.c", [
+    # Hold the board constant in the last two cases to test Hall and shipping independently.
+    for name, v7, hall, shipping, log in (
+        ("v6", False, 1, 1, 0),
+        ("v7", True, 0, 0, 0),
+        ("v7_log", True, 0, 0, 1),
+        ("hall_only", True, 1, 0, 0),
+        ("shipping_only", True, 0, 1, 0),
+    ):
+        check(f"{name}_pair", TESTS / "v7_pair_test.c", [
             MIC / "src/pairing/slashvibe_ac710_pair.c",
             TX_USB / "slashvibe_aw_uart_v1.c",
             TX_USB / "slashvibe_tx_usb_session.c",
@@ -50,8 +57,12 @@ def run_host_tests(out):
             out, COMPONENTS.parent / "tests/host/dashboard_commands/stubs",
             MIC / "private", MIC / "include", WIRE / "include", TX_USB / "include",
             BSP / "include", DEBUG / "include",
-        ], v7=board != "v6", flags=["-DESP_ERR_NOT_SUPPORTED=0x106",
-                                    f"-DCONFIG_SLASHVIBE_TX_USB_LOG_READ={int(board == 'v7_log')}"])
+        ], v7=v7, flags=[
+            "-DESP_ERR_NOT_SUPPORTED=0x106",
+            f"-DCONFIG_SLASHVIBE_TX_HALL={hall}",
+            f"-DCONFIG_SLASHVIBE_TX_USB_SHIPPING={shipping}",
+            f"-DCONFIG_SLASHVIBE_TX_USB_LOG_READ={log}",
+        ])
 
     check("v7_i2s_window", TESTS / "v7_i2s_window_test.c", [MIC / "src/audio/i2s_window.c"],
           [MIC / "private", MIC / "include", COMPONENTS.parent / "tests/host/dashboard_commands/stubs"])
@@ -77,8 +88,8 @@ def run_host_tests(out):
     wire_includes = [CONTROL / "include", WIRE / "include"]
     check("v7_aux", CONTROL / "tests/v7_aux_test.c", [aux], [CONTROL / "include"])
     check("v7_wire", CONTROL / "tests/v7_wire_test.c", wire_sources, wire_includes)
-    check("v7_link", TESTS / "v7_link_test.c",
-          [MIC / "src/device/v7_link.c", aux, *wire_sources],
+    check("tx_control_link", TESTS / "tx_control_link_test.c",
+          [MIC / "src/device/tx_control_link.c", aux, *wire_sources],
           [MIC / "private", MIC / "include", *wire_includes])
 
 
@@ -92,6 +103,8 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="sv_v7_tests_") as tmp:
         run_host_tests(Path(tmp))
+    subprocess.run([sys.executable, "-B", BSP / "tests/run_tx_usb_worker.py"],
+                   check=True, timeout=150)
     if args.rx is not None:
         subprocess.run([
             sys.executable, "-B", TESTS / "v7_peer_loopback.py",

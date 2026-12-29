@@ -780,6 +780,76 @@ bool tud_audio_tx_done_isr(uint8_t rhport, uint16_t n_bytes_sent, uint8_t func_i
 
 #if SPEAK_CHANNEL_NUM
 #if CONFIG_SLASHVIBE_BOARD_SCREEN_P4
+typedef struct {
+    bool active;
+    bool drained;
+    unsigned generation;
+    size_t available;
+    TickType_t idle_ticks;
+    TickType_t period_ticks;
+} speaker_snapshot_t;
+
+static speaker_snapshot_t speaker_snapshot(TickType_t last_output_tick, TickType_t close_ticks)
+{
+    /* Arm wakeups before checking the FIFO so arrivals before the wait still wake this task. */
+    atomic_store_explicit(&spk_wake_queued, false, memory_order_relaxed);
+    UAC_ENTER_CRITICAL();
+    speaker_snapshot_t input = {
+        .active = s_uac_device->spk_active && !s_uac_device->spk_suspended,
+        .generation = s_uac_device->spk_generation,
+    };
+    const uint32_t rate_hz = s_uac_device->spk_sample_rate_hz;
+#if defined(UAC_SPK_RING_BYTES)
+    input.available = input.active ? s_spk_ring.count : 0;
+    const TickType_t last_packet = atomic_load_explicit(&spk_last_packet_tick, memory_order_relaxed);
+    UAC_EXIT_CRITICAL();
+#else
+    UAC_EXIT_CRITICAL();
+    input.available = input.active ? tud_audio_available() : 0;
+    const TickType_t last_packet = atomic_load_explicit(&spk_last_packet_tick, memory_order_relaxed);
+#endif
+    const TickType_t now = xTaskGetTickCount();
+    input.idle_ticks = now - last_packet;
+    const uint32_t period_ms = (1000u * SPK_PERIOD_FRAMES + rate_hz - 1) / rate_hz;
+    input.period_ticks = pdMS_TO_TICKS(period_ms);
+    configASSERT(input.period_ticks > 0);
+    /* Let the final DMA batch play after the FIFO drains. */
+    input.drained = !input.available && input.idle_ticks >= close_ticks &&
+                    now - last_output_tick >= close_ticks;
+    return input;
+}
+
+static uint16_t read_speaker_pcm(unsigned generation, uint8_t *pcm, uint16_t count, int skew)
+{
+#if !UAC_SPK_CLOCK_CONTROL
+    (void)skew;
+#endif
+    s_uac_device->output_generation = generation;
+#if defined(UAC_SPK_RING_BYTES)
+    UAC_ENTER_CRITICAL();
+    if (s_uac_device->spk_generation == generation) {
+        uac_speaker_ring_read(&s_spk_ring, s_spk_ring_pcm, sizeof(s_spk_ring_pcm), pcm, count);
+    } else {
+        count = 0;
+    }
+    UAC_EXIT_CRITICAL();
+#endif
+    if (!count || !uac_device_spk_batch_current()) {
+        return 0;
+    }
+#if !defined(UAC_SPK_RING_BYTES)
+    count = tud_audio_read(pcm, count);
+#elif UAC_SPK_CLOCK_CONTROL
+    if (skew) {
+        uac_speaker_interpolate((int16_t *)pcm, SPK_PERIOD_FRAMES, skew);
+        count = SPK_PERIOD_BYTES;
+        atomic_fetch_add_explicit(skew < 0 ? &s_spk_expanded : &s_spk_compressed,
+                                  1, memory_order_relaxed);
+    }
+#endif
+    return count;
+}
+
 static void usb_spk_task(void *pvParam)
 {
     (void)pvParam;
@@ -794,30 +864,11 @@ static void usb_spk_task(void *pvParam)
     bool release_requested = false;
     TickType_t last_output_tick = 0;
     for (;;) {
-        /* Arm before reading the FIFO. A completion racing with the wait leaves
-         * a notification pending. Drain consecutive full periods without sleeping. */
-        atomic_store_explicit(&spk_wake_queued, false, memory_order_relaxed);
-        UAC_ENTER_CRITICAL();
-        const bool active = s_uac_device->spk_active && !s_uac_device->spk_suspended;
-        const unsigned current = s_uac_device->spk_generation;
-        const uint32_t rate_hz = s_uac_device->spk_sample_rate_hz;
-#if defined(UAC_SPK_RING_BYTES)
-        const size_t available = active ? s_spk_ring.count : 0;
-        const TickType_t last_packet = atomic_load_explicit(&spk_last_packet_tick, memory_order_relaxed);
-        UAC_EXIT_CRITICAL();
-#else
-        UAC_EXIT_CRITICAL();
-        const size_t available = active ? tud_audio_available() : 0;
-        const TickType_t last_packet = atomic_load_explicit(&spk_last_packet_tick, memory_order_relaxed);
-#endif
-        const TickType_t now = xTaskGetTickCount();
-        const TickType_t idle_ticks = now - last_packet;
-        const uint32_t period_ms = (1000u * SPK_PERIOD_FRAMES + rate_hz - 1) / rate_hz;
-        const TickType_t period_ticks = pdMS_TO_TICKS(period_ms);
-        configASSERT(period_ticks > 0);
-        /* After a backlog drains, allow the last period in DMA to play. */
-        const bool drained = !available && idle_ticks >= close_ticks && now - last_output_tick >= close_ticks;
-        if (!uac_speaker_route_ready(&route, current, !active || drained || release_requested,
+        const speaker_snapshot_t input = speaker_snapshot(last_output_tick, close_ticks);
+        const TickType_t period_ticks = input.period_ticks;
+        const TickType_t idle_ticks = input.idle_ticks;
+        if (!uac_speaker_route_ready(&route, input.generation,
+                                     !input.active || input.drained || release_requested,
                                      s_uac_device->user_cfg.spk_close_cb,
                                      s_uac_device->user_cfg.cb_ctx)) {
             if (route.close_failures < UAC_SPEAKER_CLOSE_LIMIT) {
@@ -830,56 +881,26 @@ static void usb_spk_task(void *pvParam)
             continue;
         }
         release_requested = false;
-        if (!active || !s_uac_device->user_cfg.output_cb) {
-            ulTaskNotifyTake(pdTRUE, active ? period_ticks : close_ticks);
+        if (!input.active || !s_uac_device->user_cfg.output_cb) {
+            ulTaskNotifyTake(pdTRUE, input.active ? period_ticks : close_ticks);
             continue;
         }
 
-        uint16_t count = uac_speaker_period_read(available, SPK_PERIOD_BYTES,
+        uint16_t count = uac_speaker_period_read(input.available, SPK_PERIOD_BYTES,
             CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_RX, idle_ticks, period_ticks);
-#if UAC_SPK_CLOCK_CONTROL
         int skew = 0;
-        if (!route.playing || idle_ticks >= period_ticks) {
-            clock.streak = 0;
-            /* Prime one additional period, but release even short tails. */
-            if (!route.playing && available < 2 * SPK_PERIOD_BYTES && idle_ticks < period_ticks) {
-                count = 0;
-            }
-        } else if (count == SPK_PERIOD_BYTES) {
-            skew = uac_speaker_adjust(&clock, available / sizeof(int16_t), SPK_PERIOD_FRAMES);
-            count = (uint16_t)((SPK_PERIOD_FRAMES + skew) * sizeof(int16_t));
-        }
+#if UAC_SPK_CLOCK_CONTROL
+        skew = uac_speaker_adjust_read(&clock, route.playing, idle_ticks >= period_ticks,
+                                       input.available, SPK_PERIOD_BYTES, &count);
 #endif
         if (!count) {
             ulTaskNotifyTake(pdTRUE, period_ticks);
             continue;
         }
-        s_uac_device->output_generation = current;
-#if defined(UAC_SPK_RING_BYTES)
-        UAC_ENTER_CRITICAL();
-        if (s_uac_device->spk_generation == current) {
-            uac_speaker_ring_read(&s_spk_ring, s_spk_ring_pcm, sizeof(s_spk_ring_pcm), pcm, count);
-        } else {
-            count = 0;
-        }
-        UAC_EXIT_CRITICAL();
-#endif
-        if (!count || !uac_device_spk_batch_current()) {
-            continue;
-        }
-#if !defined(UAC_SPK_RING_BYTES)
-        count = tud_audio_read(pcm, count);
+        count = read_speaker_pcm(input.generation, pcm, count, skew);
         if (!count) {
             continue;
         }
-#elif UAC_SPK_CLOCK_CONTROL
-        if (skew) {
-            uac_speaker_interpolate((int16_t *)pcm, SPK_PERIOD_FRAMES, skew);
-            count = SPK_PERIOD_BYTES;
-            atomic_fetch_add_explicit(skew < 0 ? &s_spk_expanded : &s_spk_compressed,
-                                      1, memory_order_relaxed);
-        }
-#endif
         route.playing = true;
         esp_err_t result = s_uac_device->user_cfg.output_cb(pcm, count, s_uac_device->user_cfg.cb_ctx);
         release_requested = result == ESP_ERR_NOT_ALLOWED;

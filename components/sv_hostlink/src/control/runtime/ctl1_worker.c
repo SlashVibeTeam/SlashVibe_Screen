@@ -8,9 +8,11 @@
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
 #endif
-#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-#include "ctl1_v7.h"
-#include "ctl1_mode.h"
+#include "ctl1_tx_commands.h"
+#if SV_CTL1_TX_CONTROL_ENABLED
+#include "ctl1_streaming_session.h"
+#endif
+#if SV_CTL1_TX_CONTROL_ENABLED || SV_CTL1_TX_USB_ENABLED
 #include "sv_hostlink_maintenance.h"
 #include "slashvibe_ac710_pair_runtime.h"
 #include "slashvibe_rx_uart_ota_bridge.h"
@@ -38,7 +40,7 @@ static bool matches(sv_ctl1_ticket_t ticket)
     return binding.id == ticket.id && binding.generation == ticket.generation;
 }
 
-bool sv_ctl1_tx_active(void)
+bool sv_ctl1_tx_command_active(void)
 {
     taskENTER_CRITICAL(&lock);
     bool active = phase == CLEANUP || (phase != IDLE && strcmp(operation->target, "TX") == 0);
@@ -61,10 +63,10 @@ bool sv_ctl1_worker_ticket(sv_ctl1_ticket_t *ticket, uint32_t *deadline_ms)
 void sv_ctl1_worker_run_one(void)
 {
     taskENTER_CRITICAL(&lock);
-#if SV_CTL1_V7_TX
+#if SV_CTL1_TX_CONTROL_ENABLED
     if (phase == CLEANUP) {
         taskEXIT_CRITICAL(&lock);
-        sv_ctl1_mode_cleanup();
+        sv_ctl1_streaming_cleanup();
         taskENTER_CRITICAL(&lock);
         phase = IDLE;
         taskEXIT_CRITICAL(&lock);
@@ -105,21 +107,22 @@ static void worker_main(void *unused)
     }
 }
 
-#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-static bool tx_busy(void)
+#if SV_CTL1_TX_CONTROL_ENABLED || SV_CTL1_TX_USB_ENABLED
+static bool tx_command_blocked(void)
 {
     slashvibe_ac710_pair_runtime_status_t pair;
     slashvibe_ac710_pair_runtime_get_status(&pair);
     const sv_hostlink_maintenance_platform_t *maintenance = sv_hostlink_maintenance_platform();
-    return !maintenance->settings_command_active || maintenance->settings_command_active() ||
+    return !maintenance->controller_command_active || maintenance->controller_command_active() ||
            pair.active || slashvibe_rx_uart_ota_bridge_is_active() ||
            slashvibe_tx_usb_ota_bridge_is_active() || usb_ota_session_runtime_is_active();
 }
+#endif
 
-#if SV_CTL1_V7_TX
-void sv_ctl1_mode_poll(void)
+#if SV_CTL1_TX_CONTROL_ENABLED
+void sv_ctl1_streaming_poll_cleanup(void)
 {
-    if (!worker || !sv_ctl1_mode_due() || tx_busy()) {
+    if (!worker || !sv_ctl1_streaming_cleanup_due() || tx_command_blocked()) {
         return;
     }
     taskENTER_CRITICAL(&lock);
@@ -133,21 +136,20 @@ void sv_ctl1_mode_poll(void)
     }
 }
 #endif
-#endif
 
 static const char *start(const sv_ctl1_device_t *d, const sv_ctl1_method_t *method,
                          sv_ctl1_ticket_t ticket, sv_ctl1_value_t args)
 {
     if(args.size >= sizeof(arguments)) return "too_large";
     /* start has a single caller: the existing CDC reader. */
-#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-#if SV_CTL1_V7_TX
-    if (sv_ctl1_mode_pending()) {
-        sv_ctl1_mode_poll();
+#if SV_CTL1_TX_CONTROL_ENABLED
+    if (sv_ctl1_streaming_cleanup_pending()) {
+        sv_ctl1_streaming_poll_cleanup();
         return "busy";
     }
 #endif
-    if (strcmp(method->target, "TX") == 0 && tx_busy()) {
+#if SV_CTL1_TX_CONTROL_ENABLED || SV_CTL1_TX_USB_ENABLED
+    if (strcmp(method->target, "TX") == 0 && tx_command_blocked()) {
         return "busy";
     }
 #endif
@@ -156,6 +158,9 @@ static const char *start(const sv_ctl1_device_t *d, const sv_ctl1_method_t *meth
                                    stack, &task_storage);
         if(!worker) return "unavailable";
     }
+#if SV_CTL1_TX_CONTROL_ENABLED
+    const bool read_only = sv_ctl1_tx_is_query(method->handle);
+#endif
     taskENTER_CRITICAL(&lock);
     if(phase != IDLE) {
         taskEXIT_CRITICAL(&lock);
@@ -164,9 +169,9 @@ static const char *start(const sv_ctl1_device_t *d, const sv_ctl1_method_t *meth
     binding = ticket;
     device = *d;
     operation = method;
-#if SV_CTL1_V7_TX
-    s_read_only = sv_ctl1_tx_is_query(method->handle);
-    sv_ctl1_mode_bind(ticket.generation);
+#if SV_CTL1_TX_CONTROL_ENABLED
+    s_read_only = read_only;
+    sv_ctl1_streaming_bind_command(ticket.generation);
 #endif
     memcpy(arguments, args.text, args.size);
     arguments[args.size] = 0;
@@ -189,15 +194,15 @@ static bool take(sv_ctl1_ticket_t ticket, char *out, size_t size, const char **c
     if(length >= size) *code = "too_large";
     else memcpy(out, body, length + 1);
     *finished = finished_ms;
-#if SV_CTL1_V7_TX
-    /* An OPEN that finished too late may already have enabled the UART feed.
-     * No samples are authorized until the host gets a new successful OPEN. */
-    if (operation->handle == sv_ctl1_tx_open &&
+#if SV_CTL1_TX_CONTROL_ENABLED
+    /* An expired first OPEN cannot grant access. The session decides whether
+     * a repeated OPEN retains an existing subscription. */
+    if (operation->handle == sv_ctl1_imu_stream_open &&
         (!*code || !strcmp(*code, "outcome_unknown"))) {
         bool uncertain = *code || finished_ms - binding.started_ms >= operation->timeout_ms;
-        sv_ctl1_mode_await_open(uncertain ? 0 : binding.id, uncertain);
-    } else if (operation->handle == sv_ctl1_tx_close && !*code) {
-        sv_ctl1_mode_await_open(0, false);
+        sv_ctl1_streaming_note_open_result(binding.id, uncertain);
+    } else if (operation->handle == sv_ctl1_imu_stream_close && !*code) {
+        sv_ctl1_streaming_reset_imu_delivery();
     }
 #endif
     phase = IDLE;
@@ -211,9 +216,9 @@ static bool abandon(sv_ctl1_ticket_t ticket)
     bool may_have_run = false;
     if(matches(ticket)) {
         may_have_run = !s_read_only && (phase == RUNNING || phase == DONE || phase == ABANDONED);
-#if SV_CTL1_V7_TX
-        if (may_have_run && operation->handle == sv_ctl1_tx_open) {
-            sv_ctl1_mode_await_open(0, true);
+#if SV_CTL1_TX_CONTROL_ENABLED
+        if (may_have_run && operation->handle == sv_ctl1_imu_stream_open) {
+            sv_ctl1_streaming_note_open_result(binding.id, true);
         }
 #endif
         phase = (phase == RUNNING || phase == ABANDONED) ? ABANDONED : IDLE;

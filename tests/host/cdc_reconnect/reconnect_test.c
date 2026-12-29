@@ -188,12 +188,12 @@ void slashvibe_hostlink_device_frame(const uint8_t *data, size_t n) { (void)data
 static void unused_event(void) {}
 static void unused_flag(bool value) { (void)value; }
 static bool can_enable(void) { return true; }
-static bool settings_command_active(void) { return false; }
+static bool controller_command_active(void) { return false; }
 const sv_hostlink_maintenance_platform_t *sv_hostlink_maintenance_platform(void)
 {
     static const sv_hostlink_maintenance_platform_t platform = {
         .set_periodic_suppressed = unused_flag,
-        .settings_command_active = settings_command_active,
+        .controller_command_active = controller_command_active,
         .image_release_for_ota = can_enable,
         .image_abort = unused_event,
     };

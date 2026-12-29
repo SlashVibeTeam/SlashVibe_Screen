@@ -125,6 +125,34 @@ static void *s_ota_status_context;
 /* One explicit LOG read at a time, below maintenance and heartbeat traffic. */
 static uint64_t s_log_queued_until_us;
 
+/* One request stays live until return. The USB worker copies its ID and retains no stack pointers. */
+static uint32_t s_control_next;
+static struct {
+    uint32_t id;
+    uint32_t host_generation;
+    uint32_t enumerations;
+    uint32_t ping_timeouts;
+    int64_t deadline_us;
+    bool (*is_current)(uint32_t generation);
+    slashvibe_tx_usb_control_frame_t request;
+    bool issued;
+    esp_err_t result;
+} s_control;
+
+static bool control_link_ready(void)
+{
+    return s_status.runtime_started && s_session.ac710_compat &&
+           s_session.status.enumerated && s_session.status.protocol_ready &&
+           !atomic_load(&s_stop_requested) && !atomic_load(&s_disconnect_pending) &&
+           !atomic_load(&s_close_pending);
+}
+
+static bool control_link_current(void)
+{
+    return control_link_ready() && s_session.status.enumerations == s_control.enumerations &&
+           s_session.status.ping_timeouts == s_control.ping_timeouts;
+}
+
 /* ID 1 requests PING. Local IDs starting at 3 distinguish stale queue entries.
  * s_lock protects the probe state. Only one synchronous caller may wait at a time. */
 static uint32_t s_ping_probe_next = 2;
@@ -495,8 +523,10 @@ static void cdc_event(const cdc_acm_host_dev_event_data_t *event,
 
 static void request_close(void)
 {
-    atomic_store(&s_close_pending, true);
-    if (s_worker_task != NULL) xTaskNotifyGive(s_worker_task);
+    /* Persistent power loss or shutdown must not make the worker wake itself on every pass. */
+    if (!atomic_exchange(&s_close_pending, true) && s_worker_task != NULL) {
+        xTaskNotifyGive(s_worker_task);
+    }
 }
 
 static esp_err_t service_close(void)
@@ -657,304 +687,419 @@ static esp_err_t send_wire(const uint8_t *wire, size_t length, uint32_t timeout_
     return result;
 }
 
-static void worker(void *context)
+/* The worker owns timers and transmit buffers. Opening and closing have independent backoff. */
+typedef struct {
+    uint32_t due_ms;
+    uint32_t delay_ms;
+} retry_timer_t;
+
+typedef struct {
+    retry_timer_t open;
+    retry_timer_t close;
+    uint32_t next_device_poll_ms;
+    bool power_was_ready;
+} connection_timers_t;
+
+static void defer_retry(retry_timer_t *timer, uint32_t now_ms, uint32_t maximum_ms)
 {
-    (void)context;
+    timer->due_ms = now_ms + timer->delay_ms;
+    const uint32_t doubled = timer->delay_ms * 2u;
+    timer->delay_ms = doubled < maximum_ms ? doubled : maximum_ms;
+}
+
+static bool update_connection_state(connection_timers_t *timers, bool power_healthy,
+                                    const board_pogo_power_status_t *power, uint32_t now_ms)
+{
+    if ((int32_t)(now_ms - timers->next_device_poll_ms) >= 0) {
+        usb_host_lib_info_t host_info = {0};
+        if (usb_host_lib_info(&host_info) == ESP_OK) {
+            diag_host_count(host_info.num_devices);
+        }
+        timers->next_device_poll_ms = now_ms + TX_USB_DEVICE_POLL_MS;
+    }
+
+    if (!power_healthy) {
+        s_power_ready_since_ms = 0u;
+    } else if (s_power_ready_since_ms == 0u) {
+        s_power_ready_since_ms = now_ms;
+    }
+    const bool ready = power_healthy &&
+        now_ms - s_power_ready_since_ms >= CONFIG_SLASHVIBE_TX_USB_VBUS_STABLE_MS;
+    if (!ready || !timers->power_was_ready) {
+        /* Try opening as soon as VBUS stabilizes. */
+        timers->open = (retry_timer_t){now_ms, TX_USB_OPEN_RETRY_INITIAL_MS};
+    }
+    timers->power_was_ready = ready;
+    portENTER_CRITICAL(&s_lock);
+    slashvibe_tx_usb_session_set_power(&s_session, ready,
+        power->fault_active || power->fault_latched);
+    s_status.session = s_session.status;
+    const bool has_device = s_cdc != NULL;
+    portEXIT_CRITICAL(&s_lock);
+    const bool disconnected = atomic_exchange(&s_disconnect_pending, false);
+    if (disconnected) {
+        timers->open.delay_ms = TX_USB_OPEN_RETRY_INITIAL_MS;
+        timers->open.due_ms = now_ms + timers->open.delay_ms;
+    }
+    if (disconnected || (has_device && (!ready || atomic_load(&s_stop_requested)))) {
+        request_close();
+    }
+    return ready;
+}
+
+static void retry_close(retry_timer_t *timer, uint32_t now_ms)
+{
+    /* Zero delay marks the first try. A valid due_ms may wrap to zero. */
+    if (!timer->delay_ms) {
+        timer->delay_ms = TX_USB_CLOSE_RETRY_INITIAL_MS;
+    } else if ((int32_t)(now_ms - timer->due_ms) < 0) {
+        return;
+    }
+    if (service_close() == ESP_OK) {
+        *timer = (retry_timer_t){0};
+    } else {
+        const uint32_t failed_ms = (uint32_t)(esp_timer_get_time() / 1000);
+        defer_retry(timer, failed_ms, TX_USB_CLOSE_RETRY_MAX_MS);
+    }
+}
+
+static bool service_connection(connection_timers_t *timers)
+{
+    board_pogo_power_status_t power;
+    const bool power_healthy = pogo_is_ready(&power);
+    const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    const bool ready = update_connection_state(timers, power_healthy, &power, now_ms);
+    if (atomic_load(&s_close_pending)) {
+        retry_close(&timers->close, now_ms);
+        return false;
+    }
+    if (atomic_load(&s_stop_requested) || !atomic_load(&s_activated)) {
+        return false;
+    }
+    portENTER_CRITICAL(&s_lock);
+    const bool needs_open = s_cdc == NULL;
+    portEXIT_CRITICAL(&s_lock);
+    if (ready && needs_open && (int32_t)(now_ms - timers->open.due_ms) >= 0) {
+        if (try_open()) {
+            timers->open = (retry_timer_t){now_ms, TX_USB_OPEN_RETRY_INITIAL_MS};
+        } else {
+            defer_retry(&timers->open, now_ms, TX_USB_OPEN_RETRY_MAX_MS);
+        }
+    }
+    return true;
+}
+
+static void feed_received(const uint8_t *rx, size_t received)
+{
+    slashvibe_tx_usb_ota_status_t ota_status = {0};
+    slashvibe_tx_usb_ota_status_cb_t ota_callback = NULL;
+    void *ota_context = NULL;
+    uint32_t ota_request_id = 0u;
+    portENTER_CRITICAL(&s_lock);
+    const uint32_t ota_generation = s_session.status.ota.generation;
+    slashvibe_tx_usb_session_feed(&s_session, rx, received,
+                                  (uint64_t)esp_timer_get_time());
+    s_status.session = s_session.status;
+    ping_probe_observe();
+    if (s_session.status.ota.generation != ota_generation) {
+        ota_status = s_session.status.ota;
+        ota_callback = s_ota_status_callback;
+        ota_context = s_ota_status_context;
+        ota_request_id = s_ota_last_tracked ? s_ota_last_request_id : 0u;
+        s_ota_query_until_us = 0u;
+        /* Only a reply to the latest transmitted request proving the
+         * TX application is idle may release OTA ownership. An old
+         * status or an error during DATA is not proof of OTA exit. */
+        if (ota_status.sequence == s_ota_last_wire_sequence &&
+            ota_status.state == SLASHVIBE_TX_USB_OTA_STATE_RUNNING) {
+            s_ota_active = false;
+        }
+    }
+    portEXIT_CRITICAL(&s_lock);
+    if (ota_callback != NULL) {
+        ota_callback(&ota_status, ota_request_id, ota_context);
+    }
+}
+
+static void drain_received(void)
+{
     uint8_t rx[64];
-    uint8_t wire[SLASHVIBE_AW_UART_TX_MAX_WIRE];
-    uint8_t decoded[SLASHVIBE_AW_UART_TX_MAX_DECODED];
-    uint32_t request;
-    tx_usb_ota_request_t ota_request;
-    uint32_t next_open_ms = 0u;
-    uint32_t open_retry_ms = TX_USB_OPEN_RETRY_INITIAL_MS;
-    uint32_t next_close_ms = 0u;
-    uint32_t close_retry_ms = TX_USB_CLOSE_RETRY_INITIAL_MS;
-    uint32_t next_device_poll_ms = 0u;
-    bool power_was_ready = false;
-    for (;;) {
-        portENTER_CRITICAL(&s_lock);
-        slashvibe_tx_usb_session_shipping_tick(&s_session, (uint64_t)esp_timer_get_time());
-        portEXIT_CRITICAL(&s_lock);
-        board_pogo_power_status_t power;
-        const bool power_healthy = pogo_is_ready(&power);
-        const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
-        if ((int32_t)(now_ms - next_device_poll_ms) >= 0) {
-            usb_host_lib_info_t host_info = {0};
-            if (usb_host_lib_info(&host_info) == ESP_OK) {
-                diag_host_count(host_info.num_devices);
-            }
-            next_device_poll_ms = now_ms + TX_USB_DEVICE_POLL_MS;
-        }
-
-        if (!power_healthy) {
-            s_power_ready_since_ms = 0u;
-        } else if (s_power_ready_since_ms == 0u) {
-            s_power_ready_since_ms = now_ms;
-        }
-        const bool ready = power_healthy &&
-            now_ms - s_power_ready_since_ms >=
-                CONFIG_SLASHVIBE_TX_USB_VBUS_STABLE_MS;
-        if (!ready) {
-            open_retry_ms = TX_USB_OPEN_RETRY_INITIAL_MS;
-            next_open_ms = now_ms;
-        } else if (!power_was_ready) {
-            /* First attempt after the protected VBUS settle gate is immediate. */
-            open_retry_ms = TX_USB_OPEN_RETRY_INITIAL_MS;
-            next_open_ms = now_ms;
-        }
-        power_was_ready = ready;
-        portENTER_CRITICAL(&s_lock);
-        slashvibe_tx_usb_session_set_power(&s_session, ready,
-            power.fault_active || power.fault_latched);
-        s_status.session = s_session.status;
-        const bool has_device = s_cdc != NULL;
-        portEXIT_CRITICAL(&s_lock);
-        if (!ready && has_device) {
-            request_close();
-            next_close_ms = now_ms;
-        }
-        if (atomic_exchange(&s_disconnect_pending, false)) {
-            request_close();
-            next_close_ms = now_ms;
-            open_retry_ms = TX_USB_OPEN_RETRY_INITIAL_MS;
-            next_open_ms = now_ms + open_retry_ms;
-        }
-        if (atomic_load(&s_stop_requested) && has_device) {
-            request_close();
-            next_close_ms = now_ms;
-        }
-        if (atomic_load(&s_close_pending)) {
-            if ((int32_t)(now_ms - next_close_ms) >= 0) {
-                const esp_err_t close_result = service_close();
-                if (close_result == ESP_OK) {
-                    close_retry_ms = TX_USB_CLOSE_RETRY_INITIAL_MS;
-                    next_close_ms = now_ms;
-                } else {
-                    next_close_ms = now_ms + close_retry_ms;
-                    if (close_retry_ms < TX_USB_CLOSE_RETRY_MAX_MS) {
-                        close_retry_ms *= 2u;
-                        if (close_retry_ms > TX_USB_CLOSE_RETRY_MAX_MS) {
-                            close_retry_ms = TX_USB_CLOSE_RETRY_MAX_MS;
-                        }
-                    }
-                }
-            }
-            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TX_USB_WORKER_PERIOD_MS));
-            continue;
-        }
-        if (atomic_load(&s_stop_requested)) {
-            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TX_USB_WORKER_PERIOD_MS));
-            continue;
-        }
-        if (!atomic_load(&s_activated)) {
-            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TX_USB_WORKER_PERIOD_MS));
-            continue;
-        }
-
-        portENTER_CRITICAL(&s_lock);
-        const bool needs_open = s_cdc == NULL;
-        portEXIT_CRITICAL(&s_lock);
-        if (ready && needs_open && (int32_t)(now_ms - next_open_ms) >= 0) {
-            if (try_open()) {
-                open_retry_ms = TX_USB_OPEN_RETRY_INITIAL_MS;
-                next_open_ms = now_ms;
-            } else {
-                next_open_ms = now_ms + open_retry_ms;
-                if (open_retry_ms < TX_USB_OPEN_RETRY_MAX_MS) {
-                    open_retry_ms *= 2u;
-                    if (open_retry_ms > TX_USB_OPEN_RETRY_MAX_MS) {
-                        open_retry_ms = TX_USB_OPEN_RETRY_MAX_MS;
-                    }
-                }
-            }
-        }
-        size_t received;
-        while ((received = xStreamBufferReceive(s_rx_stream, rx, sizeof(rx), 0u)) > 0u) {
-            slashvibe_tx_usb_ota_status_t ota_status = {0};
-            slashvibe_tx_usb_ota_status_cb_t ota_callback = NULL;
-            void *ota_context = NULL;
-            uint32_t ota_request_id = 0u;
+    size_t received;
+    while ((received = xStreamBufferReceive(s_rx_stream, rx, sizeof(rx), 0u)) > 0u) {
+        feed_received(rx, received);
+        for (unsigned i = 0u; i < 8u; ++i) {
+            uint8_t log[13];
             portENTER_CRITICAL(&s_lock);
-            const uint32_t ota_generation = s_session.status.ota.generation;
-            slashvibe_tx_usb_session_feed(&s_session, rx, received,
-                                          (uint64_t)esp_timer_get_time());
-            s_status.session = s_session.status;
-            ping_probe_observe();
-            if (s_session.status.ota.generation != ota_generation) {
-                ota_status = s_session.status.ota;
-                ota_callback = s_ota_status_callback;
-                ota_context = s_ota_status_context;
-                ota_request_id = s_ota_last_tracked ? s_ota_last_request_id : 0u;
-                s_ota_query_until_us = 0u;
-                /* Only a reply to the latest transmitted request proving the
-                 * TX application is idle may release OTA ownership. An old
-                 * status or an error during DATA is not proof of OTA exit. */
-                if (ota_status.sequence == s_ota_last_wire_sequence &&
-                    ota_status.state == SLASHVIBE_TX_USB_OTA_STATE_RUNNING)
-                    s_ota_active = false;
-            }
+            const bool have_log = slashvibe_tx_usb_session_take_log(&s_session, log);
+            const uint32_t drops = s_session.status.log_queue_drops;
             portEXIT_CRITICAL(&s_lock);
-            if (ota_callback != NULL)
-                ota_callback(&ota_status, ota_request_id, ota_context);
-            for (unsigned i = 0u; i < 8u; ++i) {
-                uint8_t log[13];
-                portENTER_CRITICAL(&s_lock);
-                const bool have_log = slashvibe_tx_usb_session_take_log(&s_session, log);
-                const uint32_t drops = s_session.status.log_queue_drops;
-                portEXIT_CRITICAL(&s_lock);
-                if (!have_log) break;
-                /* Hex framing keeps native log text out of the host command
-                 * stream. Emit only outside the session spinlock. */
-                if(s_platform.write_formatted != NULL) s_platform.write_formatted(
-                    "SVDBG:TXLOG count=%u flags=%u dropped=%u queue_drops=%lu hex=%02x%02x%02x%02x%02x%02x%02x%02x",
+            if (!have_log) {
+                break;
+            }
+            /* Log outside the lock. Hex encoding keeps device text out of the host command stream. */
+            if (s_platform.write_formatted != NULL) {
+                s_platform.write_formatted(
+                    "SVDBG:TXLOG count=%u flags=%u dropped=%u queue_drops=%lu "
+                    "hex=%02x%02x%02x%02x%02x%02x%02x%02x",
                     log[1], log[2], (unsigned)(log[3] | (log[4] << 8)),
                     (unsigned long)drops, log[5], log[6], log[7], log[8],
                     log[9], log[10], log[11], log[12]);
             }
-            /* Drain every channel-4 record, including coalesced USB reads. */
-            for (unsigned i = 0u; i < 8u; ++i) {
-                uint8_t pair[8];
+        }
+        /* A single USB read can contain several pairing messages. Deliver each outside the lock. */
+        for (unsigned i = 0u; i < 8u; ++i) {
+            uint8_t pair[8];
+            portENTER_CRITICAL(&s_lock);
+            const bool have_pair = slashvibe_tx_usb_session_take_pair(&s_session, pair);
+            slashvibe_tx_usb_pair_cb_t callback = s_status.pair_active ? s_pair_callback : NULL;
+            void *pair_context = s_pair_context;
+            portEXIT_CRITICAL(&s_lock);
+            if (!have_pair) {
+                break;
+            }
+            if (callback == NULL || !callback(pair, pair_context)) {
                 portENTER_CRITICAL(&s_lock);
-                const bool have_pair = slashvibe_tx_usb_session_take_pair(&s_session, pair);
-                slashvibe_tx_usb_pair_cb_t callback = s_status.pair_active ? s_pair_callback : NULL;
-                void *pair_context = s_pair_context;
+                s_status.pair_queue_drops++;
                 portEXIT_CRITICAL(&s_lock);
-                if (!have_pair) break;
-                if (callback == NULL || !callback(pair, pair_context)) {
-                    portENTER_CRITICAL(&s_lock);
-                    s_status.pair_queue_drops++;
-                    portEXIT_CRITICAL(&s_lock);
-                }
             }
         }
-        bool send = false;
-        size_t wire_length = 0u;
-        uint16_t ota_wire_sequence = 0u;
-        bool pair_inflight = false;
-        bool shipping_send = false;
-        uint32_t probe_request = 0;
-        tx_usb_pair_request_t pair_request;
-        if (xQueueReceive(s_ota_queue, &ota_request, 0u) == pdTRUE) {
-            portENTER_CRITICAL(&s_lock);
-            send = ota_request.disconnects == s_session.status.disconnects &&
-                (uint64_t)esp_timer_get_time() < ota_request.deadline_us &&
-                slashvibe_tx_usb_session_encode_ota(
-                &s_session, ota_request.payload, ota_request.length, decoded,
-                wire, &wire_length, &ota_wire_sequence);
-            if (s_ota_pending != 0u) s_ota_pending--;
-            if (send) {
-                if (ota_request.payload[0] != SLASHVIBE_TX_USB_OTA_OP_QUERY)
-                    s_ota_active = true;
-                else
-                    s_ota_query_until_us = ota_request.deadline_us;
-                s_ota_last_wire_sequence = ota_wire_sequence;
-                s_ota_last_request_id = ota_request.request_id;
-                s_ota_last_tracked = ota_request.tracked;
-            }
-            s_status.session = s_session.status;
-            portEXIT_CRITICAL(&s_lock);
+    }
+}
+
+/* Send at most one frame per pass. Only a nonzero ota_sequence identifies an OTA failure. */
+typedef struct {
+    tx_usb_ota_request_t ota;
+    uint8_t wire[SLASHVIBE_AW_UART_TX_MAX_WIRE];
+    size_t length;
+    uint16_t ota_sequence;
+    uint32_t probe;
+    uint32_t control;
+    uint32_t host_generation;
+    bool (*is_current)(uint32_t generation);
+    bool pair;
+    bool shipping;
+} tx_usb_send_t;
+
+static bool encode_queued_ota(tx_usb_send_t *tx)
+{
+    uint8_t decoded[SLASHVIBE_AW_UART_TX_MAX_DECODED];
+    portENTER_CRITICAL(&s_lock);
+    const bool send = tx->ota.disconnects == s_session.status.disconnects &&
+        (uint64_t)esp_timer_get_time() < tx->ota.deadline_us &&
+        slashvibe_tx_usb_session_encode_ota(
+            &s_session, tx->ota.payload, tx->ota.length, decoded,
+            tx->wire, &tx->length, &tx->ota_sequence);
+    if (s_ota_pending != 0u) {
+        s_ota_pending--;
+    }
+    if (send) {
+        if (tx->ota.payload[0] != SLASHVIBE_TX_USB_OTA_OP_QUERY) {
+            s_ota_active = true;
+        } else {
+            s_ota_query_until_us = tx->ota.deadline_us;
+        }
+        s_ota_last_wire_sequence = tx->ota_sequence;
+        s_ota_last_request_id = tx->ota.request_id;
+        s_ota_last_tracked = tx->ota.tracked;
+    }
+    s_status.session = s_session.status;
+    portEXIT_CRITICAL(&s_lock);
+    if (!send) {
+        const bool expired = (uint64_t)esp_timer_get_time() >= tx->ota.deadline_us;
+        note_send_failure(&tx->ota, 0u, 1u,
+            expired ? ESP_ERR_TIMEOUT : ESP_ERR_INVALID_STATE, 0u,
+            SV_MIC_OTA_QUEUE_TIMEOUT_MS,
+            (uint32_t)((uint64_t)esp_timer_get_time() -
+                (tx->ota.deadline_us -
+                 (uint64_t)SV_MIC_OTA_QUEUE_TIMEOUT_MS * 1000u)));
+    }
+    return send;
+}
+
+static bool encode_queued(tx_usb_send_t *tx)
+{
+    if (xQueueReceive(s_ota_queue, &tx->ota, 0u) == pdTRUE) {
+        return encode_queued_ota(tx);
+    }
+    bool send = false;
+    uint32_t request;
+    tx_usb_pair_request_t pair_request;
+    if (xQueueReceive(s_pair_queue, &pair_request, 0u) == pdTRUE) {
+        portENTER_CRITICAL(&s_lock);
+        if (s_status.pair_active && pair_request.generation == s_pair_generation) {
+            send = slashvibe_tx_usb_session_encode_pair(&s_session,
+                pair_request.payload, tx->wire, &tx->length);
+            s_pair_inflight = tx->pair = send;
             if (!send) {
-                const bool expired = (uint64_t)esp_timer_get_time() >= ota_request.deadline_us;
-                note_send_failure(&ota_request, 0u, 1u,
-                    expired ? ESP_ERR_TIMEOUT : ESP_ERR_INVALID_STATE, 0u,
-                    SV_MIC_OTA_QUEUE_TIMEOUT_MS,
-                    (uint32_t)((uint64_t)esp_timer_get_time() -
-                        (ota_request.deadline_us -
-                         (uint64_t)SV_MIC_OTA_QUEUE_TIMEOUT_MS * 1000u)));
-            }
-        } else if (xQueueReceive(s_pair_queue, &pair_request, 0u) == pdTRUE) {
-            portENTER_CRITICAL(&s_lock);
-            if (s_status.pair_active && pair_request.generation == s_pair_generation) {
-                send = slashvibe_tx_usb_session_encode_pair(&s_session,
-                    pair_request.payload, wire, &wire_length);
-                s_pair_inflight = pair_inflight = send;
-                if (!send) s_status.pair_tx_errors++;
-            }
-            portEXIT_CRITICAL(&s_lock);
-        } else if (xQueueReceive(s_ping_queue, &request, 0u) == pdTRUE) {
-            portENTER_CRITICAL(&s_lock);
-            if (request >= 3u) {
-                send = ping_probe_encode(request, wire, &wire_length);
-                if(send) probe_request = request;
-            } else {
-                send = slashvibe_tx_usb_session_request_ping(
-                    &s_session, (uint64_t)esp_timer_get_time(), wire, &wire_length);
-            }
-            s_status.session = s_session.status;
-            portEXIT_CRITICAL(&s_lock);
-        }
-        uint32_t timeouts_before;
-        portENTER_CRITICAL(&s_lock);
-        timeouts_before = s_session.status.ping_timeouts;
-        portEXIT_CRITICAL(&s_lock);
-        if (!send) {
-            portENTER_CRITICAL(&s_lock);
-            send = slashvibe_tx_usb_session_tick(
-                &s_session, (uint64_t)esp_timer_get_time(),
-                CONFIG_SLASHVIBE_TX_USB_PING_TIMEOUT_MS,
-                CONFIG_SLASHVIBE_TX_USB_HEARTBEAT_MS, wire, &wire_length);
-            s_status.session = s_session.status;
-            portEXIT_CRITICAL(&s_lock);
-        }
-        /* Heartbeats above retain priority. This single slot is sent only by
-         * the existing worker; never replay it after USB close or timeout. */
-        if (!send) {
-            portENTER_CRITICAL(&s_lock);
-            shipping_send = send = slashvibe_tx_usb_session_encode_shipping(
-                &s_session, (uint64_t)esp_timer_get_time(), wire, sizeof(wire), &wire_length);
-            portEXIT_CRITICAL(&s_lock);
-        }
-        portENTER_CRITICAL(&s_lock);
-        const bool heartbeat_timed_out =
-            s_session.status.ping_timeouts != timeouts_before;
-        if (!send && s_log_queued_until_us) {
-            const uint64_t now = esp_timer_get_time();
-            if (now < s_log_queued_until_us && !s_status.pair_active && !s_ota_active &&
-                !s_ota_pending && now >= s_ota_query_until_us) {
-                send = slashvibe_tx_usb_session_request_log(
-                    &s_session, now, wire, sizeof(wire), &wire_length);
-            }
-            s_log_queued_until_us = 0;
-        }
-        portEXIT_CRITICAL(&s_lock);
-        if (heartbeat_timed_out) {
-            /* A protocol timeout is not a physical disconnect. Keep the CDC
-             * handle open and let the session return to handshake state. */
-        } else if (send) {
-            uint32_t budget_ms = ota_wire_sequence != 0u ?
-                SV_MIC_OTA_WRITE_TIMEOUT_MS : CONFIG_SLASHVIBE_TX_USB_PING_TIMEOUT_MS;
-            if(probe_request) {
-                portENTER_CRITICAL(&s_lock);
-                budget_ms = ping_probe_send_budget(probe_request);
-                portEXIT_CRITICAL(&s_lock);
-            }
-            const int64_t started_us = esp_timer_get_time();
-            const esp_err_t result = budget_ms ? send_wire(wire, wire_length, budget_ms) : ESP_ERR_TIMEOUT;
-            if(probe_request) {
-                portENTER_CRITICAL(&s_lock);
-                ping_probe_sent(probe_request, result);
-                portEXIT_CRITICAL(&s_lock);
-            }
-            if (result != ESP_OK && shipping_send) {
-                portENTER_CRITICAL(&s_lock);
-                slashvibe_tx_usb_session_shipping_send_failed(&s_session);
-                portEXIT_CRITICAL(&s_lock);
-            }
-            if (result != ESP_OK) {
-                note_send_failure(ota_wire_sequence != 0u ? &ota_request : NULL,
-                    ota_wire_sequence, 2u, result, wire_length, budget_ms,
-                    (uint32_t)(esp_timer_get_time() - started_us));
-            }
-            if (result != ESP_OK && pair_inflight) {
-                portENTER_CRITICAL(&s_lock);
                 s_status.pair_tx_errors++;
-                portEXIT_CRITICAL(&s_lock);
             }
         }
-        if (pair_inflight) {
-            portENTER_CRITICAL(&s_lock);
-            s_pair_inflight = false;
-            portEXIT_CRITICAL(&s_lock);
+        portEXIT_CRITICAL(&s_lock);
+    } else if (xQueueReceive(s_ping_queue, &request, 0u) == pdTRUE) {
+        portENTER_CRITICAL(&s_lock);
+        if (request >= 3u) {
+            send = ping_probe_encode(request, tx->wire, &tx->length);
+            if (send) {
+                tx->probe = request;
+            }
+        } else {
+            send = slashvibe_tx_usb_session_request_ping(
+                &s_session, (uint64_t)esp_timer_get_time(), tx->wire, &tx->length);
+        }
+        s_status.session = s_session.status;
+        portEXIT_CRITICAL(&s_lock);
+    }
+    return send;
+}
+
+static bool prepare_send(tx_usb_send_t *tx)
+{
+    tx->length = 0;
+    tx->ota_sequence = 0;
+    tx->probe = 0;
+    tx->control = 0;
+    tx->pair = false;
+    tx->shipping = false;
+    bool send = encode_queued(tx);
+    portENTER_CRITICAL(&s_lock);
+    const uint32_t timeouts_before = s_session.status.ping_timeouts;
+    portEXIT_CRITICAL(&s_lock);
+    if (!send) {
+        portENTER_CRITICAL(&s_lock);
+        send = slashvibe_tx_usb_session_tick(
+            &s_session, (uint64_t)esp_timer_get_time(),
+            CONFIG_SLASHVIBE_TX_USB_PING_TIMEOUT_MS,
+            CONFIG_SLASHVIBE_TX_USB_HEARTBEAT_MS, tx->wire, &tx->length);
+        s_status.session = s_session.status;
+        portEXIT_CRITICAL(&s_lock);
+    }
+    /* Heartbeats above retain priority. This single slot is sent only by
+     * the existing worker; never replay it after USB close or timeout. */
+    if (!send) {
+        portENTER_CRITICAL(&s_lock);
+        tx->shipping = send = slashvibe_tx_usb_session_encode_shipping(
+            &s_session, (uint64_t)esp_timer_get_time(), tx->wire, sizeof(tx->wire), &tx->length);
+        portEXIT_CRITICAL(&s_lock);
+    }
+    portENTER_CRITICAL(&s_lock);
+    const bool heartbeat_timed_out =
+        s_session.status.ping_timeouts != timeouts_before;
+    if (!send && s_control.id && !s_control.issued &&
+        s_control.result == ESP_ERR_NOT_FINISHED && control_link_current() &&
+        !s_session.status.ping_pending) {
+        tx->control = s_control.id;
+        tx->host_generation = s_control.host_generation;
+        tx->is_current = s_control.is_current;
+        send = true;
+    }
+    if (!send && s_log_queued_until_us) {
+        const uint64_t now = esp_timer_get_time();
+        if (now < s_log_queued_until_us && !s_status.pair_active && !s_ota_active &&
+            !s_ota_pending && now >= s_ota_query_until_us) {
+            send = slashvibe_tx_usb_session_request_log(
+                &s_session, now, tx->wire, sizeof(tx->wire), &tx->length);
+        }
+        s_log_queued_until_us = 0;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    /* A heartbeat timeout restarts the handshake on the existing CDC connection. */
+    return send && !heartbeat_timed_out;
+}
+
+static uint32_t encode_control_for_send(tx_usb_send_t *tx)
+{
+    /* Call the host outside the BSP lock. The request may expire or be replaced meanwhile. */
+    const bool current = tx->is_current(tx->host_generation);
+    portENTER_CRITICAL(&s_lock);
+    if (tx->control != s_control.id) {
+        portEXIT_CRITICAL(&s_lock);
+        return 0;
+    }
+    uint32_t budget_ms = 0;
+    const int64_t remaining_ms = (s_control.deadline_us - esp_timer_get_time()) / 1000;
+    if (!current || !control_link_current()) {
+        s_control.result = ESP_ERR_INVALID_STATE;
+    } else if (remaining_ms <= 0) {
+        s_control.result = ESP_ERR_TIMEOUT;
+    } else if (!slashvibe_tx_usb_session_encode_control(&s_session, &s_control.request,
+                   tx->wire, sizeof(tx->wire), &tx->length)) {
+        s_control.result = ESP_ERR_INVALID_ARG;
+    } else {
+        s_control.issued = true;
+        budget_ms = remaining_ms < CONFIG_SLASHVIBE_TX_USB_PING_TIMEOUT_MS
+            ? (uint32_t)remaining_ms : CONFIG_SLASHVIBE_TX_USB_PING_TIMEOUT_MS;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return budget_ms;
+}
+
+static void transmit_prepared(tx_usb_send_t *tx)
+{
+    uint32_t budget_ms = tx->ota_sequence != 0u ?
+        SV_MIC_OTA_WRITE_TIMEOUT_MS : CONFIG_SLASHVIBE_TX_USB_PING_TIMEOUT_MS;
+    if (tx->control) {
+        budget_ms = encode_control_for_send(tx);
+        if (!budget_ms) {
+            return;
+        }
+    } else if (tx->probe) {
+        portENTER_CRITICAL(&s_lock);
+        budget_ms = ping_probe_send_budget(tx->probe);
+        portEXIT_CRITICAL(&s_lock);
+    }
+    const int64_t started_us = esp_timer_get_time();
+    const esp_err_t result = budget_ms ? send_wire(tx->wire, tx->length, budget_ms)
+                                       : ESP_ERR_TIMEOUT;
+    if (tx->probe) {
+        portENTER_CRITICAL(&s_lock);
+        ping_probe_sent(tx->probe, result);
+        portEXIT_CRITICAL(&s_lock);
+    }
+    if (result == ESP_OK) {
+        return;
+    }
+    if (tx->control) {
+        portENTER_CRITICAL(&s_lock);
+        if (tx->control == s_control.id) {
+            s_control.result = result;
+        }
+        portEXIT_CRITICAL(&s_lock);
+    } else if (tx->shipping) {
+        portENTER_CRITICAL(&s_lock);
+        slashvibe_tx_usb_session_shipping_send_failed(&s_session);
+        portEXIT_CRITICAL(&s_lock);
+    }
+    note_send_failure(tx->ota_sequence != 0u ? &tx->ota : NULL,
+        tx->ota_sequence, 2u, result, tx->length, budget_ms,
+        (uint32_t)(esp_timer_get_time() - started_us));
+    if (tx->pair) {
+        portENTER_CRITICAL(&s_lock);
+        s_status.pair_tx_errors++;
+        portEXIT_CRITICAL(&s_lock);
+    }
+}
+
+static void tx_usb_worker(void *context)
+{
+    (void)context;
+    connection_timers_t timers = {
+        .open.delay_ms = TX_USB_OPEN_RETRY_INITIAL_MS,
+    };
+    tx_usb_send_t tx;
+    for (;;) {
+        portENTER_CRITICAL(&s_lock);
+        slashvibe_tx_usb_session_shipping_tick(&s_session, (uint64_t)esp_timer_get_time());
+        portEXIT_CRITICAL(&s_lock);
+        if (service_connection(&timers)) {
+            drain_received();
+            if (prepare_send(&tx)) {
+                transmit_prepared(&tx);
+            }
+            if (tx.pair) {
+                portENTER_CRITICAL(&s_lock);
+                s_pair_inflight = false;
+                portEXIT_CRITICAL(&s_lock);
+            }
         }
         (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TX_USB_WORKER_PERIOD_MS));
     }
@@ -1049,7 +1194,7 @@ esp_err_t slashvibe_tx_usb_runtime_prepare(void)
         return diag_prepare_result(result, 6u);
     }
     s_status.cdc_driver_installed = true;
-    s_worker_task = xTaskCreateStatic(worker, "tx_usb_maint",
+    s_worker_task = xTaskCreateStatic(tx_usb_worker, "tx_usb_maint",
                                       TX_USB_WORKER_STACK, NULL,
                                       TX_USB_WORKER_PRIORITY,
                                       s_worker_task_stack,
@@ -1153,6 +1298,82 @@ esp_err_t bsp_mic_tx_usb_probe_ping(uint32_t timeout_ms, bsp_mic_tx_usb_ping_rec
     }
 }
 
+esp_err_t bsp_mic_tx_usb_control_exchange(const slashvibe_tx_usb_control_frame_t *request,
+    uint32_t deadline_ms, uint32_t generation, bool (*is_current)(uint32_t),
+    slashvibe_tx_usb_control_frame_t *reply, bool *issued)
+{
+    if (issued) {
+        *issued = false;
+    }
+    if (!request || !reply || !issued || !is_current ||
+        !slashvibe_tx_usb_control_valid(request->payload)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    const int64_t now_us = esp_timer_get_time();
+    const int32_t remaining_ms = (int32_t)(deadline_ms - (uint32_t)(now_us / 1000));
+    if (remaining_ms <= 0) {
+        return ESP_ERR_TIMEOUT;
+    }
+    if (remaining_ms > BSP_MIC_TX_USB_CONTROL_TIMEOUT_MS) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!is_current(generation) || !s_platform.other_maintenance_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_platform.other_maintenance_active()) {
+        return ESP_ERR_NOT_FINISHED;
+    }
+    portENTER_CRITICAL(&s_lock);
+    if (!control_link_ready()) {
+        portEXIT_CRITICAL(&s_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_control.id || s_status.pair_active || s_pair_inflight || s_ota_active ||
+        s_ota_pending || (uint64_t)now_us < s_ota_query_until_us ||
+        s_session.status.shipping.maintenance_blocked ||
+        (request->payload[0] == SLASHVIBE_TX_USB_PING_REQUEST && s_session.control.guard_token)) {
+        portEXIT_CRITICAL(&s_lock);
+        return ESP_ERR_NOT_FINISHED;
+    }
+    if (++s_control_next == 0) {
+        ++s_control_next;
+    }
+    s_control.id = s_control_next;
+    s_control.host_generation = generation;
+    s_control.is_current = is_current;
+    s_control.enumerations = s_session.status.enumerations;
+    s_control.ping_timeouts = s_session.status.ping_timeouts;
+    s_control.deadline_us = (now_us / 1000 + remaining_ms) * 1000;
+    s_control.issued = false;
+    s_control.result = ESP_ERR_NOT_FINISHED;
+    s_control.request = *request;
+    portEXIT_CRITICAL(&s_lock);
+    xTaskNotifyGive(s_worker_task);
+
+    for (;;) {
+        const bool current = is_current(generation);
+        portENTER_CRITICAL(&s_lock);
+        esp_err_t result = s_control.result;
+        if (!current || !control_link_current()) {
+            result = ESP_ERR_INVALID_STATE;
+        } else if (esp_timer_get_time() >= s_control.deadline_us) {
+            result = ESP_ERR_TIMEOUT;
+        } else if (s_control.issued && s_session.control.reply.sequence) {
+            *reply = s_session.control.reply;
+            result = ESP_OK;
+        }
+        if (result != ESP_ERR_NOT_FINISHED) {
+            *issued = s_control.issued;
+            s_control.id = 0;
+            s_session.control.sequence = 0;
+            portEXIT_CRITICAL(&s_lock);
+            return result;
+        }
+        portEXIT_CRITICAL(&s_lock);
+        vTaskDelay(1);
+    }
+}
+
 esp_err_t slashvibe_tx_usb_runtime_request_log(void)
 {
     if (!s_platform.write_formatted) {
@@ -1197,8 +1418,8 @@ esp_err_t slashvibe_tx_usb_runtime_send_ota_tracked(const uint8_t *payload,
     tx_usb_ota_request_t request = {.length = payload_length};
     memcpy(request.payload, payload, payload_length);
     portENTER_CRITICAL(&s_lock);
-    if (!s_session.status.protocol_ready || s_session.status.shipping.maintenance_blocked ||
-        s_status.pair_active || s_pair_inflight ||
+    if (s_control.id || !s_session.status.protocol_ready ||
+        s_session.status.shipping.maintenance_blocked || s_status.pair_active || s_pair_inflight ||
         atomic_load(&s_close_pending) || atomic_load(&s_disconnect_pending)) {
         portEXIT_CRITICAL(&s_lock);
         return ESP_ERR_INVALID_STATE;
@@ -1229,7 +1450,7 @@ esp_err_t slashvibe_tx_usb_runtime_pair_claim(void)
 #if CONFIG_SLASHVIBE_TX_USB_AC710_COMPAT
     portENTER_CRITICAL(&s_lock);
     if (!s_status.runtime_started || atomic_load(&s_stop_requested) ||
-        s_status.pair_active || s_pair_inflight || s_ota_active || s_ota_pending != 0u ||
+        s_control.id || s_status.pair_active || s_pair_inflight || s_ota_active || s_ota_pending != 0u ||
         s_session.status.shipping.maintenance_blocked ||
         (uint64_t)esp_timer_get_time() < s_ota_query_until_us) {
         portEXIT_CRITICAL(&s_lock);
@@ -1301,7 +1522,7 @@ esp_err_t slashvibe_tx_usb_runtime_request_shipping(uint8_t operation)
         portEXIT_CRITICAL(&s_lock);
         return ESP_ERR_NOT_SUPPORTED;
     }
-    const bool accepted = s_status.runtime_started &&
+    const bool accepted = !s_control.id && s_status.runtime_started &&
         !atomic_load(&s_stop_requested) && !atomic_load(&s_close_pending) &&
         !atomic_load(&s_disconnect_pending) && !s_status.pair_active &&
         !s_pair_inflight && !s_ota_active && s_ota_pending == 0u &&
@@ -1447,6 +1668,21 @@ esp_err_t slashvibe_tx_usb_runtime_stop(void)
 
 esp_err_t slashvibe_tx_usb_runtime_request_ping(void)
 {
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t bsp_mic_tx_usb_control_exchange(const slashvibe_tx_usb_control_frame_t *request,
+    uint32_t deadline_ms, uint32_t generation, bool (*is_current)(uint32_t),
+    slashvibe_tx_usb_control_frame_t *reply, bool *issued)
+{
+    (void)request;
+    (void)deadline_ms;
+    (void)generation;
+    (void)is_current;
+    (void)reply;
+    if (issued) {
+        *issued = false;
+    }
     return ESP_ERR_NOT_SUPPORTED;
 }
 

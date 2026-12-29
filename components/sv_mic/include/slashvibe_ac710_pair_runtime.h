@@ -11,7 +11,7 @@ extern "C" {
 
 typedef struct {
     bool (*system_update_active)(void);
-    bool (*settings_command_active)(void);
+    bool (*controller_command_active)(void);
 } sv_mic_pair_platform_t;
 /* The startup layer's serial access to other components' occupied facts is copied; the pairing startup strategy is not changed. */
 esp_err_t sv_mic_pair_configure_platform(const sv_mic_pair_platform_t *platform);

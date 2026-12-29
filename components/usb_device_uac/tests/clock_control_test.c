@@ -1,9 +1,37 @@
 #include "uac_clock_control.h"
+#include "uac_speaker_period.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 enum { PERIOD = 192 };
+
+static void check_period(uac_speaker_clock_t *clock, bool playing, bool idle,
+                         size_t samples, size_t expected, int skew)
+{
+    const size_t available = samples * sizeof(int16_t);
+    const uint16_t period = PERIOD * sizeof(int16_t);
+    uint16_t count = uac_speaker_period_read(available, period, sizeof(int16_t), idle, 1);
+    assert(uac_speaker_adjust_read(clock, playing, idle, available, period, &count) == skew);
+    assert(count == expected * sizeof(int16_t));
+}
+
+static void check_read_schedule(void)
+{
+    uac_speaker_clock_t clock = {.streak = -15};
+    check_period(&clock, false, false, PERIOD * 2 - 1, 0, 0);
+    assert(clock.streak == 0);
+    check_period(&clock, false, false, PERIOD * 2, PERIOD, 0);
+    check_period(&clock, false, true, PERIOD - 1, PERIOD - 1, 0);
+    clock.streak = -15;
+    check_period(&clock, true, false, PERIOD - 1, 0, 0);
+    check_period(&clock, true, false, PERIOD, PERIOD - 1, -1);
+    clock.streak = 15;
+    check_period(&clock, true, false, PERIOD * 3, PERIOD + 1, 1);
+    clock.streak = 15;
+    check_period(&clock, true, true, PERIOD * 3, PERIOD, 0);
+    assert(clock.streak == 0);
+}
 
 static void check_pcm(int skew)
 {
@@ -83,6 +111,7 @@ static void run_clock(unsigned hz, int ppm, bool adaptive)
 
 int main(void)
 {
+    check_read_schedule();
     check_pcm(-1);
     check_pcm(1);
     uac_speaker_clock_t clock = {0};

@@ -15,7 +15,6 @@ RUNTIME = CONTROL / "runtime"
 HEADERS = {
     "sdkconfig.h": """
 #pragma once
-#define CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL 1
 #define CONFIG_SLASHVIBE_MIC_AC710_COMPAT 1
 #define CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE 1
 """,
@@ -64,14 +63,21 @@ typedef uint32_t StackType_t;
 
 
 def main():
-    sources = [HERE / "v7_ctl1_test.c", COMPONENTS / "slashvibe_mic_control/sv_ac710_aux.c"]
+    sources = [
+        HERE / "v7_ctl1_test.c", COMPONENTS / "slashvibe_mic_control/sv_ac710_aux.c",
+        COMPONENTS / "slashvibe_tx_usb_maintenance/slashvibe_aw_uart_v1.c",
+        COMPONENTS / "slashvibe_wire/slashvibe_wire.c",
+    ]
     sources.extend(CONTROL / f"{name}.c" for name in ("json", "session", "stream", "discovery",
                                                       "ota_inspect"))
-    sources.extend(RUNTIME / f"ctl1_{name}.c" for name in ("cdc", "queries", "worker", "v7",
-                                                           "capture", "mic", "mode", "settings"))
+    sources.extend(RUNTIME / f"ctl1_{name}.c" for name in (
+        "cdc", "queries", "worker", "tx_commands", "imu_events", "capture", "mic",
+        "streaming_session", "settings",
+    ))
     includes = [COMPONENTS / name / "include" for name in (
         "sv_hostlink", "sv_hostlink_tasks", "sv_input", "sv_mic", "slashvibe_mic_control",
-        "sv_settings", "sv_ota", "sv_usb_hdlc", "bsp",
+        "sv_settings", "sv_ota", "sv_usb_hdlc", "bsp", "slashvibe_tx_usb_maintenance",
+        "slashvibe_wire",
     )]
     with tempfile.TemporaryDirectory(prefix="v7-ctl1-") as directory:
         temp = Path(directory)
@@ -79,14 +85,30 @@ def main():
             path = temp / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(body + "\n")
-        binary = temp / "v7_ctl1"
-        subprocess.run([
-            os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
-            "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-            "-include", "sdkconfig.h", f"-I{temp}", f"-I{RUNTIME}",
-            *(f"-I{p}" for p in includes), *map(str, sources), "-o", str(binary),
-        ], cwd=temp, check=True, timeout=60)
-        subprocess.run([str(binary)], cwd=temp, check=True, timeout=10)
+        binary = temp / "ctl1"
+        # Inject capabilities without a board ID. Hall support is independent of the board and AUX.
+        for board, aux, hall, usb, ac710, wired in (
+            (7, 1, 0, 1, 1, 1), (6, 0, 1, 1, 1, 1),
+            (6, 0, 1, 0, 0, 0), (6, 0, 1, 1, 0, 1), (7, 1, 0, 1, 1, 0),
+            (None, 1, 0, 1, 1, 1), (None, 0, 1, 1, 1, 1), (None, 0, 0, 1, 1, 1),
+        ):
+            profile = f"real_v{board}_boe_3_97_no_small" if board else "host"
+            flags = [f"-DCONFIG_SLASHVIBE_BOARD_REAL_V{board}_BOE_3_97_NO_SMALL=1"] if board else []
+            print(f"CTL1 {profile} AUX={aux} Hall={hall} TX USB={usb} AC710={ac710} wired={wired}",
+                  flush=True)
+            subprocess.run([
+                os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                *flags, f'-DTEST_BOARD="{profile}"',
+                f"-DCONFIG_SLASHVIBE_MIC_TX_AUX={aux}",
+                f"-DCONFIG_SLASHVIBE_TX_HALL={hall}",
+                f"-DCONFIG_SLASHVIBE_TX_USB_MAINTENANCE_ENABLE={usb}",
+                f"-DCONFIG_SLASHVIBE_TX_USB_AC710_COMPAT={ac710}",
+                f"-DCONFIG_SLASHVIBE_TX_USB_GPIO26_27_CONFIRMED={wired}",
+                "-include", "sdkconfig.h", f"-I{temp}", f"-I{RUNTIME}",
+                *(f"-I{p}" for p in includes), *map(str, sources), "-o", str(binary),
+            ], cwd=temp, check=True, timeout=60)
+            subprocess.run([str(binary)], cwd=temp, check=True, timeout=10)
 
 
 if __name__ == "__main__":

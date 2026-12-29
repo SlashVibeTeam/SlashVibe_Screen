@@ -1,16 +1,3 @@
-# V7 uses the fixed SCH_screen_v7 pinout. Hide pin inputs to prevent stale overrides.
-# Keep the V6 diagnostic settings configurable.
-menu "SlashVibe Screen shared power pin"
-
-    config SLASHVIBE_POGO_EN_GPIO
-        int "POGO power-switch enable GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        depends on SLASHVIBE_POGO_POWER_ENABLE
-        default 32 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 25
-        range 0 54
-
-endmenu
-
 menu "SlashVibe USB device identity"
 
     config SLASHVIBE_USB_VID
@@ -56,27 +43,10 @@ endmenu
 
 menu "SlashVibe Screen native display"
 
-    config SLASHVIBE_MAIN_LCD_BL_GPIO
-        int "Main LCD backlight GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 23 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 22
-        range 0 54
-
     config SLASHVIBE_MAIN_LCD_DSI_LDO_CHAN
         int "Main LCD DSI PHY LDO channel" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
         default 4
         range 1 4
-
-    config SLASHVIBE_MAIN_LCD_BL_EN_GPIO
-        int "Main LCD backlight enable GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default -1
-        range -1 54
-
-    config SLASHVIBE_MAIN_LCD_RST_GPIO
-        int "Main LCD reset GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 24 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 21
-        range 0 54
 
     config SLASHVIBE_MAIN_LCD_RST_PROTECT_SHORT_TO_GND
         bool "Disable main LCD reset GPIO if the board shorts it to GND"
@@ -105,6 +75,15 @@ menu "SlashVibe Screen board"
             bool "real_v7_boe_3_97_no_small"
     endchoice
 
+    # Both profiles use the same GPIO names. Only the selected pinout is active.
+    if SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
+        rsource "boards/v6/Kconfig.pins"
+    endif
+
+    if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+        rsource "boards/v7/Kconfig.pins"
+    endif
+
     config SLASHVIBE_BOARD_SCREEN_P4
         bool
         default y if SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
@@ -114,6 +93,21 @@ menu "SlashVibe Screen board"
         string
         default "real_v6_boe_3_97_no_small" if SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
         default "real_v7_boe_3_97_no_small" if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+
+    # Enable controller features explicitly so new boards do not inherit write access.
+    # TX USB channel 1 needs only maintenance, AC710 USB and confirmed wiring.
+    config SLASHVIBE_MIC_TX_AUX
+        bool
+        depends on SLASHVIBE_MIC_AC710_COMPAT
+        default y if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+
+    config SLASHVIBE_TX_HALL
+        bool
+        default y if SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
+
+    config SLASHVIBE_TX_USB_SHIPPING
+        bool
+        default y if SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
 
     choice SLASHVIBE_MAIN_LCD_PROFILE
         prompt "Main LCD profile"
@@ -196,41 +190,10 @@ menu "SlashVibe Screen JL receiver ports"
             The AW RX to P4 link is fixed at 1 Mbps, 8N1, without flow
             control. Override only for bounded hardware diagnostics.
 
-    # AW_UART_RX connects to P4 TX and AW_UART_TX to P4 RX.
-    config SLASHVIBE_AW_UART_TX_GPIO
-        int "P4 TX GPIO to AC7106A RX" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        range 0 54
-        default 39 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 10
-
-    config SLASHVIBE_AW_UART_RX_GPIO
-        int "P4 RX GPIO from AC7106A TX" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        range 0 54
-        default 40 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 11
-
     config SLASHVIBE_AW_I2S_NUM
         int "JL RX audio I2S peripheral"
         range 0 2
         default 0
-
-    config SLASHVIBE_AW_I2S_DATA_GPIO
-        int "JL RX I2S data input GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        range 0 54
-        default 41 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 12
-
-    config SLASHVIBE_AW_I2S_LRCK_GPIO
-        int "JL RX I2S LRCK input GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        range 0 54
-        default 42 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 13
-
-    config SLASHVIBE_AW_I2S_SCLK_GPIO
-        int "JL RX I2S bit clock input GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        range 0 54
-        default 43 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 14
 
 endmenu
 
@@ -241,44 +204,13 @@ menu "SlashVibe Screen speaker"
         range 0 2
         default 1
 
-    config SLASHVIBE_POWER_AMP_EN_GPIO
-        int "Speaker power amplifier enable GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 30 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 32
-        range 0 54
-
     config SLASHVIBE_POWER_AMP_ACTIVE_HIGH
         bool "Speaker power amplifier enable is active high" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
         default y
 
-    config SLASHVIBE_SPEAKER_I2S_SDATA_GPIO
-        int "Speaker I2S serial data GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 25 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 29
-        range 0 54
-
-    config SLASHVIBE_SPEAKER_I2S_BCLK_GPIO
-        int "Speaker I2S bit clock GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 28 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 30
-        range 0 54
-
-    config SLASHVIBE_SPEAKER_I2S_LRCLK_GPIO
-        int "Speaker I2S left/right clock GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 29 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 31
-        range 0 54
-
 endmenu
 
 menu "SlashVibe Screen LED and POGO power"
-
-    # The onboard LED starts off.
-    # GPIO=-1 disables LED GPIO initialization and the LED command.
-    config SLASHVIBE_BOARD_LED_GPIO
-        int
-        default 1 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 44
 
     config SLASHVIBE_BOARD_LED_ACTIVE_LOW
         bool
@@ -294,13 +226,6 @@ menu "SlashVibe Screen LED and POGO power"
             output immediately. After 3 seconds, restore output if FAULT has
             cleared, or check again every 3 seconds while it persists. The
             chip current limit and thermal protection operate independently.
-
-    config SLASHVIBE_POGO_FAULT_GPIO
-        int "POGO power-switch active-low fault GPIO" if !SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        depends on SLASHVIBE_POGO_POWER_ENABLE
-        default 33 if SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        default 24
-        range 0 54
 
 endmenu
 

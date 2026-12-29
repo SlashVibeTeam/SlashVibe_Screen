@@ -19,7 +19,8 @@ The V7 configuration log should include `Screen board: real_v7_boe_3_97_no_small
 For a direct ESP-IDF build, use `idf.py -B .build/idf-v5.5.4-real-v7 build`.
 CMake places `sdkconfig` in the build directory and loads the [V7 defaults](../../sdkconfig.defaults).
 Keep a separate `SDKCONFIG` file per board if you override its location. The [BSP Kconfig](../../components/bsp/Kconfig)
-selects pins for each profile.
+selects the [V7 pinout](../../components/bsp/boards/v7/Kconfig.pins) or
+[V6 pinout](../../components/bsp/boards/v6/Kconfig.pins) and sets the controller capabilities.
 
 To build for V6, select the [V6 overrides](../../sdkconfig.defaults.v6) with
 `--board v6` or pass `-D SV_BOARD=v6` to ESP-IDF in a separate build directory.

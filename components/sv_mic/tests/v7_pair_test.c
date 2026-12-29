@@ -1,6 +1,5 @@
-/* Build for V6 and V7 to check Mac commands, pairing code relay, confirmation
- * by both peers and TX USB encoding. A synchronous stub replaces the FreeRTOS
- * worker so these tests run offline without initiating hardware pairing. */
+/* Exercise Mac commands, pairing relay, peer confirmation and TX USB encoding across capabilities.
+ * Use synchronous stubs in place of the hardware worker and physical pairing. */
 #include "slashvibe_ac710_pair.h"
 #include "slashvibe_ac710_pair_runtime.h"
 #include "slashvibe_command_catalog.h"
@@ -11,13 +10,6 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-
-#ifndef CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-#define CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL 0
-#endif
-#ifndef CONFIG_SLASHVIBE_TX_USB_LOG_READ
-#define CONFIG_SLASHVIBE_TX_USB_LOG_READ 0
-#endif
 
 static slashvibe_ac710_pair_bridge_t s_bridge;
 static uint8_t s_last[2][8];
@@ -74,7 +66,7 @@ static void test_pair(void)
     const uint8_t done[8] = {1, 4, 0x34, 0x12, 5};
     slashvibe_ac710_pair_bridge_init(&s_bridge, capture, NULL);
     assert(command("PAIR 3291") == ESP_ERR_INVALID_ARG);
-#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+#if !CONFIG_SLASHVIBE_TX_HALL
     assert(command("PAIR 15") == ESP_ERR_INVALID_ARG);
     assert(strstr(s_reply, "queued=0"));
     assert(!slashvibe_ac710_pair_bridge_start_with_hall_range(&s_bridge, 1, 0, 1));
@@ -96,7 +88,7 @@ static void test_pair(void)
     assert(s_bridge.state == SLASHVIBE_AC710_PAIR_COMPLETE && !s_bridge.have_pair_code);
     assert(command("PAIR_STATUS") == ESP_OK);
     assert(strstr(s_reply, "state=COMPLETE active=0 rx_confirmed=1 tx_confirmed=1"));
-#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+#if !CONFIG_SLASHVIBE_TX_HALL
     assert(!strstr(s_reply, "requested_hall_range_mv="));
     assert(command("PAIR 0") == ESP_OK);
     assert(memcmp(s_last[tx], start, 8) == 0);
@@ -146,7 +138,9 @@ static void test_log(slashvibe_tx_usb_session_t *session)
 
 static void test_tx_usb(void)
 {
-    const bool v7 = CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL;
+    const bool hall = CONFIG_SLASHVIBE_TX_HALL;
+    const bool ship = CONFIG_SLASHVIBE_TX_USB_SHIPPING;
+    const bool log = CONFIG_SLASHVIBE_TX_USB_LOG_READ;
     slashvibe_tx_usb_session_t session;
     slashvibe_tx_usb_session_init(&session, true);
     slashvibe_tx_usb_session_set_ac710(&session, true);
@@ -159,30 +153,40 @@ static void test_tx_usb(void)
     const uint8_t start[8] = {1, 1, 1, 0};
     const uint8_t custom[8] = {1, 1, 1, 0, 15};
     assert(slashvibe_tx_usb_session_encode_pair(&session, start, wire, &size));
-    assert(slashvibe_tx_usb_session_encode_pair(&session, custom, wire, &size) == !v7);
-    assert(slashvibe_tx_usb_session_request_shipping(&session, 1, 0) == !v7);
-    assert(session.status.shipping.pending == !v7);
-    assert(session.status.shipping.maintenance_blocked == !v7);
+    assert(slashvibe_tx_usb_session_encode_pair(&session, custom, wire, &size) == hall);
+    test_log(&session);
+    assert(slashvibe_tx_usb_session_request_shipping(
+        &session, SLASHVIBE_TX_USB_SHIP_ARM, session.log_deadline_us) == ship);
+    assert(session.status.shipping.pending == ship);
+    assert(session.status.shipping.maintenance_blocked == ship);
     const uint8_t shipping[4] = {1, 1, 0, 0};
-    assert(slashvibe_aw_uart_shipping_frame_encode(1, shipping, wire, sizeof(wire), &size) == !v7);
-    assert((strstr(slashvibe_command_catalog_help_line(), "SHIP_ARM") != NULL) == !v7);
-    if (v7) {
-        const bool log = CONFIG_SLASHVIBE_TX_USB_LOG_READ;
-        assert((strstr(slashvibe_command_catalog_help_line(), "|LOG") != NULL) == log);
-        test_log(&session);
-        assert(!strstr(slashvibe_command_catalog_help_line(), "HALL QUERY|START"));
-        assert(command("LOG") == ESP_ERR_NOT_SUPPORTED);
-        assert(strstr(s_reply, "LOG queued=0"));
+    assert(slashvibe_aw_uart_shipping_frame_encode(1, shipping, wire, sizeof(wire), &size) == ship);
+    const char *help = slashvibe_command_catalog_help_line();
+    assert((strstr(help, "SHIP_ARM") != NULL) == ship);
+    assert((strstr(help, "HALL QUERY|START") != NULL) == hall);
+    assert((strstr(help, "|LOG") != NULL) == log);
+    /* Recognized commands still report driver unavailability without the USB worker. */
+    assert(command("LOG") == ESP_ERR_NOT_SUPPORTED);
+    assert(strstr(s_reply, "LOG queued=0"));
+    assert(command("UNKNOWN") == ESP_ERR_INVALID_ARG);
+    assert((strstr(s_reply, "SHIP_ARM") != NULL) == ship);
+    /* Keep the LOG prefix in the legacy usage reply that includes the Hall range. */
+    assert((strstr(s_reply, "|LOG|PAIR [hall_range_mv=0..3290]") != NULL) == hall);
+    assert((strstr(s_reply, "|LOG") != NULL) == (hall || log));
+    if (!ship) {
         const char *commands[] = {"SHIP_STATUS", "SHIP_QUERY", "SHIP_ARM", "SHIP_CANCEL"};
         for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
             assert(command(commands[i]) == ESP_ERR_INVALID_ARG);
             assert(strstr(s_reply, "SVDBG:TXUSB usage=") == s_reply);
-            assert((strstr(s_reply, "|LOG") != NULL) == log);
-            assert(!strstr(s_reply, "SHIP_") && !strstr(s_reply, "hall_range"));
+            assert((strstr(s_reply, "|LOG") != NULL) == (hall || log));
+            assert(!strstr(s_reply, "SHIP_"));
+            assert((strstr(s_reply, "hall_range") != NULL) == hall);
         }
     } else {
         assert(command("SHIP_STATUS") == ESP_OK);
         assert(strstr(s_reply, "SVDBG:TXUSB SHIP_STATUS pending=0") == s_reply);
+        assert(command("SHIP_ARM") == ESP_ERR_NOT_SUPPORTED);
+        assert(strstr(s_reply, "SVDBG:TXUSB start=0") == s_reply);
     }
 }
 

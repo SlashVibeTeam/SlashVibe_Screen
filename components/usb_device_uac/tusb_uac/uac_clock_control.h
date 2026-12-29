@@ -51,6 +51,27 @@ static inline int uac_speaker_adjust(uac_speaker_clock_t *clock, size_t ready, s
     return direction;
 }
 
+/* Mono S16 starts with two periods buffered and allows a short trailing packet after idle.
+ * Return the sample delta so the caller can adjust the read size before interpolation. */
+static inline int uac_speaker_adjust_read(uac_speaker_clock_t *clock, bool playing, bool idle,
+                                          size_t available, uint16_t period_bytes, uint16_t *count)
+{
+    if (!playing || idle) {
+        clock->streak = 0;
+        if (!playing && !idle && available < 2u * period_bytes) {
+            *count = 0;
+        }
+        return 0;
+    }
+    if (*count != period_bytes) {
+        return 0;
+    }
+    const int frames = period_bytes / sizeof(int16_t);
+    int skew = uac_speaker_adjust(clock, available / sizeof(int16_t), frames);
+    *count = (uint16_t)((frames + skew) * sizeof(int16_t));
+    return skew;
+}
+
 /* Consume period + skew samples and produce exactly period. Preserve both
  * endpoints and spread a single sample of correction over the block. Walk
  * backwards for expansion so neither interpolation overwrites unread input. */

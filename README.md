@@ -178,7 +178,7 @@ The complete communication protocol is public. The screen-side code in this repo
 
 ## Verify changes
 
-Run the SDK host checks on macOS or Linux with C11/C++20, AddressSanitizer, UndefinedBehaviorSanitizer, CMake and Python 3. They cover Dashboard commands, recording cues, settings, CDC reconnection, Waiting, USB audio, pairing and V7 controller commands.
+Run the SDK host checks on macOS or Linux with C11/C++20, AddressSanitizer, UndefinedBehaviorSanitizer, CMake and Python 3. They cover Dashboard commands, recording cues, settings, CDC reconnection, Waiting, USB audio, pairing, TX control and controller OTA progress.
 
 ```sh
 sh tools/verify_sdk.sh
@@ -219,6 +219,7 @@ Verify display output, physical inputs, audio, and TX connections on the matchin
 | [assets/](assets/), [tools/assets/](tools/assets/) | Shared graphics and fonts, checked-in resource inputs, and asset generators. |
 | [simulator/](simulator/), [tools/simulator/](tools/simulator/) | Desktop Dashboard fixtures, captures, and simulator launch scripts. |
 | [tools/firmware/](tools/firmware/) | Cross-platform build helper and [blank-board flashing guide](tools/firmware/flash_blank_board.md). |
+| [SlashVibe Audio](tools/slashvibe_audio/index.html) | Play local files and test signals through a selected audio output. Open the HTML file in Edge or Chrome, or run [Start.cmd](tools/slashvibe_audio/Start.cmd) on Windows. |
 | [tests/](tests/) | Host regression tests and opt-in hardware smoke tests. |
 | [docs/DESIGN.md](docs/DESIGN.md), [docs/README.md](docs/README.md) | Screen architecture, board references, display behavior, and integration and maintenance guides. |
 | [skills/](skills/) | Optional ESP-IDF build and serial debugging workflow. |

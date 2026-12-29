@@ -167,6 +167,16 @@ typedef struct {
  * Backend task invocation; must not be called by the USB worker or callback. out is not retained asynchronously. */
 esp_err_t bsp_mic_tx_usb_probe_ping(uint32_t timeout_ms, bsp_mic_tx_usb_ping_receipt_t *out);
 
+#define BSP_MIC_TX_USB_CONTROL_TIMEOUT_MS 1000
+
+/* Background tasks only. Never call from the USB worker or a callback.
+ * The single TX worker respects the monotonic deadline_ms (1..1000 ms including queueing).
+ * is_current must remain valid and nonblocking. The request is copied on entry.
+ * Only ESP_OK returns a channel 1 reply. On failure, issued means TX may have acted. */
+esp_err_t bsp_mic_tx_usb_control_exchange(const slashvibe_tx_usb_control_frame_t *request,
+    uint32_t deadline_ms, uint32_t generation, bool (*is_current)(uint32_t generation),
+    slashvibe_tx_usb_control_frame_t *reply, bool *issued);
+
 esp_err_t slashvibe_tx_usb_runtime_send_ota(const uint8_t *payload,
                                             uint16_t payload_length);
 /* Local correlation only; neither the wire format nor USB ownership changes. */

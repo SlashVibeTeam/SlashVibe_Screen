@@ -291,8 +291,8 @@ esp_err_t slashvibe_tx_usb_command_run(
                  status.tx_confirmed, pair_failure_name(status.failure),
                  (unsigned int)status.bridge_error, status.queue_drops,
                  status.elapsed_ms, esp_err_to_name(status.result));
-#if !CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-        /* The Mac uses field presence to detect Hall range support. Omit it on V7. */
+#if CONFIG_SLASHVIBE_TX_HALL
+        /* The Mac detects Hall range support by the presence of this field. */
         const size_t used = strlen(line);
         snprintf(line + used, sizeof(line) - used, " requested_hall_range_mv=%" PRIu32,
                  status.requested_hall_range_mv);
@@ -318,17 +318,20 @@ esp_err_t slashvibe_tx_usb_command_run(
          strcmp(arg, "SHIP_ARM") == 0 || strcmp(arg, "SHIP_CANCEL") == 0);
     if (!shipping && strcmp(arg, "STATUS") != 0 && strcmp(arg, "TEST") != 0 &&
         strcmp(arg, "PING") != 0 && strcmp(arg, "QUERY") != 0) {
-#if SLASHVIBE_TX_USB_SHIPPING_SUPPORTED
-        emit(io, user_ctx,
-             "SVDBG:TXUSB usage=TXUSB STATUS|PING|QUERY|TEST|DIAG|LOG|PAIR [hall_range_mv=0..3290]|PAIR_STATUS|SHIP_QUERY|SHIP_ARM|SHIP_CANCEL|SHIP_STATUS");
-#else
         /* Older Mac apps probe SHIP_STATUS before pairing. The usage reply signals no shipping mode. */
-        emit(io, user_ctx, "SVDBG:TXUSB usage=TXUSB STATUS|PING|QUERY|TEST|DIAG|PAIR|PAIR_STATUS"
+        emit(io, user_ctx, "SVDBG:TXUSB usage=TXUSB STATUS|PING|QUERY|TEST|DIAG"
+#if CONFIG_SLASHVIBE_TX_HALL
+             "|LOG|PAIR [hall_range_mv=0..3290]|PAIR_STATUS"
+#else
+             "|PAIR|PAIR_STATUS"
 #if CONFIG_DEBUG_LOG_ENABLE || CONFIG_SLASHVIBE_TX_USB_LOG_READ
              "|LOG"
 #endif
-        );
 #endif
+#if SLASHVIBE_TX_USB_SHIPPING_SUPPORTED
+             "|SHIP_QUERY|SHIP_ARM|SHIP_CANCEL|SHIP_STATUS"
+#endif
+        );
         return ESP_ERR_INVALID_ARG;
     }
 

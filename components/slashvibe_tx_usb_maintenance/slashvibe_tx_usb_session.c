@@ -31,7 +31,78 @@ static uint32_t read_u32_le(const uint8_t *bytes)
            ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
 }
 
-static void handle_frame(const slashvibe_aw_uart_frame_t *frame, void *context)
+bool slashvibe_tx_usb_session_encode_control(slashvibe_tx_usb_session_t *session,
+    const slashvibe_tx_usb_control_frame_t *request, uint8_t *wire, size_t capacity,
+    size_t *length)
+{
+    if (!session || !request || !session->ac710_compat || !session->status.protocol_ready ||
+        !session->status.enumerated || session->control.sequence ||
+        !slashvibe_tx_usb_control_valid(request->payload)) {
+        return false;
+    }
+    const uint8_t *payload = request->payload;
+    const bool ping = payload[0] == SLASHVIBE_TX_USB_PING_REQUEST;
+    if (ping && (session->status.ping_pending || session->control.guard_token)) {
+        return false;
+    }
+    /* A separate counter keeps host-selected sequences away from OTA and pending requests. */
+    const uint16_t last = session->control.last_extension_sequence;
+    uint16_t sequence = request->sequence;
+    if (!sequence) {
+        sequence = next_nonzero_u16(!ping && last ? last : session->tx_wire_sequence);
+    } else if (!ping && last && (sequence == last || (uint16_t)(sequence - last) >= 0x8000u)) {
+        return false;
+    }
+    if (!slashvibe_aw_uart_frame_encode(SLASHVIBE_AW_UART_CHANNEL_CONTROL, sequence,
+            payload, SLASHVIBE_AW_UART_PAYLOAD_SIZE, wire, capacity, length)) {
+        return false;
+    }
+    session->control.sequence = sequence;
+    session->control.reply.sequence = 0;
+    session->control.ping = ping;
+    if (ping) {
+        if (!request->sequence) {
+            session->tx_wire_sequence = sequence;
+        }
+        session->control.token = payload[1];
+        session->control.guard_token = true;
+    } else {
+        session->control.last_extension_sequence = sequence;
+    }
+    return true;
+}
+
+/* Match PONG by token because TX assigns its sequence. Other commands echo the request
+ * sequence. Passthrough replies do not advance the handshake or refresh the heartbeat. */
+static bool take_control_reply(slashvibe_tx_usb_session_t *session,
+                               const slashvibe_aw_uart_frame_t *frame)
+{
+    if (frame->channel != SLASHVIBE_AW_UART_CHANNEL_CONTROL ||
+        frame->payload_length != SLASHVIBE_AW_UART_PAYLOAD_SIZE ||
+        !session->status.protocol_ready || !session->control.sequence ||
+        session->control.reply.sequence) {
+        return false;
+    }
+    const uint8_t *payload = frame->payload;
+    if (session->control.ping) {
+        if (payload[0] != SLASHVIBE_TX_USB_PING_REPLY ||
+            payload[1] != session->control.token ||
+            payload[2] != SLASHVIBE_TX_USB_PING_MAGIC_0 ||
+            payload[3] != SLASHVIBE_TX_USB_PING_MAGIC_1) {
+            return false;
+        }
+        session->control.guard_token = false;
+    } else if (frame->sequence != session->control.sequence ||
+               payload[0] == SLASHVIBE_TX_USB_PING_REPLY ||
+               payload[0] == SLASHVIBE_TX_USB_PING_REQUEST) {
+        return false;
+    }
+    session->control.reply.sequence = frame->sequence;
+    memcpy(session->control.reply.payload, payload, sizeof(session->control.reply.payload));
+    return true;
+}
+
+static void handle_tx_usb_frame(const slashvibe_aw_uart_frame_t *frame, void *context)
 {
     feed_context_t *feed = context;
     slashvibe_tx_usb_session_t *session = feed->session;
@@ -95,12 +166,19 @@ static void handle_frame(const slashvibe_aw_uart_frame_t *frame, void *context)
         return;
     }
 
+    const bool control_reply = take_control_reply(session, frame);
+    if (control_reply && !session->control.ping) {
+        return;
+    }
     if (session->rx_wire_sequence_valid) {
         const uint16_t expected = next_nonzero_u16(session->rx_wire_sequence);
         if (frame->sequence != expected) session->status.sequence_gaps++;
     }
     session->rx_wire_sequence = frame->sequence;
     session->rx_wire_sequence_valid = true;
+    if (control_reply) {
+        return;
+    }
 
     if (frame->channel == SLASHVIBE_AW_UART_CHANNEL_WIRED_PAIR) {
         if (!session->ac710_compat || !session->status.protocol_ready ||
@@ -165,6 +243,9 @@ static void handle_frame(const slashvibe_aw_uart_frame_t *frame, void *context)
     session->status.rtt_sum_us += rtt;
     session->status.ping_replies++;
     session->status.ping_pending = false;
+    if (!session->control.sequence || !session->control.ping) {
+        session->control.guard_token = false;
+    }
     session->last_activity_us = feed->now_us;
 
     if (!session->status.protocol_ready) {
@@ -198,6 +279,7 @@ static void invalidate_shipping(slashvibe_tx_usb_session_t *session)
 
 static void reset_parser(slashvibe_tx_usb_session_t *session)
 {
+    memset(&session->control, 0, sizeof(session->control));
     session->ota_expected_sequence = 0u;
     invalidate_shipping(session);
     if (session->ac710_compat)
@@ -418,6 +500,10 @@ bool slashvibe_tx_usb_session_request_ping(
     session->status.pings_requested++;
     session->tx_wire_sequence = next_nonzero_u16(session->tx_wire_sequence);
     session->next_inner_sequence = next_nonzero_u8(session->next_inner_sequence);
+    /* After a PING timeout, reserve its token until a separate heartbeat rejects late PONGs. */
+    if (session->control.guard_token && session->next_inner_sequence == session->control.token) {
+        session->next_inner_sequence = next_nonzero_u8(session->next_inner_sequence);
+    }
     const uint8_t payload[SLASHVIBE_AW_UART_PAYLOAD_SIZE] = {
         SLASHVIBE_TX_USB_PING_REQUEST,
         session->next_inner_sequence,
@@ -490,7 +576,7 @@ void slashvibe_tx_usb_session_feed(slashvibe_tx_usb_session_t *session,
     feed_context_t context = {.session = session, .now_us = now_us};
     session->status.rx_bytes += (uint32_t)length;
     slashvibe_aw_uart_parser_feed(&session->parser, bytes, length,
-                                  handle_frame, &context);
+                                  handle_tx_usb_frame, &context);
     session->status.frame_errors += session->parser.frame_errors - frames_before;
     session->status.crc_errors += session->parser.crc_errors - crc_before;
 }
@@ -508,6 +594,7 @@ bool slashvibe_tx_usb_session_tick(
         now_us - session->pending_since_us >= (uint64_t)timeout_ms * 1000u) {
         session->status.ping_pending = false;
         session->status.ping_timeouts++;
+        session->control.sequence = 0u;
         invalidate_shipping(session);
         session->handshake_replies = 0u;
         session->status.protocol_ready = false;

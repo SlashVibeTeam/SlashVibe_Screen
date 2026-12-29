@@ -193,7 +193,7 @@ void stepTx(u8 uuid, const u8 *command)
 """
 
 P4 = r"""
-#include "v7_link.h"
+#include "tx_control_link.h"
 #include "slashvibe_mic_control_protocol.h"
 
 #include <assert.h>
@@ -206,7 +206,7 @@ extern void rx_tick(void);
 extern void checkEffects(void);
 
 static slashvibe_mic_uart_protocol_t s_parser;
-static sv_mic_v7_link_t s_link;
+static sv_mic_tx_link_t s_link;
 static uint16_t s_tx[SLASHVIBE_MIC_UART_CHANNEL_MAX + 1];
 static uint16_t s_rx[SLASHVIBE_MIC_UART_CHANNEL_MAX + 1];
 static uint32_t s_now, s_samples, s_controls;
@@ -232,14 +232,14 @@ static void receive_frame(const slashvibe_mic_uart_frame_t *frame, void *context
             assert(power.sequence == s_link.token && power.measurement_valid && power.percent == 55);
             s_battery_received = true;
         }
-        sv_mic_v7_power(&s_link, &power);
+        sv_mic_tx_link_power(&s_link, &power);
     } else if (ch == s_drop_channel && data[0] == s_drop_action) {
         s_drop_channel = 0;
     } else {
-        sv_mic_v7_receive(&s_link, ch, data, frame->payload_length, s_now);
+        sv_mic_tx_link_receive(&s_link, ch, data, frame->payload_length, s_now);
     }
     if (frame->payload_length == SV_AC710_AUX_SAMPLE_SIZE) {
-        const sv_mic_imu_snapshot_t sample = sv_mic_v7_snapshot(&s_link, s_now);
+        const sv_mic_imu_snapshot_t sample = sv_mic_imu_snapshot(&s_link, s_now);
         ++s_samples;
         assert(ch == SV_AC710_AUX_IMU && sample.received == s_samples && sample.gaps == 0);
         assert(sample.stamp.freshness == SV_MIC_FRESH && sample.stream_generation == 42);
@@ -286,16 +286,16 @@ static void send_request(uint8_t ch, const uint8_t *payload, uint16_t length)
 
 static void request(uint8_t action, uint8_t arg, uint16_t expected)
 {
-    assert(sv_mic_v7_begin(&s_link, action, arg, 42));
+    assert(sv_mic_tx_link_begin(&s_link, action, arg, 42));
     const uint8_t ch = s_link.channel;
     uint8_t previous[4] = {0};
     for (unsigned i = 0; i < 3 && !s_link.done; ++i) {
         uint8_t payload[4];
         if (previous[0] == action) {
-            assert(sv_mic_v7_poll(&s_link, s_now, payload) == SV_AC710_AUX_WAIT);
+            assert(sv_mic_tx_link_poll(&s_link, s_now, payload) == SV_AC710_AUX_WAIT);
             advance(13);
         }
-        assert(sv_mic_v7_poll(&s_link, s_now, payload) == SV_AC710_AUX_SEND);
+        assert(sv_mic_tx_link_poll(&s_link, s_now, payload) == SV_AC710_AUX_SEND);
         if (previous[0] == action) {
             assert(memcmp(previous, payload, sizeof(previous)) == 0);
         }
@@ -305,7 +305,7 @@ static void request(uint8_t action, uint8_t arg, uint16_t expected)
     assert(s_link.done && s_link.reply.value == expected);
     bool error = expected == SV_AC710_AUX_BUSY || expected == SV_AC710_AUX_DISABLED;
     assert(s_link.reply.error == (error ? expected : 0));
-    sv_mic_v7_end(&s_link);
+    sv_mic_tx_link_end(&s_link);
 }
 
 #ifdef SV_TEST_CUSTOM_HAPTIC
@@ -316,19 +316,19 @@ int main(void)
 {
     rx_start();
     slashvibe_mic_uart_protocol_init_v7(&s_parser);
-    sv_mic_v7_reset(&s_link);
-    request(SV_MIC_V7_PING, 0, 0);
-    request(SV_MIC_V7_BATTERY, 0, 55);
+    sv_mic_tx_link_reset(&s_link);
+    request(SV_MIC_TX_PING, 0, 0);
+    request(SV_MIC_TX_BATTERY, 0, 55);
     assert(s_battery_received && s_link.reply.flags == 1);
-    request(SV_MIC_V7_VOLTAGE, 0, 3700);
-    request(SV_MIC_V7_INACTIVITY_GET, 0, 15);
-    request(SV_MIC_V7_INACTIVITY_SET, 10, 10);
-    request(SV_MIC_V7_INACTIVITY_GET, 0, 10);
+    request(SV_MIC_TX_VOLTAGE, 0, 3700);
+    request(SV_MIC_TX_INACTIVITY_GET, 0, 15);
+    request(SV_MIC_TX_INACTIVITY_SET, 10, 10);
+    request(SV_MIC_TX_INACTIVITY_GET, 0, 10);
     s_drop_channel = SV_AC710_AUX_LED;
     s_drop_action = SV_AC710_AUX_LED_SET;
     request(SV_AC710_AUX_LED_SET, 1, 0x11);
     assert(!s_drop_channel && s_link.reply.transaction == 1);
-    sv_mic_v7_reset(&s_link);
+    sv_mic_tx_link_reset(&s_link);
     request(SV_AC710_AUX_LED_GET, 0, 0x11);
     assert(s_link.reply.transaction == 2);
     request(SV_AC710_AUX_IMU_OPEN_STREAM, 0, 1);
@@ -341,17 +341,17 @@ int main(void)
     s_drop_action = SV_AC710_AUX_HAPTIC_PLAY;
     /* The motor already ran. A radio reconnect may have occurred while P4
      * waited for the lost reply, so query the result without replaying it. */
-    assert(sv_mic_v7_begin(&s_link, SV_AC710_AUX_HAPTIC_PLAY, 1, 42));
+    assert(sv_mic_tx_link_begin(&s_link, SV_AC710_AUX_HAPTIC_PLAY, 1, 42));
     uint8_t play[4];
     for (int i = 0; i < 2; ++i) {
-        assert(sv_mic_v7_poll(&s_link, s_now, play) == SV_AC710_AUX_SEND);
+        assert(sv_mic_tx_link_poll(&s_link, s_now, play) == SV_AC710_AUX_SEND);
         assert(play[0] == (i ? SV_AC710_AUX_HAPTIC_PLAY : SV_AC710_AUX_GET_CURSOR));
         send_request(SV_AC710_AUX_HAPTIC, play, sizeof(play));
     }
     assert(!s_drop_channel && !s_link.done);
     advance(13);
-    assert(sv_mic_v7_poll(&s_link, s_now, play) == SV_AC710_AUX_TIMEOUT);
-    sv_mic_v7_end(&s_link);
+    assert(sv_mic_tx_link_poll(&s_link, s_now, play) == SV_AC710_AUX_TIMEOUT);
+    sv_mic_tx_link_end(&s_link);
     request(SV_AC710_AUX_HAPTIC_GET_STATE, 0, 0x10);
     request(SV_AC710_AUX_HAPTIC_STOP, 0, 0);
     advance(243);
@@ -427,7 +427,7 @@ int main(void)
 {
     rx_start();
     slashvibe_mic_uart_protocol_init_v7(&s_parser);
-    sv_mic_v7_reset(&s_link);
+    sv_mic_tx_link_reset(&s_link);
     request(SV_AC710_AUX_IMU_OPEN_STREAM, 0, 1);
     advance(263);
     assert(s_samples == 257 && s_link.sample.has_previous);
@@ -511,7 +511,7 @@ def main():
             cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", mic / "private",
             "-I", mic / "include", "-I", mic / "tests", "-I", control / "include",
             "-I", wire / "include",
-            "p4.c", "rx.o", "tx.o", mic / "src/device/v7_link.c", control / "sv_ac710_aux.c",
+            "p4.c", "rx.o", "tx.o", mic / "src/device/tx_control_link.c", control / "sv_ac710_aux.c",
             control / "slashvibe_mic_control_protocol.c", control / "slashvibe_ac710_power.c",
             wire / "slashvibe_wire.c", "-o", binary,
         ], cwd=tmp, check=True, timeout=60)

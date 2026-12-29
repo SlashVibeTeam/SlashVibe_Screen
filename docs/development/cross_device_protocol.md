@@ -1,6 +1,6 @@
 # Screen V6 and V7 cross-device protocol
 
-This reference covers the normal Screen application at source revision `3fefdee9f7984838eddb642e619a84f831aa9f40` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
+This reference covers the normal Screen application at source revision `46281ff91e21eb594a6b9f06f42f012692e93140` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
 
 ## Transport topology
 
@@ -13,14 +13,14 @@ The SDK defaults to [V7](../hardware/screen_v7.md) (`real_v7_boe_3_97_no_small`)
 | Mac ↔ P4 | USB UAC2 | RX microphone PCM to the Mac and speaker PCM to Screen |
 | P4 ↔ RX | UART | Input, power, LED, wired pairing and RX OTA. V6 adds Hall sensing, V7 adds six-axis IMU and haptics |
 | RX → P4 | I²S | Microphone PCM |
-| P4 ↔ TX | POGO full-speed USB host, TX CDC | Maintenance, TX OTA, pairing, logs and V6 shipping mode |
+| P4 ↔ TX | POGO full-speed USB host, TX CDC | Maintenance handshake, channel 1 control exchange, TX OTA, pairing, logs and V6 shipping mode |
 | TX ↔ RX | Internal 2.4 GHz radio | Controller input, wireless audio and bidirectional control |
 
 Match CDC, Vendor, and CoreAudio endpoints by physical USB topology. CDC has one reader and one serialized writer. Tools acquire the port only after the app releases it. Workers hand bounded messages or snapshots to the sole LVGL UI task.
 
 ## USB CDC and HDLC
 
-The normal V6 application defaults to `303A:40A2` and `SlashVibe V1`. If no serial override is configured, USB uses the factory eFuse MAC as 12 uppercase hexadecimal digits.
+The normal Screen application defaults to `303A:40A2` and `SlashVibe V1`. If no serial override is configured, USB uses the factory eFuse MAC as 12 uppercase hexadecimal digits.
 
 Multibyte values are little-endian. UTF-8 lengths count bytes. Offsets below start at the first decoded payload byte. HDLC uses control byte `03` and flag `7E`. Escape `7E` and `7D` as `7D` followed by the original byte XOR `20`. The FCS is reflected CRC-32 over the unescaped address, control and payload. Append it little-endian before escaping. The payload limit is 2304 bytes. A short address encodes as `(address << 1) | 1`.
 
@@ -146,8 +146,33 @@ Increment nonzero IDs across targets and methods within the connection. Replies 
 | `diag.firmware.read` | Version, ESP-IDF and ELF SHA-256 |
 | `maint.ota.inspect` | `app`, `version`, `running`, `configured`, `health`, `pending_verify`, `recovered`, `last_invalid` |
 | `TX/status.battery.read` / `status.hall.read` | Battery or V6 Hall status from the RX link. Battery updates can arrive as `status.battery.changed` |
+| `TX/usb.control.exchange` | Send one channel 1 control request to a docked TX and receive its matching reply. [Frame formats](#docked-tx-usb-control-exchange) |
 
 The firmware bounds display mode changes at 1500 ms and settings writes at 3000 ms. [Registered queries](../../components/sv_hostlink/src/control/runtime/ctl1_queries.c)
+
+### Docked TX USB control exchange
+
+Use the existing Screen CDC connection. After `sys.protocol.hello`, check for `TX/usb.control.exchange` in `sys.protocol.list`. Dock TX and confirm `state=READY usb_now=1 protocol=1` with `SVDBG:TXUSB STATUS` on address 4. The first exchange can start the USB host and return `unavailable` while the handshake completes.
+
+Screen advertises this method when TX USB maintenance, AC710 USB compatibility and GPIO26/27 wiring confirmation are enabled. Wireless AUX, Hall sensing and shipping mode have separate capability flags. Identify the board for firmware updates. The exchange itself takes no board argument. [BSP capabilities](../../components/bsp/Kconfig) · [TX handlers](../../components/sv_hostlink/src/control/runtime/ctl1_tx_commands.c)
+
+Send one address 2 request with the next available ID. The example shows a PING followed by the TX reply.
+
+```jsonl
+{"id":10,"target":"TX","method":"usb.control.exchange","args":{"wire_hex":"040101040204091e2aa55a52ade5e100"}}
+{"id":10,"target":"TX","method":"usb.control.exchange","ok":{"wire_hex":"040101030204091f2aa55aee02f9c600"}}
+```
+
+Choose one argument. Hexadecimal digits are case-insensitive. Omit spaces and the `0x` prefix.
+
+- `wire_hex` contains 32 hex digits for one complete 16 B COBS record, including CRC32C and the trailing `00`. Screen checks version 1, channel 1, a nonzero sequence and a 4 B payload. TX assigns its own PONG sequence, 3 in this example, even though the request used 4. Screen matches `1E token A5 5A` to `1F token A5 5A` by token, preserves the reply sequence and keeps this exchange separate from the heartbeat.
+- With `"args":{"hex":"1e2aa55a"}`, Screen assigns the sequence and returns only the payload in `"ok":{"hex":"1f2aa55a"}`. The host cannot send PONG. Use the existing maintenance operations for OTA, pairing, logs and shipping mode.
+
+One exchange can be outstanding. Its 1000 ms budget includes queueing, transmission and reply time. Maintenance contention returns `busy`, and malformed input returns `invalid_argument`. Same-ID retries use the CTL1 cache. Screen never resends an unanswered request automatically. A timeout or disconnect can produce `timeout`, `unavailable` or `outcome_unknown`. Check actual device state before repeating a potentially applied action. Replies from a previous connection are discarded.
+
+The verified [V6 TX](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/tree/cdb25ebde2e00b2badb0a3228e8c755852486bd2) and [V7 TX](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/tree/3c4a38ecee6608c11c8daeea8831d4e1efc77a98) revisions handle only PING on USB channel 1. LED, IMU and haptic commands travel through RX. Other 4 B commands require support in TX firmware. For those extensions Screen accepts a channel 1 reply with the same sequence and reserves `1E` and `1F` for the handshake. After each TX enumeration the first extension sequence may be any nonzero u16. Advance by 1–32767 modulo 65536 and skip zero. The short format shares this sequence, so keep one format per enumeration. An `ok` reply confirms receipt of a matching frame. Interpret the result according to the command.
+
+Run the [CTL1 checks](../../components/sv_hostlink/tests/run_v7_ctl1.py) and [USB worker checks](../../components/bsp/tests/run_tx_usb_worker.py) offline. Verify physical POGO exchanges and hot plugging on both boards.
 
 ### V7 RX audio diagnostics
 
@@ -198,11 +223,11 @@ The persistent motor switch and custom patterns use [TX 1.1.0.123](https://githu
 {"id":8,"target":"TX","method":"haptic.custom.play","ok":{"result":1}}
 ```
 
-Remote actions share one worker, serialized UART writes and a 1700 ms board deadline. Battery and IMU snapshot reads use local state. If a write was issued and delivery is uncertain, read the actual state after `outcome_unknown`. AUX errors `80`–`84` map to `invalid_argument`, `unsupported_method`, `busy`, `device_failed` and `stale_transaction`. Inactivity errors 1–3 map to `invalid_argument`, `apply_failed` and `persist_failed`.
+Wireless actions share a worker with docked TX USB exchanges. Wireless requests use serialized UART writes and a 1700 ms board deadline. Battery and IMU snapshot reads use local state. If a write was issued and delivery is uncertain, read the actual state after `outcome_unknown`. AUX errors `80`–`84` map to `invalid_argument`, `unsupported_method`, `busy`, `device_failed` and `stale_transaction`. Inactivity errors 1–3 map to `invalid_argument`, `apply_failed` and `persist_failed`.
 
 #### IMU events and Streaming ownership
 
-Open the IMU stream explicitly on each CDC connection. P4 starts forwarding fresh samples after successfully sending the Open reply. Repeating Open preserves the cursor. Display streaming, input, audio, haptics and reading cached samples do not start sampling. A snapshot owned by an earlier CDC stream returns `no_sample`. On reconnect, query TX state before opening again.
+Open the IMU stream explicitly on each CDC connection. P4 starts forwarding fresh samples after successfully sending the first Open reply. Repeating Open for an authorized subscription on the same connection and source preserves its authorization and delivery cursor, even if the repeat reply times out. Display streaming, input, audio, haptics and reading cached samples do not start sampling. A snapshot owned by an earlier CDC stream returns `no_sample`. On reconnect, query TX state before opening again.
 
 Each line below is a separate frame. A sample event can arrive while a haptic request awaits its reply. Match replies by connection, ID, target and method. Events use ID zero.
 
@@ -223,9 +248,11 @@ TX samples nominally at 50 Hz. P4 sends at most one event per CDC poll and check
 - With exactly two pending consecutive samples and no new sequence gap, P4 can send the older one first if it is still fresh and the last successful send was under 60 ms ago. P4 then shortens the next poll wait. Samples decoded at 0 and 20 ms can arrive at 25 and 26 ms. Accept both even though arrivals are less than 20 ms apart.
 - With more backlog, a sequence gap or a stall of at least 60 ms, P4 skips to the latest sample. Only a busy result with zero bytes written permits retry, after 2, 5 and 10 ms. A newer sample supersedes the previous one. Expiry or retry exhaustion retires the candidate. A partial write quarantines the connection. Only successful writes advance the event sequence.
 
-The first Open in a Streaming session checks TX state. A stream already warming up or running is borrowed. Screen takes ownership of a newly opened stream only after confirming that calibration is idle. Repeating `streaming` or changing plugins within a session preserves ownership. A plugin should close its stream when done. Inactivity, KEY4 and a pause in JPEG traffic do not end the subscription.
+The first Open in a Streaming session checks TX state. A stream already warming up or running is borrowed. If the stream is closed, Screen confirms that calibration is idle before opening it. Repeating `streaming` or changing plugins within a session preserves ownership. A plugin should close its stream when done. Inactivity, KEY4 and a pause in JPEG traffic do not end the subscription.
 
-On display exit or CDC loss, Screen fences old events and asynchronously queries TX. It stops only session-owned effects that are starting or playing and closes only a session-owned stream with idle calibration. Explicit Close cancels calibration. Display mode replies confirm display state only. During cleanup, remote requests can return `busy`. A different controller or a new display session prevents old cleanup from affecting new resources. Unconfirmed cleanup after bounded retries increments the failure counter. [Delivery policy](../../components/sv_hostlink/src/control/runtime/ctl1_v7.c) · [Ownership](../../components/sv_hostlink/src/control/runtime/ctl1_mode.c)
+An Open issued from a confirmed closed state leaves this session responsible for cleanup even if the outcome is unknown. Reading back 17 or 18 alone cannot authorize events. A later successful Open preserves the original cleanup responsibility. If the session exits first, Screen checks the same controller's stream and calibration state and skips Close if the stream is already closed.
+
+On display exit or CDC loss, Screen fences old events and asynchronously queries TX. It stops only session-owned effects that are starting or playing and closes only a session-owned stream with idle calibration. Explicit Close cancels calibration. Display mode replies confirm display state only. During cleanup, remote requests can return `busy`. A different controller or a new display session prevents old cleanup from affecting new resources. Unconfirmed cleanup after bounded retries increments the failure counter. [Delivery policy](../../components/sv_hostlink/src/control/runtime/ctl1_imu_events.c) · [Ownership](../../components/sv_hostlink/src/control/runtime/ctl1_streaming_session.c)
 
 #### IMU delivery diagnostics
 
@@ -294,6 +321,14 @@ A request starts with operation u8, nonzero sequence u16 and argument u32, then 
 | `85` capabilities | Max chunk u16 and flags u16. Bits 0–2 are Screen, TX and RX OTA. Bits 4–6 are OTA display, diagnostic image and screenshot. Layout response sets bit 7 and adds slot capacity u32 at offset 8, a raw 32 B layout SHA-256 at 12 and a profile string at 44 |
 | `87` image status | Receiving and visible u8, written and total u32 |
 | `88–8B` screenshot | BEGIN gives screenshot ID u32, physical and logical dimensions and rotation u16, pixel width and format u8 (1 means RGB565 LE), image size and CRC32 u32. DATA has offset u32 and 1–512 B of pixels. DONE has CRC32 u32. STATUS has busy u8 |
+
+### Verification display for standalone TX or RX updates
+
+For an individual TX or RX update outside the `0x70` workflow, Screen records the target and revision from BEGIN. `REBOOT_PENDING` after END means the endpoint is preparing to restart. Screen uses replies to the host's existing QUERY requests. A reconciliation query after END can also advance the display to verification if the END reply was lost. This adds no polling or automatic END retry.
+
+Only replies for the current update count. Screen starts the confirmation timer when the endpoint reports `RUNNING`, `detail=0`, `next_offset=0`, `max_chunk=192` and the requested revision. Matching replies must span at least 12 seconds before Screen hides the verification page and restores input. A mismatched state or revision, a host disconnect or a gap of more than three seconds between matches resets the timer. For example, the TX status body for version `1.1.0.131` is `00 00 00 00 00 00 C0 00 83 00 01 01`, excluding the reply header.
+
+After 125 seconds without write progress or 125 seconds without confirmation in verification, Screen asks the user to check the Mac and returns to the previous page five seconds later. The display timeout preserves maintenance ownership, any pending END and the host activation journal. Batch updates use `0x70`. Screen firmware updates still require the boot health checks below. [Controller OTA tests](../../components/sv_hostlink/tests/run_controller_ota.py) · [Display tests](../../components/sv_ui_runtime/tests/run_ota_display.py)
 
 ### Firmware admission and rollback
 
@@ -382,7 +417,7 @@ The RX UART operates at 1,000,000 baud, 8N1. Each board selects its AC710-compat
 
 | Channel | P4 ↔ RX UART | P4 ↔ TX USB CDC |
 | --- | --- | --- |
-| 1 | 4 B control | 4 B maintenance control, including PING |
+| 1 | 4 B control | 4 B maintenance control, including PING and [CTL1 exchanges](#docked-tx-usb-control-exchange) |
 | 2 | 1–197 B OTA payload | Up to 197 B outbound, up to 13 B status inbound |
 | 3 | 4 B battery and status | Battery uses the RX path |
 | 4 | 8 B wired pairing | 8 B wired pairing |
@@ -391,7 +426,7 @@ The RX UART operates at 1,000,000 baud, 8N1. Each board selects its AC710-compat
 
 RX control carries a version/type byte with one nibble each, a nonzero internal sequence, event ID and event value. Type 1 is control and 2 is status. Battery query is `11 <seq> 00 00` on channel 3. Reports and change events use `12` and `13`, followed by sequence, percentage and status bits. Bit 0 indicates a valid sample. Invalid percentage is `FF`.
 
-P4 asserts DTR/RTS after TX enumeration and requires two valid PING replies. The bridge matches each response to the current request and connection. Verify DATA with `next_offset` and query before retrying an uncertain END. Bridge deadlines are 7 seconds for ordinary requests, 8 for BEGIN and 9 for END. On V6, `queued` acknowledges admission to shipping mode. Confirm the final result with `SHIP_STATUS` for the original operation. [RX control](../../components/slashvibe_mic_control/README.md) · [TX maintenance](../../components/slashvibe_tx_usb_maintenance/README.md)
+P4 asserts DTR/RTS after TX enumeration and requires two valid PING replies. The bridge matches each response to the current request and connection. Verify DATA with `next_offset`. If END is uncertain, retain the activation journal and reconcile the device state with QUERY before any further action. OTA bridge deadlines are 7 seconds for ordinary requests, 8 for BEGIN and 9 for END. On V6, `queued` acknowledges admission to shipping mode. Confirm the final result with `SHIP_STATUS` for the original operation. [RX control](../../components/slashvibe_mic_control/README.md) · [TX maintenance](../../components/slashvibe_tx_usb_maintenance/README.md)
 
 The receiver delivers the controller input baseline on connection or source change. Subsequent samples include the full KEY1–KEY4 state and one of five joystick positions. Last-key release and joystick centering count as changes. A steady hold may remain silent. Report source invalidation explicitly. P4 sends no per-input acknowledgment.
 
@@ -417,11 +452,15 @@ For transaction 3, the three-pulse example above encodes as `34 03 00 64 AA 1E 0
 
 LED, IMU and haptics each use an independent cursor. Synchronize before the first command, after exhausted retries, a source change or `84`. Match the channel and nonzero tag, including its high bit. Cursor zero means no history. Ordinary transaction IDs advance from 1 through 65535 and wrap to 1. RX supplies no radio connection generation. Reconnecting TX clears its duplicate cache.
 
-Retry cursor synchronization, queries and idempotent actions with identical bytes every 250 ms, up to three sends including the first. Send playback and calibration start or restart once. After 250 ms without confirmation, treat the outcome as unknown and query state. Send ping and power requests once with a 750 ms timeout. [AUX codec](../../components/slashvibe_mic_control/sv_ac710_aux.c) · [V7 link](../../components/sv_mic/src/device/v7_link.c)
+Retry cursor synchronization, queries and idempotent actions with identical bytes every 250 ms, up to three sends including the first. Send playback and calibration start or restart once. After 250 ms without confirmation, treat the outcome as unknown and query state. Send ping and power requests once with a 750 ms timeout. [AUX codec](../../components/slashvibe_mic_control/sv_ac710_aux.c) · [TX control link](../../components/sv_mic/src/device/tx_control_link.c)
 
 Each IMU sample has one modulo-256 sequence byte and six signed little-endian 16-bit axes. `2A 64 00 38 FF E8 03 7D 00 1E FB 00 00` encodes sample 42 above. TX targets a 20 ms cadence without application ACKs. Opening the stream with `21 01 00 00` on channel 5 at outer sequence 1 produces `04 01 05 01 02 04 03 21 01 01 05 A8 F9 92 56 00`.
 
 V7 omits `status.hall.read`. Legacy `SVDBG:HALL QUERY` and `SVDBG:HALL LED 0|1` map to LED reads and writes with Hall disabled and measurements invalid. Hall START, CANCEL, RANGE, STREAM and SAMPLE are unsupported. `TXUSB PAIR` accepts an omitted range or zero. `PAIR_STATUS` omits `requested_hall_range_mv`. Shipping commands return the legacy `TXUSB usage=` response without forwarding a shipping request. V6 retains Hall and shipping mode.
+
+### Docked TX USB reconnection on V6 and V7
+
+Screen immediately tries to close the TX USB handle. On failure it retains the handle and waits at least 20, 40, 80, 160 and 320 ms after successive failures, then at least 500 ms per retry. Persistent power loss, a stop request or repeated disconnect notifications cannot shorten these delays. A successful close resets the backoff. Screen stays closed while stopped. With stable power, a disconnect starts a separate 250 ms delay before reopening. Close retries never resend OTA END. [USB worker timing tests](../../components/bsp/tests/run_tx_usb_worker.py)
 
 ### V7 docked TX logs
 

@@ -14,6 +14,12 @@ idf_component_register(SRCS ${bsp_sources} INCLUDE_DIRS include ${bsp_usb_config
                        PRIV_REQUIRES esp_driver_ledc esp_hw_support freertos log esp_driver_uart esp_driver_i2s esp_timer)
 
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    # Track pin files included by rsource when configuring incremental builds.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_LIST_DIR}/Kconfig"
+        "${CMAKE_CURRENT_LIST_DIR}/boards/v6/Kconfig.pins"
+        "${CMAKE_CURRENT_LIST_DIR}/boards/v7/Kconfig.pins")
+
     if(CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL AND CONFIG_ESP32P4_SELECTS_REV_LESS_V3)
         message(FATAL_ERROR "Screen V7 (ESP32-P4NRW32X) requires an ESP32-P4 v3.x sdkconfig")
     endif()

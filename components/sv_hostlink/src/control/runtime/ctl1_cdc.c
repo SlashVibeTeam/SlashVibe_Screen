@@ -2,7 +2,8 @@
 #include "hostlink/ctl1_cdc.h"
 #include "hostlink/ctl1_queries.h"
 #include "hostlink/ctl1_mic.h"
-#include "ctl1_v7.h"
+#include "ctl1_tx_commands.h"
+#include "ctl1_imu_events.h"
 #include "sdkconfig.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
@@ -11,9 +12,9 @@
 #include "usb_cdc_runtime.h"
 #include "usb_ota_session_runtime.h"
 
-#if SV_CTL1_V7_TX
+#if SV_CTL1_TX_CONTROL_ENABLED
 #include "slashvibe_mic_control_runtime.h"
-#include "ctl1_mode.h"
+#include "ctl1_streaming_session.h"
 #include <inttypes.h>
 #include <stdio.h>
 #endif
@@ -46,7 +47,7 @@ static EXT_RAM_BSS_ATTR sv_ctl1_stream_t stream;
 static sv_ctl1_power_events_t power_events;
 #endif
 
-#if SV_CTL1_V7_TX
+#if SV_CTL1_TX_CONTROL_ENABLED
 static sv_ctl1_imu_events_t imu_events;
 
 const char *sv_ctl1_imu_diag(const sv_ctl1_device_t *device, sv_ctl1_value_t args,
@@ -61,7 +62,7 @@ const char *sv_ctl1_imu_diag(const sv_ctl1_device_t *device, sv_ctl1_value_t arg
         return "unavailable";
     }
     bool active = sample.streaming && sample.stream_generation == stream.generation &&
-                  !sv_ctl1_mode_imu_blocked();
+                  !sv_ctl1_streaming_imu_blocked();
     const sv_ctl1_imu_events_t *e = &imu_events;
     int n = snprintf(out, size,
         "{\"generation\":%" PRIu32 ",\"streaming\":%s,\"received\":%" PRIu32
@@ -74,7 +75,7 @@ const char *sv_ctl1_imu_diag(const sv_ctl1_device_t *device, sv_ctl1_value_t arg
         ",\"uart_max_bytes\":%" PRIu32 ",\"uart_max_us\":%" PRIu32 "}",
         stream.generation, active ? "true" : "false", sample.received, sample.gaps,
         e->published, e->coalesced, e->usb_busy, e->worker_deferred, e->max_interval_ms,
-        sv_ctl1_mode_pending() ? "true" : "false", sv_ctl1_mode_failures(),
+        sv_ctl1_streaming_cleanup_pending() ? "true" : "false", sv_ctl1_streaming_cleanup_failures(),
         e->recovered, e->skipped, e->expired, e->exhausted, e->failed,
         sample.uart_single, sample.uart_double, sample.uart_burst,
         sample.uart_max_bytes, sample.uart_max_us);
@@ -91,8 +92,8 @@ static sv_ctl1_tx_result_t try_frame(const char *data, size_t len, uint32_t gene
 {
     esp_err_t result = sv_usb_frame_write(SV_USB_CONTROL_MESSAGE, data, len, generation, 0);
     if(result == ESP_OK) {
-#if SV_CTL1_V7_TX
-        if (sv_ctl1_mode_sent(data, len)) {
+#if SV_CTL1_TX_CONTROL_ENABLED
+        if (sv_ctl1_streaming_open_ack_sent(data, len)) {
             sv_ctl1_imu_opened(&imu_events, generation);
         }
 #endif
@@ -115,10 +116,10 @@ void usb_ctl1_reset(void)
     sv_ctl1_device_t device;
     usb_ctl1_describe_device(&device);
     sv_ctl1_stream_reset(&stream, &device, &transport);
-#if SV_CTL1_V7_TX
+#if SV_CTL1_TX_CONTROL_ENABLED
     imu_events = (sv_ctl1_imu_events_t){0};
-    sv_ctl1_mode_await_open(0, false);
-    sv_ctl1_mode_poll();
+    sv_ctl1_streaming_reset_imu_delivery();
+    sv_ctl1_streaming_poll_cleanup();
 #endif
 }
 
@@ -130,14 +131,14 @@ void usb_ctl1_receive(const uint8_t *data, size_t size)
 bool usb_ctl1_poll(void)
 {
     if(!usb_ctl1_platform_ready()) return false;
-#if SV_CTL1_V7_TX
-    sv_ctl1_mode_poll();
+#if SV_CTL1_TX_CONTROL_ENABLED
+    sv_ctl1_streaming_poll_cleanup();
 #endif
     if(sv_ctl1_stream_poll(&stream)) return true;
 #if CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE && CONFIG_SLASHVIBE_MIC_AC710_COMPAT
     if (!s_platform.periodic_suppressed() && !usb_ota_session_runtime_is_active()) {
         sv_ctl1_poll_tx_power(&power_events, &stream);
-#if SV_CTL1_V7_TX
+#if SV_CTL1_TX_CONTROL_ENABLED
         sv_ctl1_poll_imu(&imu_events, &stream);
 #endif
     }

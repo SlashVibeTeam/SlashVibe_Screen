@@ -133,7 +133,7 @@ esp_err_t slashvibe_mic_ota_send(uint16_t sequence, const uint8_t *payload, uint
 esp_err_t slashvibe_mic_ota_take(slashvibe_mic_ota_record_t *record, uint32_t timeout_ms)
 { (void)record; (void)timeout_ms; return ESP_ERR_NOT_SUPPORTED; }
 
-bool slashvibe_mic_control_hall_active(void) { return false; }
+bool slashvibe_mic_control_exchange_active(void) { return false; }
 esp_err_t slashvibe_mic_control_hall_exchange(uint8_t operation,
     const slashvibe_mic_exchange_context_t *exchange, slashvibe_mic_hall_snapshot_t *snapshot)
 { (void)operation; (void)exchange; (void)snapshot; return ESP_ERR_NOT_SUPPORTED; }
@@ -163,21 +163,21 @@ esp_err_t sv_mic_capture_stats(sv_mic_capture_stats_t *out)
     return out ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_INVALID_ARG;
 }
 
-esp_err_t sv_mic_v7_exchange(uint8_t action, uint8_t arg,
-    const slashvibe_mic_exchange_context_t *exchange, sv_mic_v7_reply_t *reply, bool *issued)
+esp_err_t sv_mic_tx_exchange(uint8_t action, uint8_t arg,
+    const slashvibe_mic_exchange_context_t *exchange, sv_mic_tx_reply_t *reply, bool *issued)
 {
     (void)action; (void)arg; (void)exchange; (void)reply;
     if (issued) *issued = false;
     return ESP_ERR_NOT_SUPPORTED;
 }
-esp_err_t sv_mic_v7_play_custom(const sv_ac710_haptic_custom_t *custom,
-    const slashvibe_mic_exchange_context_t *exchange, sv_mic_v7_reply_t *reply, bool *issued)
+esp_err_t sv_mic_tx_play_custom(const sv_ac710_haptic_custom_t *custom,
+    const slashvibe_mic_exchange_context_t *exchange, sv_mic_tx_reply_t *reply, bool *issued)
 {
     (void)custom;
-    return sv_mic_v7_exchange(SV_AC710_AUX_HAPTIC_PLAY_CUSTOM, 0, exchange, reply, issued);
+    return sv_mic_tx_exchange(SV_AC710_AUX_HAPTIC_PLAY_CUSTOM, 0, exchange, reply, issued);
 }
 
-uint32_t sv_mic_v7_source_generation(void)
+uint32_t sv_mic_tx_source_generation(void)
 {
     return 0;
 }

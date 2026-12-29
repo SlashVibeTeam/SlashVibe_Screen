@@ -210,8 +210,8 @@ bool slashvibe_aw_uart_pair_frame_encode(uint16_t sequence,
     const uint8_t payload[SLASHVIBE_AW_UART_PAIR_PAYLOAD_SIZE],
     uint8_t *wire, size_t wire_capacity, size_t *wire_length)
 {
-#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-    /* V7 TX accepts the legacy format but ignores the range. Reject a nonzero range before START. */
+#if !CONFIG_SLASHVIBE_TX_HALL
+    /* Reject nonzero START ranges on boards without Hall support. */
     if (payload != NULL && payload[1] == 1u && read_u32_le(payload + 4) != 0u) {
         return false;
     }

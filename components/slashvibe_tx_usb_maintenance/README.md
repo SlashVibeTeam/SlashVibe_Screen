@@ -28,6 +28,10 @@ After a physical disconnection, it is reconnected with CDC. If the heartbeat tim
 
 ## Diagnostics and OTA
 
+Use `TX/usb.control.exchange` on the existing CTL1 connection to exchange a
+single channel 1 frame with a docked controller. Check for the method in
+`sys.protocol.list` before sending a request. [Wire formats and deadlines](../../docs/development/cross_device_protocol.md#docked-tx-usb-control-exchange)
+
 Maintain the status through `SVDBG:TXUSB STATUS`, `TEST`, `PING`, and `QUERY`.
 `QUERY` queries the OTA status, not the battery level. `PASS_ENUM` only demonstrates USB standard enumeration.
 `PASS_CDC` Further proof of interface matching; `PASS_PROTOCOL` only after two PING handshake procedures.

@@ -65,6 +65,15 @@ def check(board, build):
         if config.get(key) != value:
             raise ValueError(f"{board} {key}: expected {value}, got {config.get(key)}")
 
+    # IDF omits disabled hidden booleans. Check each capability against both board configurations.
+    for key, enabled in {
+        "SLASHVIBE_TX_USB_SHIPPING": board == "v6",
+        "SLASHVIBE_TX_HALL": board == "v6",
+        "SLASHVIBE_MIC_TX_AUX": board == "v7",
+    }.items():
+        if config.get(key, False) is not enabled:
+            raise ValueError(f"{board} {key}: expected {enabled}, got {config.get(key)}")
+
     table = (build / "partition_table/partition-table.bin").read_bytes()
     if hashlib.sha256(table).hexdigest() != TABLE_SHA256:
         raise ValueError(f"{board} partition table mismatch")
@@ -76,7 +85,7 @@ def check(board, build):
             raise ValueError(f"{board} {name}: chip={chip:#x}, revisions={minimum}..{maximum}")
         if name == "lvgl_demo_v9.bin" and profile.encode("ascii") + b"\0" not in image:
             raise ValueError(f"App does not contain {profile}")
-    print(f"{profile} GPIO, USB, partition table and image headers passed")
+    print(f"{profile} GPIO, USB, TX capabilities, partition table and image headers passed")
 
 
 if __name__ == "__main__":

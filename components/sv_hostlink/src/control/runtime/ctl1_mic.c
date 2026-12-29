@@ -25,7 +25,7 @@ static const char *battery_json(const sv_mic_tx_battery_t *power, char *out, siz
         char percent[24] = "";
         if(power->valid) snprintf(percent, sizeof(percent), ",\"percent\":%u", (unsigned)power->percent);
         char flags[16] = "";
-#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+#if CONFIG_SLASHVIBE_MIC_TX_AUX
         snprintf(flags, sizeof(flags), ",\"flags\":%u", (unsigned)power->flags);
 #endif
         n = snprintf(out, size, "{\"freshness\":\"%s\",\"valid\":%s%s%s,\"charging\":%s,"
@@ -69,7 +69,7 @@ static bool same_power(const sv_mic_tx_battery_t *a, const sv_mic_tx_battery_t *
 {
     return a->sample.epoch == b->sample.epoch && a->sample.freshness == b->sample.freshness &&
            a->valid == b->valid && a->percent == b->percent && a->charging == b->charging &&
-#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+#if CONFIG_SLASHVIBE_MIC_TX_AUX
            a->flags == b->flags &&
 #endif
            a->external_power == b->external_power;

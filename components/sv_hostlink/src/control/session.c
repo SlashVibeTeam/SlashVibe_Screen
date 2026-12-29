@@ -70,7 +70,7 @@ const char *sv_ctl1_conflict(char *body, size_t size, uint32_t revision)
 static const char *finish(sv_ctl1_session_t *s, uint32_t id, const char *request, const char *code)
 {
     sv_ctl1_terminal_t *slot = &s->cache[s->next_slot];
-    s->next_slot = (s->next_slot + 1) % 8;
+    s->next_slot = (s->next_slot + 1) % SV_CTL1_CACHE_SLOTS;
     slot->id = id;
     strcpy(slot->request, request);
     sv_ctl1_value_t root = {slot->request, strlen(slot->request)};
@@ -105,85 +105,144 @@ const char *sv_ctl1_poll_action(sv_ctl1_session_t *s, uint32_t now)
     return finish(s, s->ticket.id, s->inflight_request, code);
 }
 
+/* These fields borrow the current normalized buffer. Copy arguments before
+ * queuing and compare the entire request on replay. */
+typedef struct {
+    uint32_t id;
+    sv_ctl1_value_t target, method, args;
+} request_t;
+
+static const char *request_error(sv_ctl1_session_t *s, const request_t *request, const char *code)
+{
+    error(s->transient, request->id, request->target, request->method, code);
+    return s->transient;
+}
+
+static const char *parse_request(sv_ctl1_value_t root, request_t *request)
+{
+    request->target = sv_ctl1_json_member(root, "target");
+    request->method = sv_ctl1_json_member(root, "method");
+    request->args = sv_ctl1_json_member(root, "args");
+    if (!equals(request->target, "\"ESP32P4\"") && !equals(request->target, "\"RX\"") &&
+        !equals(request->target, "\"TX\"")) {
+        return request->target.size ? "unsupported_target" : "bad_request";
+    }
+    if (!sv_ctl1_json_uint(sv_ctl1_json_member(root, "id"), &request->id) ||
+        !request->id || !method_valid(request->method)) {
+        return "bad_request";
+    }
+    return NULL;
+}
+
+static const sv_ctl1_method_t *find_method(const sv_ctl1_device_t *device,
+                                           const request_t *request, bool *known_method)
+{
+    *known_method = false;
+    for (size_t i = 0; i < device->method_count; ++i) {
+        const sv_ctl1_method_t *entry = &device->methods[i];
+        if (!entry->handle || request->method.size != strlen(entry->name) + 2 ||
+            memcmp(request->method.text + 1, entry->name, request->method.size - 2) != 0) {
+            continue;
+        }
+        *known_method = true;
+        if (request->target.size == strlen(entry->target) + 2 &&
+            memcmp(request->target.text + 1, entry->target, request->target.size - 2) == 0) {
+            return entry;
+        }
+    }
+    return NULL;
+}
+
+/* An old ID can wait for its original result or replay it, but cannot start another job. */
+static const char *replay_request(sv_ctl1_session_t *s, const request_t *request)
+{
+    if (s->worker && s->ticket.id == request->id) {
+        return strcmp(s->inflight_request, s->normalized) == 0
+                   ? NULL : request_error(s, request, "id_reused");
+    }
+    for (unsigned i = 0; i < SV_CTL1_CACHE_SLOTS; ++i) {
+        const sv_ctl1_terminal_t *slot = &s->cache[i];
+        if (slot->id == request->id) {
+            return strcmp(slot->request, s->normalized) == 0
+                       ? slot->reply : request_error(s, request, "id_reused");
+        }
+    }
+    return request_error(s, request, "expired_id");
+}
+
+static const char *start_action(sv_ctl1_session_t *s, const sv_ctl1_device_t *device,
+                                const sv_ctl1_method_t *entry, const request_t *request, uint32_t now)
+{
+    if (s->worker) {
+        return "busy";
+    }
+    if (!device->worker) {
+        return "unavailable";
+    }
+    s->timeout_ms = entry->timeout_ms;
+    s->ticket = (sv_ctl1_ticket_t){s->generation, request->id, now};
+    strcpy(s->inflight_request, s->normalized);
+    s->worker = device->worker;
+    s->worker_handle = entry->handle;
+    const char *code = s->worker->start(device, entry, s->ticket, request->args);
+    if (code) {
+        s->worker = NULL;
+        s->worker_handle = NULL;
+    }
+    return code;
+}
+
+static const char *dispatch_request(sv_ctl1_session_t *s, const sv_ctl1_device_t *device,
+                                    const request_t *request, uint32_t now, unsigned waiting_replies)
+{
+    bool known_method;
+    const sv_ctl1_method_t *entry = find_method(device, request, &known_method);
+    bool hello = entry && entry->handle == sv_ctl1_hello;
+    if (!s->ready && !(hello && request->id == 1)) {
+        return request_error(s, request, "unavailable");
+    }
+    if (request->id <= s->high_id) {
+        return replay_request(s, request);
+    }
+    s->high_id = request->id;
+
+    /* A queued synchronous reply uses one slot. An action can still reserve the other. */
+    const char *code;
+    bool action = entry && entry->timeout_ms;
+    if (waiting_replies >= (action ? SV_CTL1_REPLY_SLOTS : 1)) {
+        code = "busy";
+    } else if (!entry) {
+        code = known_method ? "unsupported_target" : "unsupported_method";
+    } else if (hello && request->id != 1) {
+        code = "invalid_argument";
+    } else if (action) {
+        code = start_action(s, device, entry, request, now);
+        if (!code) {
+            return NULL;
+        }
+    } else {
+        code = entry->handle(device, request->args, s->transient, sizeof(s->transient));
+        if (hello && !code) {
+            s->ready = true;
+        }
+    }
+    return finish(s, request->id, s->normalized, code);
+}
+
 const char *sv_ctl1_request(sv_ctl1_session_t *s, const char *body, const sv_ctl1_device_t *device,
                             uint32_t now, unsigned waiting_replies)
 {
-    if(!sv_ctl1_json_normalize(body, s->normalized))
+    if (!sv_ctl1_json_normalize(body, s->normalized)) {
         return sv_ctl1_reject(s, "bad_frame", now);
+    }
     sv_ctl1_value_t root = {s->normalized, strlen(s->normalized)};
-    sv_ctl1_value_t target = sv_ctl1_json_member(root, "target");
-    sv_ctl1_value_t method = sv_ctl1_json_member(root, "method");
-    sv_ctl1_value_t args = sv_ctl1_json_member(root, "args");
-    uint32_t id;
-    bool local = equals(target, "\"ESP32P4\"");
-    if(!local && !equals(target, "\"RX\"") && !equals(target, "\"TX\""))
-        return sv_ctl1_reject(s, target.size ? "unsupported_target" : "bad_request", now);
-    if(!sv_ctl1_json_uint(sv_ctl1_json_member(root, "id"), &id) || !id || !method_valid(method))
-        return sv_ctl1_reject(s, "bad_request", now);
-
-    const char *code = NULL;
-    if(sv_ctl1_json_count(root) != 4 || !args.size || *args.text != '{') code = "bad_request";
-    if(code) {
-        error(s->transient, id, target, method, code);
-        return s->transient;
+    request_t request;
+    const char *code = parse_request(root, &request);
+    if (code) {
+        return sv_ctl1_reject(s, code, now);
     }
-    const sv_ctl1_method_t *entry = NULL;
-    bool known_method = false;
-    for(size_t i = 0; i < device->method_count; ++i) {
-        const sv_ctl1_method_t *candidate = &device->methods[i];
-        if(!candidate->handle) continue;
-        if(method.size != strlen(candidate->name) + 2 ||
-           memcmp(method.text + 1, candidate->name, method.size - 2) != 0) continue;
-        known_method = true;
-        if(target.size == strlen(candidate->target) + 2 &&
-           memcmp(target.text + 1, candidate->target, target.size - 2) == 0) {
-            entry = candidate;
-            break;
-        }
+    if (sv_ctl1_json_count(root) != 4 || !request.args.size || *request.args.text != '{') {
+        return request_error(s, &request, "bad_request");
     }
-    bool hello = entry && entry->handle == sv_ctl1_hello;
-    if(!s->ready && !(hello && id == 1)) {
-        error(s->transient, id, target, method, "unavailable");
-        return s->transient;
-    }
-    if(s->worker && s->ticket.id == id) {
-        if(strcmp(s->inflight_request, s->normalized) == 0) return NULL;
-        error(s->transient, id, target, method, "id_reused");
-        return s->transient;
-    }
-    for(unsigned i = 0; i < 8; ++i) {
-        if(s->cache[i].id != id) continue;
-        if(strcmp(s->cache[i].request, s->normalized) == 0) return s->cache[i].reply;
-        error(s->transient, id, target, method, "id_reused");
-        return s->transient;
-    }
-    if(id <= s->high_id) {
-        error(s->transient, id, target, method, "expired_id");
-        return s->transient;
-    }
-    s->high_id = id;
-    /* A waiting read occupies its own reply slot. An action may still reserve the other. */
-    bool capacity = entry && entry->timeout_ms ? waiting_replies < SV_CTL1_REPLY_SLOTS : waiting_replies == 0;
-    if(!capacity) code = "busy";
-    else if(!entry) code = known_method ? "unsupported_target" : "unsupported_method";
-    else if(hello && id != 1) code = "invalid_argument";
-    else if(entry->timeout_ms != 0) {
-        if(s->worker) code = "busy";
-        else if(!device->worker) code = "unavailable";
-        else {
-            s->timeout_ms = entry->timeout_ms;
-            s->ticket = (sv_ctl1_ticket_t){s->generation, id, now};
-            strcpy(s->inflight_request, s->normalized);
-            s->worker = device->worker;
-            s->worker_handle = entry->handle;
-            code = s->worker->start(device, entry, s->ticket, args);
-            if(!code) return NULL;
-            s->worker = NULL;
-            s->worker_handle = NULL;
-        }
-    } else {
-        code = entry->handle(device, args, s->transient, sizeof(s->transient));
-        if(hello && !code) s->ready = true;
-    }
-    return finish(s, id, s->normalized, code);
+    return dispatch_request(s, device, &request, now, waiting_replies);
 }

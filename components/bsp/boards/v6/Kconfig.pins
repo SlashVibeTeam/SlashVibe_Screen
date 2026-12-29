@@ -1,0 +1,83 @@
+# V6 exposes diagnostic pin settings and fixes the onboard LED pin.
+
+# Onboard LED
+config SLASHVIBE_BOARD_LED_GPIO  # ignore: multiple-definition
+    int
+    default 44
+
+# Main display backlight and reset
+config SLASHVIBE_MAIN_LCD_BL_GPIO  # ignore: multiple-definition
+    int "Main LCD backlight GPIO"
+    default 22
+    range 0 54
+
+config SLASHVIBE_MAIN_LCD_BL_EN_GPIO  # ignore: multiple-definition
+    int "Main LCD backlight enable GPIO"
+    default -1
+    range -1 54
+
+config SLASHVIBE_MAIN_LCD_RST_GPIO  # ignore: multiple-definition
+    int "Main LCD reset GPIO"
+    default 21
+    range 0 54
+
+# POGO power
+config SLASHVIBE_POGO_EN_GPIO  # ignore: multiple-definition
+    int "POGO power-switch enable GPIO"
+    depends on SLASHVIBE_POGO_POWER_ENABLE
+    default 25
+    range 0 54
+
+config SLASHVIBE_POGO_FAULT_GPIO  # ignore: multiple-definition
+    int "POGO power-switch active-low fault GPIO"
+    depends on SLASHVIBE_POGO_POWER_ENABLE
+    default 24
+    range 0 54
+
+# Speaker and amplifier
+config SLASHVIBE_SPEAKER_I2S_SDATA_GPIO  # ignore: multiple-definition
+    int "Speaker I2S serial data GPIO"
+    default 29
+    range 0 54
+
+config SLASHVIBE_SPEAKER_I2S_BCLK_GPIO  # ignore: multiple-definition
+    int "Speaker I2S bit clock GPIO"
+    default 30
+    range 0 54
+
+config SLASHVIBE_SPEAKER_I2S_LRCLK_GPIO  # ignore: multiple-definition
+    int "Speaker I2S left/right clock GPIO"
+    default 31
+    range 0 54
+
+config SLASHVIBE_POWER_AMP_EN_GPIO  # ignore: multiple-definition
+    int "Speaker power amplifier enable GPIO"
+    default 32
+    range 0 54
+
+# P4 TX connects to AW_UART_RX and P4 RX to AW_UART_TX.
+config SLASHVIBE_AW_UART_TX_GPIO  # ignore: multiple-definition
+    int "P4 TX GPIO to AC7106A RX"
+    default 10
+    range 0 54
+
+config SLASHVIBE_AW_UART_RX_GPIO  # ignore: multiple-definition
+    int "P4 RX GPIO from AC7106A TX"
+    default 11
+    range 0 54
+
+# Receiver I2S input
+config SLASHVIBE_AW_I2S_DATA_GPIO  # ignore: multiple-definition
+    int "JL RX I2S data input GPIO"
+    default 12
+    range 0 54
+
+config SLASHVIBE_AW_I2S_LRCK_GPIO  # ignore: multiple-definition
+    int "JL RX I2S LRCK input GPIO"
+    default 13
+    range 0 54
+
+config SLASHVIBE_AW_I2S_SCLK_GPIO  # ignore: multiple-definition
+    int "JL RX I2S bit clock input GPIO"
+    default 14
+    range 0 54

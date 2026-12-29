@@ -22,12 +22,10 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
-#if CONFIG_SLASHVIBE_MIC_AC710_COMPAT && CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
-#include "v7_link.h"
-#define MIC_V7 1
-#else
-#define MIC_V7 0
+#if CONFIG_SLASHVIBE_MIC_TX_AUX
+#include "tx_control_link.h"
 #endif
+#define MIC_TX_CONTROL_ENABLED CONFIG_SLASHVIBE_MIC_TX_AUX
 
 #define MIC_AUDIO_PREROLL_MS 160u
 #define MIC_AUDIO_PREROLL_FRAMES (MIC_AUDIO_PREROLL_MS / SLASHVIBE_MIC_AUDIO_FRAME_MS)
@@ -84,14 +82,14 @@ static StaticQueue_t s_ota_queue_state;
 static uint8_t s_ota_queue_storage[MIC_OTA_QUEUE_CAPACITY * sizeof(slashvibe_mic_ota_record_t)];
 static QueueHandle_t s_ota_queue;
 static atomic_bool s_exchange_claimed;
-#if MIC_V7
-static sv_mic_v7_link_t s_v7; /* Uses the same s_stats_lock as the V6 reply collector. */
-static atomic_uint s_v7_source;
+#if MIC_TX_CONTROL_ENABLED
+static sv_mic_tx_link_t s_tx_link; /* Shares s_stats_lock with the Hall reply collector. */
+static atomic_uint s_tx_source;
 
-static void reset_v7_link(void)
+static void reset_tx_link(void)
 {
-    sv_mic_v7_reset(&s_v7);
-    atomic_fetch_add(&s_v7_source, 1);
+    sv_mic_tx_link_reset(&s_tx_link);
+    atomic_fetch_add(&s_tx_source, 1);
 }
 #elif CONFIG_SLASHVIBE_MIC_AC710_COMPAT
 static slashvibe_mic_hall_reply_t s_hall_reply; /* Protected by s_stats_lock. */
@@ -393,21 +391,21 @@ static void dispatch_uart_frame(const slashvibe_mic_uart_frame_t *frame,
     s_stats.last_uart_activity_ms = now_ms();
     portEXIT_CRITICAL(&s_stats_lock);
 
-#if MIC_V7
+#if MIC_TX_CONTROL_ENABLED
     if (frame->channel == SLASHVIBE_MIC_UART_CHANNEL_IMU ||
         frame->channel == SLASHVIBE_MIC_UART_CHANNEL_HAPTIC ||
         (frame->channel == SLASHVIBE_MIC_UART_CHANNEL_CONTROL && frame->payload_length == 4 &&
          (frame->payload[0] == 0x1f || frame->payload[0] == SV_AC710_AUX_GET_CURSOR ||
           frame->payload[0] == SV_AC710_AUX_LED_GET || frame->payload[0] == SV_AC710_AUX_LED_SET))) {
         portENTER_CRITICAL(&s_stats_lock);
-        sv_mic_v7_receive(&s_v7, frame->channel, frame->payload, frame->payload_length,
-                          (uint64_t)esp_timer_get_time() / 1000u);
+        sv_mic_tx_link_receive(&s_tx_link, frame->channel, frame->payload, frame->payload_length,
+                               (uint64_t)esp_timer_get_time() / 1000u);
         portEXIT_CRITICAL(&s_stats_lock);
         return;
     }
 #endif
     if (frame->channel == SLASHVIBE_MIC_UART_CHANNEL_CONTROL) {
-#if CONFIG_SLASHVIBE_MIC_AC710_COMPAT && !MIC_V7
+#if CONFIG_SLASHVIBE_MIC_AC710_COMPAT && !MIC_TX_CONTROL_ENABLED
         if (frame->payload_length == 4u && frame->payload[0] >= 0x28 && frame->payload[0] <= 0x38) {
             portENTER_CRITICAL(&s_stats_lock);
             if (frame->payload[0] <= 0x2f) {
@@ -468,11 +466,11 @@ static void dispatch_uart_frame(const slashvibe_mic_uart_frame_t *frame,
     }
     if (frame->channel == SLASHVIBE_MIC_UART_CHANNEL_POWER) {
         portENTER_CRITICAL(&s_stats_lock);
-#if MIC_V7
+#if MIC_TX_CONTROL_ENABLED
         slashvibe_ac710_power_t power;
         if (slashvibe_ac710_power_decode_v7(frame->payload, frame->payload_length, &power)) {
             sv_mic_telemetry_power(atomic_load(&s_connection_epoch), &power);
-            sv_mic_v7_power(&s_v7, &power);
+            sv_mic_tx_link_power(&s_tx_link, &power);
 #else
         if(sv_mic_telemetry_accept_power(atomic_load(&s_connection_epoch), frame->payload,
                                          frame->payload_length)) {
@@ -518,22 +516,22 @@ static void uart_task(void *argument)
     uint8_t bytes[MIC_UART_READ_BYTES];
 #if CONFIG_SLASHVIBE_MIC_AC710_COMPAT
     uint32_t last_power_query_ms = now_ms() - MIC_POWER_QUERY_INTERVAL_MS;
-#if !MIC_V7
+#if !MIC_TX_CONTROL_ENABLED
     uint8_t power_sequence = 0u;
 #endif
 #endif
     for (;;) {
         invalidate_input_source();
-#if MIC_V7
+#if MIC_TX_CONTROL_ENABLED
         int64_t started = esp_timer_get_time();
 #endif
         const int length = bsp_mic_rx_uart_read(bytes, sizeof(bytes), MIC_UART_READ_TIMEOUT_MS);
         if (length > 0) {
             portENTER_CRITICAL(&s_stats_lock);
             s_stats.uart_rx_bytes += (uint32_t)length;
-#if MIC_V7
-            uint32_t before = s_v7.sample.received;
-            uint32_t source = atomic_load(&s_v7_source);
+#if MIC_TX_CONTROL_ENABLED
+            uint32_t before = s_tx_link.sample.received;
+            uint32_t source = atomic_load(&s_tx_source);
             uint32_t elapsed = (uint32_t)(esp_timer_get_time() - started);
 #endif
             portEXIT_CRITICAL(&s_stats_lock);
@@ -542,10 +540,10 @@ static void uart_task(void *argument)
                                              dispatch_uart_frame, NULL);
             portENTER_CRITICAL(&s_stats_lock);
             publish_uart_counters();
-#if MIC_V7
-            sv_mic_imu_snapshot_t *imu = &s_v7.sample;
+#if MIC_TX_CONTROL_ENABLED
+            sv_mic_imu_snapshot_t *imu = &s_tx_link.sample;
             uint32_t count = imu->received - before;
-            if (source == atomic_load(&s_v7_source) && count) {
+            if (source == atomic_load(&s_tx_source) && count) {
                 imu->uart_single += count == 1;
                 imu->uart_double += count == 2;
                 imu->uart_burst += count >= 3;
@@ -565,8 +563,8 @@ static void uart_task(void *argument)
             if (slashvibe_mic_ota_active()) atomic_store(&s_ota_fault, true);
 #if CONFIG_SLASHVIBE_MIC_AC710_COMPAT
             portENTER_CRITICAL(&s_stats_lock);
-#if MIC_V7
-            reset_v7_link();
+#if MIC_TX_CONTROL_ENABLED
+            reset_tx_link();
 #else
             if (atomic_load(&s_exchange_claimed)) { s_hall_reply.invalid = true; s_remote_reply.invalid = true; }
             memset(&s_remote_sample, 0, sizeof(s_remote_sample));
@@ -577,13 +575,13 @@ static void uart_task(void *argument)
         }
 #if CONFIG_SLASHVIBE_MIC_AC710_COMPAT
         const uint32_t current_ms = now_ms();
-        if (!slashvibe_mic_ota_active() && !slashvibe_mic_control_hall_active() &&
+        if (!slashvibe_mic_ota_active() && !slashvibe_mic_control_exchange_active() &&
             atomic_load_explicit(&s_ready, memory_order_acquire) &&
             (uint32_t)(current_ms - last_power_query_ms) >= MIC_POWER_QUERY_INTERVAL_MS) {
             uint8_t query[4];
-#if MIC_V7
+#if MIC_TX_CONTROL_ENABLED
             portENTER_CRITICAL(&s_stats_lock);
-            bool ready = sv_mic_v7_background_query(&s_v7, query);
+            bool ready = sv_mic_tx_link_background_query(&s_tx_link, query);
             portEXIT_CRITICAL(&s_stats_lock);
             if (!ready) continue;
 #else
@@ -624,13 +622,13 @@ esp_err_t slashvibe_mic_control_pair_send(const uint8_t payload[8])
 
 static bool exchange_is_current(const slashvibe_mic_exchange_context_t *exchange)
 {
-#if MIC_V7
+#if MIC_TX_CONTROL_ENABLED
     /* A UART read error or source change clears in-flight requests. Check again
      * after acquiring the lock and before each FIFO write so a polled action
      * cannot carry over to the next connection. */
     if (exchange && atomic_load(&s_exchange_claimed)) {
         portENTER_CRITICAL(&s_stats_lock);
-        bool active = s_v7.channel != 0;
+        bool active = s_tx_link.channel != 0;
         portEXIT_CRITICAL(&s_stats_lock);
         if (!active) {
             return false;
@@ -676,7 +674,7 @@ bool slashvibe_mic_ota_claim(void)
     if (!atomic_load(&s_ready) || !s_uart_tx_mutex ||
         xSemaphoreTake(s_uart_tx_mutex, pdMS_TO_TICKS(MIC_UART_TX_TIMEOUT_MS)) != pdTRUE)
         return false;
-    const bool available = !slashvibe_mic_ota_active() && !slashvibe_mic_control_hall_active();
+    const bool available = !slashvibe_mic_ota_active() && !slashvibe_mic_control_exchange_active();
     if (available) {
         xQueueReset(s_ota_queue);
         atomic_store(&s_ota_fault, false);
@@ -732,18 +730,19 @@ static esp_err_t uart_send_sequence(uint8_t channel, uint16_t requested_sequence
     if (lock_result != ESP_OK) return lock_result;
     const bool ota = channel == SLASHVIBE_MIC_UART_CHANNEL_OTA;
     /* Only the owner of the remote slot passes a deadline. Polling, pairing and OTA never do. */
-    if (ota != slashvibe_mic_ota_active() || (exchange != NULL) != slashvibe_mic_control_hall_active()) {
+    if (ota != slashvibe_mic_ota_active() ||
+        (exchange != NULL) != slashvibe_mic_control_exchange_active()) {
         xSemaphoreGive(s_uart_tx_mutex);
         return ESP_ERR_INVALID_STATE;
     }
     if (ota) {
         atomic_store(&s_ota_touch_ms, now_ms());
-#if MIC_V7
+#if MIC_TX_CONTROL_ENABLED
         if (payload_length) {
             portENTER_CRITICAL(&s_stats_lock);
-            sv_mic_v7_note_ota(&s_v7, payload[0]);
+            sv_mic_tx_link_note_ota(&s_tx_link, payload[0]);
             if (payload[0] == 1u) {
-                atomic_fetch_add(&s_v7_source, 1);
+                atomic_fetch_add(&s_tx_source, 1);
             }
             portEXIT_CRITICAL(&s_stats_lock);
         }
@@ -754,7 +753,7 @@ static esp_err_t uart_send_sequence(uint8_t channel, uint16_t requested_sequence
     uint8_t wire[SLASHVIBE_MIC_UART_MAX_WIRE_RECORD];
     size_t wire_length = 0u;
     esp_err_t result = ESP_FAIL;
-#if MIC_V7
+#if MIC_TX_CONTROL_ENABLED
     if (slashvibe_mic_uart_encode_v7_frame(channel, sequence, payload,
 #elif CONFIG_SLASHVIBE_MIC_AC710_COMPAT
     if (slashvibe_mic_uart_encode_ac710_frame(channel, sequence, payload,
@@ -793,14 +792,14 @@ esp_err_t slashvibe_mic_ota_send(uint16_t sequence, const uint8_t *payload, uint
     return uart_send_sequence(SLASHVIBE_MIC_UART_CHANNEL_OTA, sequence, payload, length, NULL);
 }
 
-bool slashvibe_mic_control_hall_active(void) { return atomic_load(&s_exchange_claimed); }
+bool slashvibe_mic_control_exchange_active(void) { return atomic_load(&s_exchange_claimed); }
 
 #if CONFIG_SLASHVIBE_MIC_AC710_COMPAT
 static esp_err_t claim_exchange(const slashvibe_mic_exchange_context_t *exchange)
 {
     const esp_err_t result = take_uart_mutex(exchange);
     if (result != ESP_OK) return result;
-    const bool available = !slashvibe_mic_ota_active() && !slashvibe_mic_control_hall_active();
+    const bool available = !slashvibe_mic_ota_active() && !slashvibe_mic_control_exchange_active();
     if (available) atomic_store(&s_exchange_claimed, true);
     xSemaphoreGive(s_uart_tx_mutex);
     return available ? ESP_OK : ESP_ERR_INVALID_STATE;
@@ -808,18 +807,18 @@ static esp_err_t claim_exchange(const slashvibe_mic_exchange_context_t *exchange
 
 #endif
 
-uint32_t sv_mic_v7_source_generation(void)
+uint32_t sv_mic_tx_source_generation(void)
 {
-#if MIC_V7
-    return atomic_load(&s_v7_source);
+#if MIC_TX_CONTROL_ENABLED
+    return atomic_load(&s_tx_source);
 #else
     return 0;
 #endif
 }
 
-#if MIC_V7
-static esp_err_t exchange_v7(uint8_t action, uint8_t arg, const sv_ac710_haptic_custom_t *custom,
-    const slashvibe_mic_exchange_context_t *exchange, sv_mic_v7_reply_t *reply, bool *issued)
+#if MIC_TX_CONTROL_ENABLED
+static esp_err_t exchange_tx(uint8_t action, uint8_t arg, const sv_ac710_haptic_custom_t *custom,
+    const slashvibe_mic_exchange_context_t *exchange, sv_mic_tx_reply_t *reply, bool *issued)
 {
     if (issued) {
         *issued = false;
@@ -832,9 +831,9 @@ static esp_err_t exchange_v7(uint8_t action, uint8_t arg, const sv_ac710_haptic_
     if (result != ESP_OK) return result;
     portENTER_CRITICAL(&s_stats_lock);
     const bool started = custom ?
-        sv_mic_v7_begin_custom(&s_v7, custom, exchange->connection_generation) :
-        sv_mic_v7_begin(&s_v7, action, arg, exchange->connection_generation);
-    const uint8_t channel = s_v7.channel;
+        sv_mic_tx_link_begin_custom(&s_tx_link, custom, exchange->connection_generation) :
+        sv_mic_tx_link_begin(&s_tx_link, action, arg, exchange->connection_generation);
+    const uint8_t channel = s_tx_link.channel;
     portEXIT_CRITICAL(&s_stats_lock);
 
     if (!started) {
@@ -853,12 +852,12 @@ static esp_err_t exchange_v7(uint8_t action, uint8_t arg, const sv_ac710_haptic_
             break;
         }
         portENTER_CRITICAL(&s_stats_lock);
-        const bool done = s_v7.done;
+        const bool done = s_tx_link.done;
         if (done) {
-            *reply = s_v7.reply;
+            *reply = s_tx_link.reply;
         }
-        const sv_ac710_aux_step_t step = sv_mic_v7_poll_request(&s_v7, now, payload,
-                                                              &payload_length);
+        const sv_ac710_aux_step_t step = sv_mic_tx_link_poll_request(&s_tx_link, now, payload,
+                                                                     &payload_length);
         portEXIT_CRITICAL(&s_stats_lock);
         if (done) {
             break;
@@ -877,22 +876,22 @@ static esp_err_t exchange_v7(uint8_t action, uint8_t arg, const sv_ac710_haptic_
         }
     }
     portENTER_CRITICAL(&s_stats_lock);
-    sv_mic_v7_end(&s_v7);
+    sv_mic_tx_link_end(&s_tx_link);
     atomic_store(&s_exchange_claimed, false);
     portEXIT_CRITICAL(&s_stats_lock);
     return result;
 }
 
-esp_err_t sv_mic_v7_exchange(uint8_t action, uint8_t arg,
-    const slashvibe_mic_exchange_context_t *exchange, sv_mic_v7_reply_t *reply, bool *issued)
+esp_err_t sv_mic_tx_exchange(uint8_t action, uint8_t arg,
+    const slashvibe_mic_exchange_context_t *exchange, sv_mic_tx_reply_t *reply, bool *issued)
 {
-    return exchange_v7(action, arg, NULL, exchange, reply, issued);
+    return exchange_tx(action, arg, NULL, exchange, reply, issued);
 }
 
-esp_err_t sv_mic_v7_play_custom(const sv_ac710_haptic_custom_t *custom,
-    const slashvibe_mic_exchange_context_t *exchange, sv_mic_v7_reply_t *reply, bool *issued)
+esp_err_t sv_mic_tx_play_custom(const sv_ac710_haptic_custom_t *custom,
+    const slashvibe_mic_exchange_context_t *exchange, sv_mic_tx_reply_t *reply, bool *issued)
 {
-    return exchange_v7(SV_AC710_AUX_HAPTIC_PLAY_CUSTOM, 0, custom, exchange, reply, issued);
+    return exchange_tx(SV_AC710_AUX_HAPTIC_PLAY_CUSTOM, 0, custom, exchange, reply, issued);
 }
 
 esp_err_t sv_mic_imu_read(sv_mic_imu_snapshot_t *out)
@@ -900,22 +899,22 @@ esp_err_t sv_mic_imu_read(sv_mic_imu_snapshot_t *out)
     if (!out) return ESP_ERR_INVALID_ARG;
     if (!atomic_load(&s_ready)) return ESP_ERR_INVALID_STATE;
     portENTER_CRITICAL(&s_stats_lock);
-    *out = sv_mic_v7_snapshot(&s_v7, (uint64_t)esp_timer_get_time() / 1000u);
+    *out = sv_mic_imu_snapshot(&s_tx_link, (uint64_t)esp_timer_get_time() / 1000u);
     out->stamp.epoch = atomic_load(&s_connection_epoch);
-    out->source = atomic_load(&s_v7_source);
+    out->source = atomic_load(&s_tx_source);
     portEXIT_CRITICAL(&s_stats_lock);
     return ESP_OK;
 }
 #else
-esp_err_t sv_mic_v7_play_custom(const sv_ac710_haptic_custom_t *custom,
-    const slashvibe_mic_exchange_context_t *exchange, sv_mic_v7_reply_t *reply, bool *issued)
+esp_err_t sv_mic_tx_play_custom(const sv_ac710_haptic_custom_t *custom,
+    const slashvibe_mic_exchange_context_t *exchange, sv_mic_tx_reply_t *reply, bool *issued)
 {
     (void)custom;
-    return sv_mic_v7_exchange(SV_AC710_AUX_HAPTIC_PLAY_CUSTOM, 0, exchange, reply, issued);
+    return sv_mic_tx_exchange(SV_AC710_AUX_HAPTIC_PLAY_CUSTOM, 0, exchange, reply, issued);
 }
 
-esp_err_t sv_mic_v7_exchange(uint8_t action, uint8_t arg,
-    const slashvibe_mic_exchange_context_t *exchange, sv_mic_v7_reply_t *reply, bool *issued)
+esp_err_t sv_mic_tx_exchange(uint8_t action, uint8_t arg,
+    const slashvibe_mic_exchange_context_t *exchange, sv_mic_tx_reply_t *reply, bool *issued)
 {
     (void)action; (void)arg; (void)exchange; (void)reply;
     if (issued) *issued = false;
@@ -928,7 +927,7 @@ esp_err_t sv_mic_imu_read(sv_mic_imu_snapshot_t *out)
 }
 #endif
 
-#if CONFIG_SLASHVIBE_MIC_AC710_COMPAT && !MIC_V7
+#if CONFIG_SLASHVIBE_MIC_AC710_COMPAT && !MIC_TX_CONTROL_ENABLED
 /* All sends, waits and retry windows end at the caller's absolute deadline. */
 static esp_err_t exchange_packets(const uint8_t payload[4], const slashvibe_mic_exchange_context_t *exchange,
     uint32_t epoch, unsigned attempts, uint32_t retry_ms, uint32_t max_wait_ms,
@@ -978,7 +977,7 @@ static esp_err_t hall_reply(void *snapshot)
 esp_err_t slashvibe_mic_control_hall_exchange(uint8_t operation,
     const slashvibe_mic_exchange_context_t *exchange, slashvibe_mic_hall_snapshot_t *snapshot)
 {
-#if CONFIG_SLASHVIBE_MIC_AC710_COMPAT && !MIC_V7
+#if CONFIG_SLASHVIBE_MIC_AC710_COMPAT && !MIC_TX_CONTROL_ENABLED
     if (!exchange || !snapshot || operation > SLASHVIBE_MIC_HALL_CANCEL) return ESP_ERR_INVALID_ARG;
     const uint32_t epoch = atomic_load(&s_connection_epoch);
     esp_err_t result = claim_exchange(exchange);
@@ -1002,7 +1001,7 @@ esp_err_t slashvibe_mic_control_hall_exchange(uint8_t operation,
 }
 
 /* The same claim serializes legacy cancel and every v2 origin. */
-#if CONFIG_SLASHVIBE_MIC_AC710_COMPAT && !MIC_V7
+#if CONFIG_SLASHVIBE_MIC_AC710_COMPAT && !MIC_TX_CONTROL_ENABLED
 static esp_err_t remote_reply(void *snapshot)
 {
     if (s_remote_reply.invalid) return ESP_ERR_INVALID_RESPONSE;
@@ -1028,7 +1027,7 @@ static esp_err_t remote_exchange_claimed(uint8_t operation, uint16_t value,
 esp_err_t slashvibe_mic_control_remote_exchange(uint8_t operation, uint16_t value,
     const slashvibe_mic_exchange_context_t *exchange, slashvibe_mic_remote_snapshot_t *snapshot)
 {
-#if MIC_V7
+#if MIC_TX_CONTROL_ENABLED
     /* Legacy Mac QUERY and LED commands read the same switch. Keep the protocol
      * sentinel for disabled Hall fields. */
     if (operation != SLASHVIBE_REMOTE_QUERY && operation != SLASHVIBE_REMOTE_LED) {
@@ -1037,9 +1036,9 @@ esp_err_t slashvibe_mic_control_remote_exchange(uint8_t operation, uint16_t valu
     if (!snapshot || value > 1 || (operation == SLASHVIBE_REMOTE_QUERY && value)) {
         return ESP_ERR_INVALID_ARG;
     }
-    sv_mic_v7_reply_t reply;
+    sv_mic_tx_reply_t reply;
     bool issued;
-    esp_err_t result = sv_mic_v7_exchange(operation == SLASHVIBE_REMOTE_QUERY ?
+    esp_err_t result = sv_mic_tx_exchange(operation == SLASHVIBE_REMOTE_QUERY ?
         SV_AC710_AUX_LED_GET : SV_AC710_AUX_LED_SET, (uint8_t)value, exchange, &reply, &issued);
     if (result != ESP_OK) return result;
     if (reply.error == SV_AC710_AUX_UNSUPPORTED) return ESP_ERR_NOT_SUPPORTED;
@@ -1095,7 +1094,7 @@ esp_err_t slashvibe_mic_control_remote_exchange(uint8_t operation, uint16_t valu
 }
 esp_err_t slashvibe_mic_control_remote_sample(slashvibe_mic_remote_snapshot_t *snapshot, uint32_t *age_ms)
 {
-#if CONFIG_SLASHVIBE_MIC_AC710_COMPAT && !MIC_V7
+#if CONFIG_SLASHVIBE_MIC_AC710_COMPAT && !MIC_TX_CONTROL_ENABLED
     if (!snapshot || !age_ms) return ESP_ERR_INVALID_ARG;
     sv_mic_sample_t sample = sv_mic_telemetry_raw_hall(snapshot);
     *age_ms = sample.age_ms;
@@ -1111,8 +1110,8 @@ void slashvibe_mic_control_tx_peer_rebound(uint32_t expected_rx_epoch)
     portENTER_CRITICAL(&s_stats_lock);
     if(expected_rx_epoch && expected_rx_epoch == atomic_load(&s_connection_epoch)) {
         atomic_store(&s_input_source_replaced, true);
-#if MIC_V7
-        reset_v7_link();
+#if MIC_TX_CONTROL_ENABLED
+        reset_tx_link();
 #else
         memset(&s_remote_sample, 0, sizeof(s_remote_sample));
         s_remote_stream_blocked = false;
@@ -1335,7 +1334,7 @@ esp_err_t slashvibe_mic_control_runtime_start(void)
     memset(s_rx_sequence, 0, sizeof(s_rx_sequence));
     memset(s_rx_sequence_valid, 0, sizeof(s_rx_sequence_valid));
     memset(s_tx_sequence, 0, sizeof(s_tx_sequence));
-#if MIC_V7
+#if MIC_TX_CONTROL_ENABLED
     slashvibe_mic_uart_protocol_init_v7(&s_uart_protocol);
 #elif CONFIG_SLASHVIBE_MIC_AC710_COMPAT
     slashvibe_mic_uart_protocol_init_ac710(&s_uart_protocol);
@@ -1350,8 +1349,8 @@ esp_err_t slashvibe_mic_control_runtime_start(void)
     uint32_t generation = esp_random();
     if (generation == 0u) generation = 1u;
     portENTER_CRITICAL(&s_stats_lock);
-#if MIC_V7
-    reset_v7_link();
+#if MIC_TX_CONTROL_ENABLED
+    reset_tx_link();
 #elif CONFIG_SLASHVIBE_MIC_AC710_COMPAT
     memset(&s_remote_sample, 0, sizeof(s_remote_sample));
     s_remote_stream_blocked = false;

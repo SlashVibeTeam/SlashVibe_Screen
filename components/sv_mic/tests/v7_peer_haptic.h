@@ -15,13 +15,13 @@ static void send_custom(const sv_ac710_haptic_custom_t *pattern, uint8_t expecte
 {
     uint8_t payload[SV_AC710_AUX_HAPTIC_CUSTOM_SIZE];
     uint16_t length;
-    assert(sv_mic_v7_begin_custom(&s_link, pattern, 42));
+    assert(sv_mic_tx_link_begin_custom(&s_link, pattern, 42));
     assert(s_link.channel == SV_AC710_AUX_HAPTIC);
-    assert(sv_mic_v7_poll_request(&s_link, s_now, payload, &length) == SV_AC710_AUX_SEND);
+    assert(sv_mic_tx_link_poll_request(&s_link, s_now, payload, &length) == SV_AC710_AUX_SEND);
     if (payload[0] == SV_AC710_AUX_GET_CURSOR) {
         assert(length == 4);
         send_request(s_link.channel, payload, length);
-        assert(sv_mic_v7_poll_request(&s_link, s_now, payload, &length) == SV_AC710_AUX_SEND);
+        assert(sv_mic_tx_link_poll_request(&s_link, s_now, payload, &length) == SV_AC710_AUX_SEND);
     }
     const uint8_t args[] = {
         pattern->strength, pattern->frequency_hz, pattern->duration_ms,
@@ -32,7 +32,7 @@ static void send_custom(const sv_ac710_haptic_custom_t *pattern, uint8_t expecte
     assert(!memcmp(s_haptic_reply, payload, 3) && s_haptic_reply[3] == expected);
     assert(s_link.done && s_link.reply.value == expected);
     assert(s_link.reply.error == (expected >= SV_AC710_AUX_INVALID ? expected : 0));
-    sv_mic_v7_end(&s_link);
+    sv_mic_tx_link_end(&s_link);
 }
 
 /* Use explicit transaction IDs only in the isolated fixture. A newer state
@@ -67,8 +67,8 @@ static void check_invalid_inputs(void)
     const unsigned before = tx_pulses();
     uint16_t tid = s_link.reply.transaction;
     assert(tid < 0xf0); /* The malformed packet vectors below use a zero high byte. */
-    assert(!sv_mic_v7_begin(&s_link, SV_AC710_AUX_HAPTIC_PLAY, 5, 42));
-    assert(!sv_mic_v7_begin(&s_link, SV_AC710_AUX_HAPTIC_ENABLE, 2, 42));
+    assert(!sv_mic_tx_link_begin(&s_link, SV_AC710_AUX_HAPTIC_PLAY, 5, 42));
+    assert(!sv_mic_tx_link_begin(&s_link, SV_AC710_AUX_HAPTIC_ENABLE, 2, 42));
     raw_command((uint8_t[]){0x31, ++tid, 0, 5}, 4, 0x80);
     raw_command((uint8_t[]){0x33, ++tid, 0, 2}, 4, 0x80);
     static const uint8_t invalid[][2] = {
@@ -86,7 +86,7 @@ static void check_invalid_inputs(void)
         sv_ac710_haptic_custom_t pattern = {
             packet[3], packet[4], packet[5], packet[6], packet[7],
         };
-        assert(!sv_mic_v7_begin_custom(&s_link, &pattern, 42));
+        assert(!sv_mic_tx_link_begin_custom(&s_link, &pattern, 42));
         raw_command(packet, sizeof(packet), 0x80);
         tx_check_idle();
     }
@@ -145,7 +145,7 @@ static void check_custom_recovery(void)
     /* Reach 0xfffe in two valid forward steps. Start the P4 unsynchronized. */
     raw_command((uint8_t[]){0x30, 0xff, 0x7f, 0}, 4, 0x10);
     raw_command((uint8_t[]){0x30, 0xfe, 0xff, 0}, 4, 0x10);
-    sv_mic_v7_reset(&s_link);
+    sv_mic_tx_link_reset(&s_link);
     const unsigned before = tx_pulses();
     send_custom(&s_triple, 1);
     assert(s_link.reply.transaction == UINT16_MAX);
@@ -155,20 +155,20 @@ static void check_custom_recovery(void)
     /* A lost custom PLAY receipt must not lead to a second automatic PLAY. */
     uint8_t payload[SV_AC710_AUX_HAPTIC_CUSTOM_SIZE];
     uint16_t length;
-    assert(sv_mic_v7_begin_custom(&s_link, &s_triple, 42));
-    assert(sv_mic_v7_poll_request(&s_link, s_now, payload, &length) == SV_AC710_AUX_SEND);
+    assert(sv_mic_tx_link_begin_custom(&s_link, &s_triple, 42));
+    assert(sv_mic_tx_link_poll_request(&s_link, s_now, payload, &length) == SV_AC710_AUX_SEND);
     assert(length == 8 && payload[0] == 0x34 && payload[1] == 2 && !payload[2]);
     s_drop_channel = SV_AC710_AUX_HAPTIC;
     s_drop_action = SV_AC710_AUX_HAPTIC_PLAY_CUSTOM;
     send_request(s_link.channel, payload, length);
     assert(!s_drop_channel && !s_link.done);
     advance(12);
-    assert(sv_mic_v7_poll_request(&s_link, s_now, payload, &length) == SV_AC710_AUX_WAIT);
+    assert(sv_mic_tx_link_poll_request(&s_link, s_now, payload, &length) == SV_AC710_AUX_WAIT);
     assert(length == 0);
     advance(1);
-    assert(sv_mic_v7_poll_request(&s_link, s_now, payload, &length) == SV_AC710_AUX_TIMEOUT);
+    assert(sv_mic_tx_link_poll_request(&s_link, s_now, payload, &length) == SV_AC710_AUX_TIMEOUT);
     assert(length == 0);
-    sv_mic_v7_end(&s_link);
+    sv_mic_tx_link_end(&s_link);
     finish_effect(before, 6);
     assert(s_link.reply.transaction == 3);
 }
@@ -228,7 +228,7 @@ static void check_haptic_cases(void)
     advance(5);
     assert(tx_pulses() == before + 1);
     tx_set_link(0);
-    sv_mic_v7_reset(&s_link);
+    sv_mic_tx_link_reset(&s_link);
     advance(50);
     tx_set_link(1);
     finish_effect(before, 1);

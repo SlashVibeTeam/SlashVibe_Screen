@@ -11,3 +11,5 @@ python3 tests/host/cdc_reconnect/run.py
 python3 tests/host/waiting_protocol/run.py
 python3 components/sv_mic/tests/run_v7.py
 python3 components/sv_hostlink/tests/run_v7_ctl1.py
+python3 components/sv_hostlink/tests/run_controller_ota.py
+python3 components/sv_ui_runtime/tests/run_ota_display.py

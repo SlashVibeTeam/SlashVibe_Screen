@@ -13,6 +13,7 @@ static bool s_ready = true, s_audio = true;
 static unsigned s_retries, s_gaps, s_zeros, s_underflows, s_returns;
 static unsigned s_preroll_discards;
 static bool s_close_busy;
+static bool s_packet_rejected;
 static sv_uac_pcm_reader_t s_reader;
 static int16_t s_pcm[480];
 
@@ -82,7 +83,7 @@ bool slashvibe_mic_control_audio_packet_begin(const slashvibe_mic_audio_binding_
                                              uint32_t timeout_ms)
 {
     assert(timeout_ms <= 1);
-    return binding->locked && binding->route_generation == 1;
+    return !s_packet_rejected && binding->locked && binding->route_generation == 1;
 }
 
 static void reset(void)
@@ -148,6 +149,23 @@ int main(void)
     s_frames[1].route_generation = 2;
     read_samples(320);
     assert(s_zeros == 320 && s_gaps == 1 && s_returns == 2);
+    assert(s_pcm[0] == 0 && s_pcm[319] == 0);
+
+    /* Valid frames from different connections require silence. Retain the new frame for the next batch. */
+    reset();
+    s_frames[1].connection_epoch = 2;
+    read_samples(320);
+    assert(s_zeros == 320 && s_gaps == 1 && s_returns == 1 && s_takes == 2);
+    assert(s_pcm[0] == 0 && s_pcm[319] == 0);
+    read_samples(160);
+    assert(s_takes == 2 && s_returns == 2 && s_pcm[0] == 2 && s_pcm[159] == 2);
+
+    /* A route change at delivery invalidates the entire batch, including the assembled prefix. */
+    reset();
+    s_packet_rejected = true;
+    read_samples(320);
+    s_packet_rejected = false;
+    assert(s_zeros == 320 && s_gaps == 1 && s_returns == 2 && !s_underflows);
     assert(s_pcm[0] == 0 && s_pcm[319] == 0);
 
     reset();

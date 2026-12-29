@@ -2,7 +2,7 @@
 
 #include "sv_ctl1_json.h"
 
-enum { SV_CTL1_REPLY_SLOTS = 2 };
+enum { SV_CTL1_REPLY_SLOTS = 2, SV_CTL1_CACHE_SLOTS = 8 };
 
 typedef struct sv_ctl1_device sv_ctl1_device_t;
 typedef const char *(*sv_ctl1_method_fn)(const sv_ctl1_device_t *, sv_ctl1_value_t, char *, size_t);
@@ -67,7 +67,7 @@ typedef struct {
     char inflight_request[SV_CTL1_JSON_MAX + 1];
     uint32_t reject_ms;
     uint32_t rejected_suppressed;
-    sv_ctl1_terminal_t cache[8];
+    sv_ctl1_terminal_t cache[SV_CTL1_CACHE_SLOTS];
     char normalized[SV_CTL1_JSON_MAX + 1];
     char transient[SV_CTL1_JSON_MAX + 1];
 } sv_ctl1_session_t;

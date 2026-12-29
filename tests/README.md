@@ -3,13 +3,20 @@
 Run the public host suite with `sh tools/verify_sdk.sh` on macOS or Linux.
 For a source-distribution check, see [SDK release verification](../docs/development/sdk_verification.md).
 
-The suite includes two standalone V7 checks. Both use a host C11 compiler
+The following checks use a host C11 compiler
 with AddressSanitizer and UndefinedBehaviorSanitizer.
 
 - `python3 components/sv_mic/tests/run_v7.py` covers V6 and V7 pairing,
   audio clock control, speaker routing, I2S capture, IMU and haptic commands.
-- `python3 components/sv_hostlink/tests/run_v7_ctl1.py` exercises CTL1
-  requests, streaming sessions, cancellation and event delivery.
+  It also runs the [TX USB worker tests](../components/bsp/tests/run_tx_usb_worker.py)
+  for both boards, including disconnects, retry timing and control passthrough.
+- `python3 components/sv_hostlink/tests/run_v7_ctl1.py` checks controller
+  capabilities, wired requests, IMU event delivery and cleanup after a lost
+  stream-open reply.
+- `python3 components/sv_hostlink/tests/run_controller_ota.py` checks the TX
+  and RX bridges, including timeout, reconnect and abort.
+- `python3 components/sv_ui_runtime/tests/run_ota_display.py` checks the
+  verification screen, revision matching, stale progress and boot health.
 
 After an ESP-IDF build has populated `managed_components`, run
 `sh components/usb_device_uac/tests/tinyusb_host/run.sh` to verify the
@@ -17,7 +24,7 @@ patched TinyUSB audio transfers. See the [board checks](../docs/hardware/screen_
 for pin assignments, image revisions and partition verification.
 
 For hardware checks covering display, RX, PCM, physical input, speaker, or POGO,
-build the normal V6 firmware with ESP-IDF `v5.5.4` and `SV_V6_SMOKE=ON`.
+run `python tools/firmware/build.py --board v6 --smoke` with ESP-IDF `v5.5.4`.
 Verify the firmware, board, and partition before forwarding requests and
 replies through the existing CDC connection owner. The `all` selection covers
 the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py)
