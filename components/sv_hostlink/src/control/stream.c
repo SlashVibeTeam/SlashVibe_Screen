@@ -50,13 +50,19 @@ static void flush(sv_ctl1_stream_t *s, uint32_t now)
 static void enqueue(sv_ctl1_stream_t *s, const char *wire, uint32_t now)
 {
     if(!wire) return;
+    const size_t length = strlen(wire);
+    /* A cached reply already waiting for USB keeps its slot and original deadline. */
+    for(unsigned i = 0; i < s->count; ++i) {
+        const sv_ctl1_reply_t *pending = &s->pending[(s->head + i) % SV_CTL1_REPLY_SLOTS];
+        if(pending->length == length && memcmp(pending->wire, wire, length) == 0) return;
+    }
     if(s->count >= SV_CTL1_REPLY_SLOTS - (s->session.worker ? 1U : 0U)) {
         ++s->tx_failures;
         quarantine(s); /* Even the overload reply cannot be queued on this binding. */
         return;
     }
     sv_ctl1_reply_t *reply = &s->pending[(s->head + s->count) % SV_CTL1_REPLY_SLOTS];
-    reply->length = strlen(wire);
+    reply->length = length;
     memcpy(reply->wire, wire, reply->length);
     reply->ready_ms = now;
     ++s->count;
@@ -98,19 +104,35 @@ bool sv_ctl1_stream_poll(sv_ctl1_stream_t *s)
 
 bool sv_ctl1_stream_try_event(sv_ctl1_stream_t *s, const char *target, const char *method, const char *body)
 {
-    if(!s->session.ready || s->count || s->session.worker || s->quarantined ||
-       s->generation != s->transport->generation()) return false;
+    return sv_ctl1_stream_emit_event(s, target, method, body, NULL) == SV_CTL1_TX_SENT;
+}
+
+sv_ctl1_tx_result_t sv_ctl1_stream_emit_event(sv_ctl1_stream_t *s, const char *target,
+                                             const char *method, const char *body,
+                                             sv_ctl1_method_fn allowed_wait)
+{
+    if (!s->session.ready || s->count || s->quarantined ||
+        (s->session.worker && (!allowed_wait || s->session.worker_handle != allowed_wait)) ||
+        s->generation != s->transport->generation()) {
+        return SV_CTL1_TX_FAILED;
+    }
     uint32_t seq = s->event_sequence == UINT32_MAX ? 1 : s->event_sequence + 1;
-    int n = snprintf(s->session.transient, sizeof(s->session.transient),
+    /* Poll and receive run serially. The worker already copied its arguments.
+     * Reuse the idle input buffer, leaving the reply and cache slots untouched. */
+    int n = snprintf(s->request_json, sizeof(s->request_json),
                      "{\"id\":0,\"target\":\"%s\",\"method\":\"%s\",\"seq\":%" PRIu32 ",\"event\":%s}",
                      target, method, seq, body);
-    if(n < 0 || (size_t)n > SV_CTL1_JSON_MAX) return false;
-    sv_ctl1_tx_result_t result = s->transport->try_frame(s->session.transient, (size_t)n, s->generation);
-    if(result == SV_CTL1_TX_SENT) {
-        s->event_sequence = seq;
-        return true;
+    if (n < 0 || (size_t)n > SV_CTL1_JSON_MAX) {
+        return SV_CTL1_TX_FAILED;
     }
-    if(result != SV_CTL1_TX_BUSY) ++s->tx_failures;
-    if(result == SV_CTL1_TX_PARTIAL) quarantine(s);
-    return false;
+    sv_ctl1_tx_result_t result = s->transport->try_frame(s->request_json, (size_t)n, s->generation);
+    if (result == SV_CTL1_TX_SENT) {
+        s->event_sequence = seq;
+    } else if (result != SV_CTL1_TX_BUSY) {
+        ++s->tx_failures;
+        if (result == SV_CTL1_TX_PARTIAL) {
+            quarantine(s);
+        }
+    }
+    return result;
 }

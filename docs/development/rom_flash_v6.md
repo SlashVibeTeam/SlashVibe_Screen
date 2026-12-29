@@ -2,13 +2,14 @@
 
 Use ESP-IDF `v5.5.4` for a blank board, a board with an older partition layout, or a board whose application slots are both unusable. Confirm the V6 board, source revision, partition layout and target serial connector before writing. [Firmware admission and rollback](cross_device_protocol.md#firmware-admission-and-rollback)
 
-1. Build the V6 application. [SDK build instructions](../../README.md#3-build-the-firmware)
+1. Build the V6 application with `python tools/firmware/build.py --board v6`. [SDK build instructions](../../README.md#3-build-the-firmware)
 2. Quit the Mac app and any terminal holding the target port. Hold BOOT, press RESET, then release BOOT. Find the corresponding ROM download port.
 3. With ESP-IDF active, replace the port below with that confirmed port and run this command at the SDK root.
 
 ```sh
 screen_port=/dev/cu.usbmodem...
 idf.py -B .build/idf-v5.5.4-real-v6 \
+  -D SV_BOARD=v6 \
   -D SDKCONFIG="$PWD/.build/idf-v5.5.4-real-v6/sdkconfig" \
   -p "$screen_port" flash
 ```

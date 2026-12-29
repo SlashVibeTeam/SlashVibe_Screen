@@ -1,22 +1,44 @@
 #include "bsp/mic_rx.h"
 
 #include "driver/i2s_std.h"
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "sdkconfig.h"
 
+#include <stdatomic.h>
+
 #if defined(CONFIG_SLASHVIBE_SPEAKER_I2S_NUM) && CONFIG_SLASHVIBE_AW_I2S_NUM == CONFIG_SLASHVIBE_SPEAKER_I2S_NUM
-#error "JL RX and V6 speaker must use separate I2S peripherals"
+#error "JL RX and speaker must use separate I2S peripherals"
 #endif
 
 static const char *TAG = "jl_rx_i2s";
 static i2s_chan_handle_t s_i2s_rx;
 static bool enabled;
 static uint32_t rate, frames;
+static atomic_uint s_queue_overflows;
 
-esp_err_t bsp_mic_rx_i2s_init(uint32_t rate_hz, uint32_t dma_frames)
+static bool IRAM_ATTR rx_queue_overflow(i2s_chan_handle_t channel, i2s_event_data_t *event,
+                                        void *context)
+{
+    (void)channel;
+    (void)event;
+    (void)context;
+    atomic_fetch_add_explicit(&s_queue_overflows, 1, memory_order_relaxed);
+    return false;
+}
+
+uint32_t bsp_mic_rx_i2s_queue_overflows(void)
+{
+    return atomic_load_explicit(&s_queue_overflows, memory_order_relaxed);
+}
+
+esp_err_t bsp_mic_rx_i2s_prepare(uint32_t rate_hz, uint32_t dma_frames)
 {
     if(!rate_hz || !dma_frames) return ESP_ERR_INVALID_ARG;
-    if(s_i2s_rx) return enabled && rate_hz == rate && dma_frames == frames ? ESP_OK : ESP_ERR_INVALID_STATE;
+    if (s_i2s_rx) {
+        return rate == rate_hz && dma_frames == frames ? ESP_OK : ESP_ERR_INVALID_STATE;
+    }
+    rate = frames = 0;
     i2s_chan_config_t channel_config = I2S_CHANNEL_DEFAULT_CONFIG(
         CONFIG_SLASHVIBE_AW_I2S_NUM, I2S_ROLE_SLAVE);
     channel_config.dma_frame_num = dma_frames;
@@ -44,14 +66,29 @@ esp_err_t bsp_mic_rx_i2s_init(uint32_t rate_hz, uint32_t dma_frames)
         },
     };
     esp_err_t result = i2s_channel_init_std_mode(s_i2s_rx, &config);
-    if (result == ESP_OK) result = i2s_channel_enable(s_i2s_rx);
-    if (result != ESP_OK) {
-        if(i2s_del_channel(s_i2s_rx) == ESP_OK) s_i2s_rx = NULL;
-    } else {
-        enabled = true;
-        rate = rate_hz;
-        frames = dma_frames;
+    if (result == ESP_OK) {
+        const i2s_event_callbacks_t callbacks = {.on_recv_q_ovf = rx_queue_overflow};
+        result = i2s_channel_register_event_callback(s_i2s_rx, &callbacks, NULL);
     }
+    if (result != ESP_OK) {
+        if (i2s_del_channel(s_i2s_rx) == ESP_OK) {
+            s_i2s_rx = NULL;
+        }
+        return result;
+    }
+    rate = rate_hz;
+    frames = dma_frames;
+    return ESP_OK;
+}
+
+esp_err_t bsp_mic_rx_i2s_init(uint32_t rate_hz, uint32_t dma_frames)
+{
+    esp_err_t result = bsp_mic_rx_i2s_prepare(rate_hz, dma_frames);
+    if (result != ESP_OK || enabled) {
+        return result;
+    }
+    result = i2s_channel_enable(s_i2s_rx);
+    enabled = result == ESP_OK;
     return result;
 }
 

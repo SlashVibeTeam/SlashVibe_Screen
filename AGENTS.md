@@ -82,9 +82,9 @@ Screen implementation, compatibility limits, and verification procedures.
 
 ## Builds and evidence
 
-- The user confirmed V6 for current and future boards on 2026-10-03. Use the
-  V6 hardware profile and the canonical build directory
-  `.build/idf-v5.5.4-real-v6`. V1, V2, V4, and Waveshare profiles were retired on
+- Build V7 by default in `.build/idf-v5.5.4-real-v7`. Select `--board v6`
+  for V6 in `.build/idf-v5.5.4-real-v6`. Keep each board's configuration
+  and verification evidence separate. V1, V2, V4, and Waveshare profiles were retired on
   2026-10-20. Reproduce them in an explicit historical checkout. Verify the
   target device and partition identity before flashing.
 - Use exactly ESP-IDF `v5.5.4` for official Screen builds, tests, and release

@@ -1,6 +1,12 @@
 set(mic_runtime src/device/slashvibe_mic_control_runtime_stub.c)
 if(CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE)
     set(mic_runtime src/device/slashvibe_mic_control_runtime.c)
+    if(CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL)
+        list(APPEND mic_runtime src/audio/i2s_window.c)
+    endif()
+    if(CONFIG_SLASHVIBE_MIC_TX_AUX)
+        list(APPEND mic_runtime src/device/tx_control_link.c)
+    endif()
 endif()
 idf_component_register(
     SRCS ${mic_runtime} src/pairing/slashvibe_ac710_pair.c src/pairing/slashvibe_ac710_pair_runtime.c src/device/slashvibe_mic_control_input_gate.c src/device/mic_status.c

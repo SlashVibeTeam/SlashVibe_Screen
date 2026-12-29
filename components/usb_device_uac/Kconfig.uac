@@ -27,7 +27,7 @@ menu "USB Device UAC"
 
     config UAC_SPEAKER_ENABLE_44100
         bool "Offer 44.1 kHz as an additional speaker rate"
-        depends on SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL && UAC_SPEAKER_SAMPLE_RATE = 48000
+        depends on SLASHVIBE_BOARD_SCREEN_P4 && UAC_SPEAKER_SAMPLE_RATE = 48000
         default y
 
     choice UAC_BIT_RESOLUTION

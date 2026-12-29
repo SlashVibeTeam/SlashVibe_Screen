@@ -25,7 +25,23 @@ const char *sv_ctl1_i2s(const sv_ctl1_device_t *device, sv_ctl1_value_t args, ch
     int n = snprintf(out, size, "{\"generation\":%" PRIu32 ",\"rate_hz\":%" PRIu32 ",\"frames\":%" PRIu32
                      ",\"timeouts\":%" PRIu32 ",\"errors\":%" PRIu32 "}",
                      v.generation, v.input_rate_hz, v.i2s_frames, v.timeouts, v.read_errors);
-    return n >= 0 && (size_t)n < size ? NULL : "too_large";
+    if (n < 0 || (size_t)n >= size) {
+        return "too_large";
+    }
+    const sv_mic_i2s_window_t *w = &v.window;
+    if (!w->frames) {
+        return NULL;
+    }
+    const size_t used = (size_t)n - 1; /* Append the optional window before the closing brace. */
+    n = snprintf(out + used, size - used,
+        ",\"window\":{\"duration_us\":%" PRIu32 ",\"frames\":%" PRIu32
+        ",\"dma_hz\":%" PRIu32 ",\"age_ms\":%" PRIu32
+        ",\"left_peak\":%u,\"right_peak\":%u,\"left_rms_milli\":%" PRIu32
+        ",\"right_rms_milli\":%" PRIu32 ",\"different_frames\":%" PRIu32 "}}",
+        w->duration_us, w->frames, w->dma_hz, w->age_ms,
+        (unsigned)w->left_peak, (unsigned)w->right_peak,
+        w->left_rms_milli, w->right_rms_milli, w->different_frames);
+    return n >= 0 && (size_t)n < size - used ? NULL : "too_large";
 }
 
 const char *sv_ctl1_pcm(const sv_ctl1_device_t *device, sv_ctl1_value_t args, char *out, size_t size)

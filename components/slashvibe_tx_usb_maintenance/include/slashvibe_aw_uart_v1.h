@@ -5,6 +5,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+
+/* Gate both encoding and decoding of shipping channel 6 on the same capability. */
+#if CONFIG_SLASHVIBE_TX_USB_SHIPPING
+#define SLASHVIBE_TX_USB_SHIPPING_SUPPORTED 1
+#else
+#define SLASHVIBE_TX_USB_SHIPPING_SUPPORTED 0
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

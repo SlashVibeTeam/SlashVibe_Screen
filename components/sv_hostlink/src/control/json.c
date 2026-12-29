@@ -261,6 +261,18 @@ unsigned sv_ctl1_json_count(sv_ctl1_value_t object)
     return count;
 }
 
+bool sv_ctl1_json_bool(sv_ctl1_value_t value, bool *out)
+{
+    if (value.size == 4 && !memcmp(value.text, "true", 4)) {
+        *out = true;
+    } else if (value.size == 5 && !memcmp(value.text, "false", 5)) {
+        *out = false;
+    } else {
+        return false;
+    }
+    return true;
+}
+
 bool sv_ctl1_json_uint(sv_ctl1_value_t value, uint32_t *out)
 {
     if(!value.size) return false;

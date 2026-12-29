@@ -1,4 +1,4 @@
-/* V6 BOE panel initialization commands and calibration timing. */
+/* The 3.97-inch BOE panel uses V6 calibration values. Verify them separately on V7. */
 #include "bsp/display_native.h"
 #include "display_panel_profile.h"
 #define BSP_LCD_ST7701_SELF_TEST_PATTERN 0
@@ -108,10 +108,16 @@ static const st7701_lcd_init_cmd_t vendor_specific_init_alt[] = {
 };
 
 
-const bsp_display_config_t *bsp_display_v6_profile(void)
+const bsp_display_config_t *bsp_display_boe_3_97_profile(void)
 {
     return &boe_3_97_runtime_display_config;
 }
+
+const bsp_display_config_t *bsp_display_v6_profile(void)
+{
+    return bsp_display_boe_3_97_profile();
+}
+
 const st7701_lcd_init_cmd_t *bsp_display_panel_commands(uint8_t variant, uint16_t *count)
 {
     if(variant == 1) {

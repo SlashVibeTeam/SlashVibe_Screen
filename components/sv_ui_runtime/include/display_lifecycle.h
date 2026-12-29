@@ -44,10 +44,15 @@ void display_lifecycle_finish_boot(void);
 void display_lifecycle_enter_ota(size_t expected_size, const char *partition);
 void display_lifecycle_begin_ota_flash(void);
 void display_lifecycle_update_ota(size_t written, size_t expected_size);
-/* Use the total amount saved from the most recent enter_ota save, for maintenance endpoints that only report the number of bytes written. */
-void display_lifecycle_update_ota_written(size_t written);
 void display_lifecycle_begin_ota_verification(void);
 void display_lifecycle_finish_ota(bool success);
+/* TX (2) and RX (3) tasks publish snapshots without waiting for the UI. BEGIN returns a nonzero
+ * display generation. A new update or workflow invalidates earlier notifications. A zero
+ * running_revision is unconfirmed. end_sent marks an unreconciled END before this QUERY reply. */
+uint32_t display_lifecycle_begin_controller_ota(uint8_t target, size_t expected, uint32_t revision);
+void display_lifecycle_controller_progress(uint32_t id, size_t written);
+void display_lifecycle_controller_verifying(uint32_t id);
+void display_lifecycle_controller_query(uint32_t id, uint32_t running_revision, bool end_sent);
 bool display_lifecycle_set_workflow(uint8_t phase, uint8_t target, uint8_t ordinal, uint8_t total);
 bool display_lifecycle_animation_paused(void);
 display_lifecycle_phase_t display_lifecycle_phase(void);

@@ -39,11 +39,59 @@ bool slashvibe_ac710_power_decode(const uint8_t *p, size_t length,
     return true;
 }
 
+bool slashvibe_ac710_power_decode_v7(const uint8_t *payload, size_t length,
+                                    slashvibe_ac710_power_t *power)
+{
+    slashvibe_ac710_power_t out;
+    if (power == NULL || !slashvibe_ac710_power_decode(payload, length, &out)) {
+        return false;
+    }
+    /* V7 TX sv_power_manager reports charging, full or weak supply only with
+     * external power. These flags are mutually exclusive. Invalid voltage is
+     * 0xffff. An invalid charge level cannot carry the low-battery flag. */
+    if (out.kind == 2u || out.kind == 3u) {
+        const unsigned charge_states = out.charging + out.full + out.external_weak;
+        if (charge_states > 1u || (charge_states && !out.external_power) ||
+            (out.low && !out.measurement_valid)) {
+            return false;
+        }
+    } else if (out.kind == 5u && out.measurement_valid) {
+        if (out.voltage_mv < 2500u || out.voltage_mv > 4250u) {
+            return false;
+        }
+    } else if (out.kind == 7u && out.inactivity_status != 0u) {
+        return false;
+    }
+    *power = out;
+    return true;
+}
+
+bool slashvibe_ac710_power_request(uint8_t action, uint8_t seq, uint8_t value, uint8_t payload[4])
+{
+    if (payload == NULL) {
+        return false;
+    }
+    switch (action) {
+    case 0x11u:
+    case 0x14u:
+    case 0x16u:
+        if (value != 0u) {
+            return false;
+        }
+        break;
+    case 0x18u:
+        break;
+    default:
+        return false;
+    }
+    payload[0] = action;
+    payload[1] = seq;
+    payload[2] = value;
+    payload[3] = 0u;
+    return true;
+}
+
 void slashvibe_ac710_power_query(uint8_t sequence, uint8_t payload[4])
 {
-    if (payload == NULL) return;
-    payload[0] = 0x11u;
-    payload[1] = sequence;
-    payload[2] = 0u;
-    payload[3] = 0u;
+    (void)slashvibe_ac710_power_request(0x11u, sequence, 0u, payload);
 }

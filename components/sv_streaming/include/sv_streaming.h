@@ -9,6 +9,8 @@
 esp_err_t sv_streaming_start(lv_display_t *display, void (*cancel_input)(void));
 esp_err_t sv_streaming_set_mode(bool streaming);
 bool sv_streaming_is_active(void);
+/* Nonblocking. Advance the generation on display entry. Return 0 on exit or USB session loss. */
+uint32_t sv_streaming_session(void);
 
 /* Lifetime counters. Compare settled snapshots to account for in-flight frames. */
 typedef struct {

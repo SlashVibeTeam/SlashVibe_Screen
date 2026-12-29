@@ -4,6 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Board-selected adapter for the deployed AC710 RX/TX contract. This does not
  * change the frozen upstream HostLink or screen/TX OTA protocol. */
 typedef struct {
@@ -26,3 +30,18 @@ typedef struct {
 bool slashvibe_ac710_power_decode(const uint8_t *payload, size_t length,
                                  slashvibe_ac710_power_t *power);
 void slashvibe_ac710_power_query(uint8_t sequence, uint8_t payload[4]);
+
+/* Build a channel 3 downlink payload without blocking. Valid wire actions are
+ * 0x11, 0x14, 0x16 and 0x18. The sequence may wrap to zero. Only 0x18 accepts
+ * minutes. Pass zero for the other actions. The caller owns the buffer, which
+ * remains unchanged on failure. */
+bool slashvibe_ac710_power_request(uint8_t action, uint8_t seq, uint8_t value, uint8_t payload[4]);
+
+/* The receive task decodes V7 channel 3 feedback inline without blocking or
+ * retaining the input. On failure, power remains unchanged. */
+bool slashvibe_ac710_power_decode_v7(const uint8_t *payload, size_t length,
+                                    slashvibe_ac710_power_t *power);
+
+#ifdef __cplusplus
+}
+#endif

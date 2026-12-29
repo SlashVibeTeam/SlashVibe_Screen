@@ -44,19 +44,33 @@ esp_err_t slashvibe_hostlink_command_handle(const char *arg,
         return ESP_OK;
     }
     if(strcmp(arg, "AUDIO_DIAGNOSTICS") == 0) {
-        sv_uac_diagnostics_t audio;
+        sv_uac_diagnostics_t audio = {0};
         if(!ops || !ops->read_uac || !io || !io->emit) return ESP_ERR_INVALID_ARG;
         if(!ops->read_uac(&audio)) {
             io->emit("SVDBG:HOSTLINK AUDIO_DIAGNOSTICS unavailable", user_ctx);
             return ESP_ERR_INVALID_STATE;
         }
-        char line[320];
-        snprintf(line, sizeof(line),
+        char line[512];
+        int length = snprintf(line, sizeof(line),
                  "SVDBG:HOSTLINK AUDIO_DIAGNOSTICS streaming=%u i2s_frames=%" PRIu32
                  " underflows=%" PRIu32 " discontinuities=%" PRIu32
-                 " mic_queued_empty=%" PRIu32 " mic_rejected=%" PRIu32 " mic_complete_empty=%" PRIu32 " mic_failed=%" PRIu32 " mic_data_packets=%" PRIu32,
+                 " mic_queued_empty=%" PRIu32 " mic_rejected=%" PRIu32
+                 " mic_complete_empty=%" PRIu32 " mic_failed=%" PRIu32
+                 " mic_data_packets=%" PRIu32 " i2s_rx_queue_overflows=%" PRIu32
+                 " mic_zero_samples=%" PRIu32 " mic_short_reads=%" PRIu32
+                 " spk_failed=%" PRIu32 " spk_empty=%" PRIu32
+                 " spk_rearm_failed=%" PRIu32 " spk_overwritten_frames=%" PRIu32
+                 " spk_expand=%" PRIu32 " spk_shrink=%" PRIu32,
                  (unsigned)audio.streaming, audio.frames, audio.underflows, audio.discontinuities,
-                 audio.mic_queued_empty, audio.mic_rejected, audio.mic_complete_empty, audio.mic_failed, audio.mic_data_packets);
+                 audio.mic_queued_empty, audio.mic_rejected, audio.mic_complete_empty,
+                 audio.mic_failed, audio.mic_data_packets, audio.i2s_rx_queue_overflows,
+                 audio.mic_zero_samples, audio.mic_short_reads, audio.spk_failed, audio.spk_empty,
+                 audio.spk_rearm_failed, audio.spk_overwritten_frames,
+                 audio.spk_expand, audio.spk_shrink);
+        if (length < 0 || (size_t)length >= sizeof(line)) {
+            io->emit("SVDBG:HOSTLINK AUDIO_DIAGNOSTICS unavailable", user_ctx);
+            return ESP_ERR_INVALID_SIZE;
+        }
         io->emit(line, user_ctx);
         return ESP_OK;
     }

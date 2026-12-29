@@ -40,3 +40,9 @@ bool sv_ctl1_stream_poll(sv_ctl1_stream_t *s);
 
 /* Best-effort on this binding only. Never queues or displaces a reply. */
 bool sv_ctl1_stream_try_event(sv_ctl1_stream_t *s, const char *target, const char *method, const char *body);
+
+/* CDC reader only. A non-NULL allowed_wait authorizes a single worker method,
+ * never an already queued reply. The event is sent synchronously or dropped. */
+sv_ctl1_tx_result_t sv_ctl1_stream_emit_event(sv_ctl1_stream_t *s, const char *target,
+                                             const char *method, const char *body,
+                                             sv_ctl1_method_fn allowed_wait);

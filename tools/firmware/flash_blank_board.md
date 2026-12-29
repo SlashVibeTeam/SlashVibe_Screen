@@ -6,5 +6,5 @@ For an unpacked source archive, activate ESP-IDF and build the default Dashboard
 
 ```sh
 build_dir=.build/idf-v5.5.4-real-v6
-idf.py -B "$build_dir" -D SDKCONFIG="$PWD/$build_dir/sdkconfig" build
+idf.py -B "$build_dir" -D SV_BOARD=v6 -D SDKCONFIG="$PWD/$build_dir/sdkconfig" build
 ```

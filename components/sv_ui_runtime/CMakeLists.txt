@@ -1,7 +1,7 @@
-if(CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL AND
+if(CONFIG_SLASHVIBE_BOARD_SCREEN_P4 AND
    CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP)
     message(FATAL_ERROR
-        "V6 rendering requires CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n. Regenerate the build sdkconfig from the board defaults.")
+        "Screen P4 rendering requires CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n. Regenerate the build sdkconfig from the board defaults.")
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/views.cmake")

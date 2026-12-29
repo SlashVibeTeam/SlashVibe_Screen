@@ -23,6 +23,10 @@
 #define DISPLAY_LIFECYCLE_RECOVERY_NOTICE_MS 8000
 #define DISPLAY_LIFECYCLE_RECOVERY_ACK_RETRY_MS 500
 #define DISPLAY_LIFECYCLE_RECOVERY_ACK_MAX_ATTEMPTS 3
+#define OTA_DISPLAY_TIMEOUT_US 125000000LL
+#define OTA_DISPLAY_NOTICE_US 5000000LL
+#define CONTROLLER_CONFIRM_US 12000000LL
+#define CONTROLLER_QUERY_GAP_US 3000000LL
 
 typedef enum {
     DISPLAY_OTA_IDLE = 0,
@@ -30,6 +34,7 @@ typedef enum {
     DISPLAY_OTA_FLASHING,
     DISPLAY_OTA_VERIFYING,
     DISPLAY_OTA_DONE,
+    DISPLAY_OTA_UNCONFIRMED,
 } display_ota_state_t;
 
 typedef struct {
@@ -61,6 +66,15 @@ static display_lifecycle_phase_t s_phase = DISPLAY_LIFECYCLE_PHASE_BOOT;
 static bool s_ota_dirty;
 static display_ota_snapshot_t s_ota_pending;
 static int s_posted_ota_percent = -1;
+
+/* s_state_lock protects the endpoint display. The host owns the result and activation journal. */
+static uint32_t s_next_controller_id;
+static struct {
+    uint32_t id;
+    uint32_t revision;
+    int64_t first_match_us;
+    int64_t last_match_us;
+} s_controller;
 
 static void display_lifecycle_timer_cb(lv_timer_t *timer);
 static void set_phase(display_lifecycle_phase_t phase);
@@ -319,6 +333,17 @@ static bool ensure_ota_view(void)
                                       &config);
 }
 
+static sv_system_ota_phase_t ota_view_phase(const display_ota_snapshot_t *snapshot)
+{
+    switch (snapshot->state) {
+    case DISPLAY_OTA_RECEIVING: return SV_SYSTEM_OTA_RECEIVING;
+    case DISPLAY_OTA_FLASHING: return SV_SYSTEM_OTA_INSTALLING;
+    case DISPLAY_OTA_VERIFYING: return SV_SYSTEM_OTA_VERIFYING;
+    case DISPLAY_OTA_UNCONFIRMED: return SV_SYSTEM_OTA_UNCONFIRMED;
+    default: return snapshot->success ? SV_SYSTEM_OTA_READY_TO_RESTART : SV_SYSTEM_OTA_CANCELLED;
+    }
+}
+
 static bool apply_ota_snapshot(const display_ota_snapshot_t *snapshot)
 {
     if(snapshot == NULL || !ensure_ota_view()) return false;
@@ -328,14 +353,7 @@ static bool apply_ota_snapshot(const display_ota_snapshot_t *snapshot)
         .target = snapshot->target,
         .ordinal = snapshot->ordinal,
         .total = snapshot->total,
-        .phase = snapshot->state == DISPLAY_OTA_RECEIVING ?
-            SV_SYSTEM_OTA_RECEIVING :
-            (snapshot->state == DISPLAY_OTA_FLASHING ?
-                SV_SYSTEM_OTA_INSTALLING :
-                (snapshot->state == DISPLAY_OTA_VERIFYING ?
-                    SV_SYSTEM_OTA_VERIFYING :
-                    (snapshot->success ? SV_SYSTEM_OTA_READY_TO_RESTART :
-                                         SV_SYSTEM_OTA_CANCELLED))),
+        .phase = ota_view_phase(snapshot),
         .partition = snapshot->partition,
         .expected_size = snapshot->expected_size,
         .written = snapshot->written,
@@ -354,6 +372,45 @@ static bool take_ota_snapshot(display_ota_snapshot_t *snapshot)
     }
     taskEXIT_CRITICAL(&s_state_lock);
     return dirty;
+}
+
+/* Update only the display snapshot. Keep maintenance ownership and outstanding END state. */
+static void hide_ota_locked(void)
+{
+    s_controller.id = 0;
+    s_ota_pending = (display_ota_snapshot_t){0};
+    s_phase = DISPLAY_LIFECYCLE_PHASE_NORMAL;
+    s_posted_ota_percent = -1;
+    atomic_store_explicit(&s_animation_paused, false, memory_order_release);
+    s_ota_dirty = true;
+}
+
+static void check_ota_deadline_locked(void)
+{
+    const bool workflow = s_ota_pending.workflow;
+    const bool warning = s_ota_pending.state == DISPLAY_OTA_UNCONFIRMED;
+    if (!workflow && !s_controller.id && !warning) {
+        return; /* Local OTA and boot health checks control the P4 update page. */
+    }
+
+    const int64_t now = esp_timer_get_time();
+    const int64_t age = now - s_ota_pending.updated_us;
+    if (warning || (workflow && s_ota_pending.workflow_phase >= 4)) {
+        if (age >= OTA_DISPLAY_NOTICE_US) {
+            hide_ota_locked();
+        }
+    } else if (age >= OTA_DISPLAY_TIMEOUT_US) {
+        s_controller.id = 0;
+        if (workflow) {
+            s_ota_pending.workflow_phase = 5;
+        }
+        s_ota_pending.state = DISPLAY_OTA_UNCONFIRMED;
+        s_ota_pending.updated_us = now;
+        s_ota_pending.success = false;
+        s_phase = DISPLAY_LIFECYCLE_PHASE_OTA_ERROR;
+        atomic_store_explicit(&s_animation_paused, false, memory_order_release);
+        s_ota_dirty = true;
+    }
 }
 
 static void display_lifecycle_timer_cb(lv_timer_t *timer)
@@ -390,24 +447,7 @@ static void display_lifecycle_timer_cb(lv_timer_t *timer)
     }
 
     taskENTER_CRITICAL(&s_state_lock);
-    if(s_ota_pending.workflow) {
-        int64_t age = esp_timer_get_time() - s_ota_pending.updated_us;
-        if(s_ota_pending.workflow_phase >= 4 && age > 5000000) {
-            s_ota_pending.workflow = false;
-            s_ota_pending.state = DISPLAY_OTA_IDLE;
-            s_phase = DISPLAY_LIFECYCLE_PHASE_NORMAL;
-            atomic_store_explicit(&s_animation_paused, false, memory_order_release);
-            s_ota_dirty = true;
-        } else if(s_ota_pending.workflow_phase > 0 && s_ota_pending.workflow_phase < 4 && age > 125000000) {
-            s_ota_pending.workflow_phase = 5;
-            s_ota_pending.updated_us = esp_timer_get_time();
-            s_ota_pending.state = DISPLAY_OTA_DONE;
-            s_ota_pending.success = false;
-            s_phase = DISPLAY_LIFECYCLE_PHASE_OTA_ERROR;
-            atomic_store_explicit(&s_animation_paused, false, memory_order_release);
-            s_ota_dirty = true;
-        }
-    }
+    check_ota_deadline_locked();
     taskEXIT_CRITICAL(&s_state_lock);
     display_ota_snapshot_t snapshot;
     if(!take_ota_snapshot(&snapshot)) {
@@ -419,6 +459,7 @@ static void display_lifecycle_timer_cb(lv_timer_t *timer)
         case DISPLAY_OTA_FLASHING:
         case DISPLAY_OTA_VERIFYING:
         case DISPLAY_OTA_DONE:
+        case DISPLAY_OTA_UNCONFIRMED:
             cancel_boot_transition_for_ota();
             (void)apply_ota_snapshot(&snapshot);
             break;
@@ -430,16 +471,25 @@ static void display_lifecycle_timer_cb(lv_timer_t *timer)
     }
 }
 
-void display_lifecycle_enter_ota(size_t expected_size, const char *partition)
+static uint32_t enter_ota(size_t expected_size, const char *partition, uint32_t revision)
 {
-    atomic_store_explicit(&s_animation_paused, true, memory_order_release);
-
     char partition_label[DISPLAY_LIFECYCLE_PARTITION_LABEL_MAX] = {0};
     if(partition) {
         snprintf(partition_label, sizeof(partition_label), "%s", partition);
     }
 
     taskENTER_CRITICAL(&s_state_lock);
+    atomic_store_explicit(&s_animation_paused, true, memory_order_release);
+    s_controller.id = 0;
+    if (revision) {
+        if (++s_next_controller_id == 0) {
+            ++s_next_controller_id;
+        }
+        s_controller.id = s_next_controller_id;
+        s_controller.revision = revision;
+        s_controller.last_match_us = -1;
+    }
+    const uint32_t id = s_controller.id;
     s_phase = DISPLAY_LIFECYCLE_PHASE_OTA_RECEIVING;
     s_ota_pending.state = DISPLAY_OTA_RECEIVING;
     if(s_ota_pending.workflow) s_ota_pending.workflow_phase = 2;
@@ -451,6 +501,20 @@ void display_lifecycle_enter_ota(size_t expected_size, const char *partition)
     s_posted_ota_percent = -1;
     s_ota_dirty = true;
     taskEXIT_CRITICAL(&s_state_lock);
+    return id;
+}
+
+void display_lifecycle_enter_ota(size_t expected_size, const char *partition)
+{
+    (void)enter_ota(expected_size, partition, 0);
+}
+
+uint32_t display_lifecycle_begin_controller_ota(uint8_t target, size_t expected, uint32_t revision)
+{
+    if ((target != 2 && target != 3) || !expected || !revision) {
+        return 0;
+    }
+    return enter_ota(expected, target == 2 ? "TX" : "RX", revision);
 }
 
 void display_lifecycle_begin_ota_flash(void)
@@ -462,18 +526,16 @@ void display_lifecycle_begin_ota_flash(void)
     taskEXIT_CRITICAL(&s_state_lock);
 }
 
-void display_lifecycle_update_ota(size_t written, size_t expected_size)
+static void update_ota_locked(size_t written, size_t expected_size)
 {
     int percent = ota_percent(written, expected_size);
     if(percent % 2 != 0 && percent != 100) {
         return;
     }
 
-    taskENTER_CRITICAL(&s_state_lock);
     if((s_ota_pending.state == DISPLAY_OTA_RECEIVING ||
         s_ota_pending.state == DISPLAY_OTA_FLASHING) &&
        percent == s_posted_ota_percent) {
-        taskEXIT_CRITICAL(&s_state_lock);
         return;
     }
     if(s_phase == DISPLAY_LIFECYCLE_PHASE_OTA_FLASHING) {
@@ -488,18 +550,29 @@ void display_lifecycle_update_ota(size_t written, size_t expected_size)
     s_ota_pending.updated_us = esp_timer_get_time();
     s_posted_ota_percent = percent;
     s_ota_dirty = true;
+}
+
+void display_lifecycle_update_ota(size_t written, size_t expected_size)
+{
+    taskENTER_CRITICAL(&s_state_lock);
+    update_ota_locked(written, expected_size);
     taskEXIT_CRITICAL(&s_state_lock);
 }
 
-void display_lifecycle_begin_ota_verification(void)
+static void begin_verification_locked(void)
 {
-    taskENTER_CRITICAL(&s_state_lock);
     s_phase = DISPLAY_LIFECYCLE_PHASE_OTA_VERIFYING;
     s_ota_pending.state = DISPLAY_OTA_VERIFYING;
     if(s_ota_pending.workflow) s_ota_pending.workflow_phase = 3;
     s_ota_pending.updated_us = esp_timer_get_time();
     s_ota_pending.written = s_ota_pending.expected_size;
     s_ota_dirty = true;
+}
+
+void display_lifecycle_begin_ota_verification(void)
+{
+    taskENTER_CRITICAL(&s_state_lock);
+    begin_verification_locked();
     taskEXIT_CRITICAL(&s_state_lock);
 }
 
@@ -526,6 +599,15 @@ bool display_lifecycle_set_workflow(uint8_t phase, uint8_t target, uint8_t ordin
 {
     if(!atomic_load_explicit(&s_display_ready, memory_order_acquire)) return false;
     taskENTER_CRITICAL(&s_state_lock);
+    /* Repeating a workflow stage must preserve progress already reported by the endpoint. */
+    if (s_ota_pending.workflow && s_controller.id && phase == 2 &&
+        s_ota_pending.workflow_phase == phase && s_ota_pending.target == target &&
+        s_ota_pending.ordinal == ordinal && s_ota_pending.total == total) {
+        s_ota_pending.updated_us = esp_timer_get_time();
+        taskEXIT_CRITICAL(&s_state_lock);
+        return true;
+    }
+    s_controller.id = 0;
     s_ota_pending.workflow = phase != 0;
     s_ota_pending.workflow_phase = phase;
     s_ota_pending.target = target;
@@ -542,20 +624,61 @@ bool display_lifecycle_set_workflow(uint8_t phase, uint8_t target, uint8_t ordin
           (phase == 3 ? DISPLAY_LIFECYCLE_PHASE_OTA_VERIFYING : DISPLAY_LIFECYCLE_PHASE_OTA_RECEIVING)));
     s_posted_ota_percent = -1;
     s_ota_dirty = true;
-    taskEXIT_CRITICAL(&s_state_lock);
     atomic_store_explicit(&s_animation_paused, phase > 0 && phase < 4, memory_order_release);
+    taskEXIT_CRITICAL(&s_state_lock);
     return true;
 }
 
-
-void display_lifecycle_update_ota_written(size_t written)
+void display_lifecycle_controller_progress(uint32_t id, size_t written)
 {
     taskENTER_CRITICAL(&s_state_lock);
-    const size_t expected = s_ota_pending.expected_size;
+    if (id && id == s_controller.id && s_ota_pending.state == DISPLAY_OTA_RECEIVING &&
+        written > s_ota_pending.written && written <= s_ota_pending.expected_size) {
+        /* Every advancing DATA packet shows activity, even between percentage-based redraws. */
+        s_ota_pending.written = written;
+        s_ota_pending.updated_us = esp_timer_get_time();
+        update_ota_locked(written, s_ota_pending.expected_size);
+    }
     taskEXIT_CRITICAL(&s_state_lock);
-    display_lifecycle_update_ota(written, expected);
 }
 
+void display_lifecycle_controller_verifying(uint32_t id)
+{
+    taskENTER_CRITICAL(&s_state_lock);
+    if (id && id == s_controller.id && s_ota_pending.state == DISPLAY_OTA_RECEIVING) {
+        begin_verification_locked();
+    }
+    taskEXIT_CRITICAL(&s_state_lock);
+}
+
+void display_lifecycle_controller_query(uint32_t id, uint32_t running_revision, bool end_sent)
+{
+    taskENTER_CRITICAL(&s_state_lock);
+    if (!id || id != s_controller.id || s_ota_pending.workflow) {
+        taskEXIT_CRITICAL(&s_state_lock);
+        return;
+    }
+    /* END may lose its reply. Enter verification from receiving only when reconciling a sent END. */
+    if (end_sent && s_ota_pending.state == DISPLAY_OTA_RECEIVING) {
+        begin_verification_locked();
+    }
+    if (s_ota_pending.state == DISPLAY_OTA_VERIFYING) {
+        const int64_t now = esp_timer_get_time();
+        if (running_revision != s_controller.revision) {
+            s_controller.last_match_us = -1;
+        } else {
+            if (s_controller.last_match_us < 0 ||
+                now - s_controller.last_match_us > CONTROLLER_QUERY_GAP_US) {
+                s_controller.first_match_us = now;
+            }
+            s_controller.last_match_us = now;
+            if (now - s_controller.first_match_us >= CONTROLLER_CONFIRM_US) {
+                hide_ota_locked();
+            }
+        }
+    }
+    taskEXIT_CRITICAL(&s_state_lock);
+}
 
 bool display_lifecycle_animation_paused(void)
 {

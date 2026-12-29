@@ -2,13 +2,14 @@
 #include "usb_mic_input.h"
 
 #if CONFIG_SLASHVIBE_USB_AUDIO_ENABLE
-#include <math.h>
 #include <stdatomic.h>
 #include "freertos/FreeRTOS.h"
 #include "bsp/speaker_playback.h"
 #include "bsp/usb_descriptors.h"
 #include "uac_pcm_reader.h"
+#include "slashvibe_mic_control_runtime.h"
 #include "uac_speaker_batch.h"
+#include "uac_speaker_session.h"
 #include "usb_device_uac.h"
 
 _Static_assert(CONFIG_UAC_SAMPLE_RATE == SV_MIC_PCM_RATE_HZ &&
@@ -24,8 +25,7 @@ static atomic_uint speaker_full_batches;
 static atomic_uint speaker_short_batches;
 static atomic_uint speaker_retries;
 static atomic_uint speaker_recovered;
-static sv_speaker_session_t speaker;
-static uint32_t s_speaker_rate_hz;
+static sv_uac_speaker_session_t s_speaker;
 static atomic_bool speaker_muted;
 static atomic_int speaker_gain = 32768;
 static atomic_uint speaker_received;
@@ -47,10 +47,10 @@ static esp_err_t playback_result(esp_err_t result)
     return result;
 }
 
-static void close_speaker(void *ctx)
+static esp_err_t close_speaker(void *ctx)
 {
     (void)ctx;
-    if(speaker && sv_speaker_abort(speaker) == ESP_OK) speaker = 0;
+    return playback_result(sv_uac_speaker_close(&s_speaker));
 }
 
 static bool batch_current(void)
@@ -60,9 +60,10 @@ static bool batch_current(void)
 
 static esp_err_t output(uint8_t *buffer, size_t bytes, void *ctx)
 {
+    (void)ctx;
     if(maintenance()) {
-        close_speaker(ctx);
-        return ESP_ERR_INVALID_STATE;
+        /* Have the worker release the lease with its normal retry budget. */
+        return ESP_ERR_NOT_ALLOWED;
     }
     int16_t *pcm = (int16_t *)buffer;
     const size_t frames = bytes / sizeof(*pcm);
@@ -81,26 +82,16 @@ static esp_err_t output(uint8_t *buffer, size_t bytes, void *ctx)
     if (!rate_hz) {
         return playback_result(ESP_ERR_INVALID_STATE);
     }
-    if (speaker && rate_hz != s_speaker_rate_hz) {
-        esp_err_t result = sv_speaker_abort(speaker);
+    if (!s_speaker.session) {
+        esp_err_t result = sv_uac_speaker_open(&s_speaker, rate_hz, batch_current);
         if (result != ESP_OK) {
             return playback_result(result);
         }
-        speaker = 0;
-    }
-    if(!speaker) {
-        const sv_speaker_format_t format = {
-            .rate_hz = rate_hz, .channels = 1, .bits_per_sample = 16,
-        };
-        /* Give the previous speaker owner time to release its I2S session. */
-        esp_err_t result = sv_speaker_begin(&format, 48, &speaker);
-        if(result != ESP_OK) return playback_result(result);
-        s_speaker_rate_hz = rate_hz;
     }
     const int gain = atomic_load(&speaker_muted) ? 0 : atomic_load(&speaker_gain);
     for(size_t i = 0; i < frames; ++i) pcm[i] = (int16_t)((pcm[i] * gain) / 32768);
     sv_uac_batch_result_t batch;
-    const esp_err_t result = sv_uac_write_batch(speaker, pcm, frames, batch_current, &batch);
+    const esp_err_t result = sv_uac_write_batch(s_speaker.session, pcm, frames, batch_current, &batch);
     if(batch.timeouts) {
         portENTER_CRITICAL(&speaker_diag_lock);
         last_timeout = batch.timeout;
@@ -126,29 +117,22 @@ static void set_mute(uint32_t mute, void *ctx)
     atomic_store(&speaker_muted, mute != 0);
 }
 
-static void set_volume(uint32_t volume, void *ctx)
+static void set_gain_q15(uint16_t gain, void *ctx)
 {
     (void)ctx;
-    const unsigned percent = volume <= 100 ? volume : 100;
-    const float decibels = (float)percent / 2.0f - 50.0f;
-    atomic_store(&speaker_gain, (int)(32768.0f * powf(10.0f, decibels / 20.0f)));
+    atomic_store(&speaker_gain, gain);
 }
 #endif
 
 
 static esp_err_t input(uint8_t *buffer, size_t length, size_t *read, void *ctx)
 {
-    if (maintenance()) {
-        *read = 0;
-        uac_device_mic_reset();
-        return ESP_ERR_INVALID_STATE;
-    }
-    return sv_uac_pcm_read(ctx, buffer, length, read);
+    return sv_uac_pcm_read(ctx, buffer, length, read, maintenance());
 }
 
-static esp_err_t close_stream(void *ctx)
+static esp_err_t close_stream(void *ctx, bool resume_live)
 {
-    return sv_uac_pcm_close(ctx);
+    return sv_uac_pcm_close(ctx, resume_live);
 }
 #endif
 
@@ -165,10 +149,13 @@ esp_err_t usb_mic_input_start(bool (*maintenance_active)(void))
         .output_cb = output,
         .spk_close_cb = close_speaker,
         .set_mute_cb = set_mute,
-        .set_volume_cb = set_volume,
+        .set_gain_q15_cb = set_gain_q15,
 #endif
         .input_cb = input,
         .mic_close_cb = close_stream,
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+        .mic_buffered_samples = slashvibe_mic_control_audio_buffered_samples,
+#endif
         .cb_ctx = &reader,
     };
     return uac_device_init(&config);

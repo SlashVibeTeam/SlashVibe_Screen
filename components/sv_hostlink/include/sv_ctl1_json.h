@@ -16,4 +16,6 @@ typedef struct {
 bool sv_ctl1_json_normalize(const char *input, char output[SV_CTL1_JSON_MAX + 1]);
 sv_ctl1_value_t sv_ctl1_json_member(sv_ctl1_value_t object, const char *key);
 unsigned sv_ctl1_json_count(sv_ctl1_value_t object);
+/* Accept only JSON boolean literals. Leave the output untouched on failure. */
+bool sv_ctl1_json_bool(sv_ctl1_value_t value, bool *out);
 bool sv_ctl1_json_uint(sv_ctl1_value_t value, uint32_t *out);

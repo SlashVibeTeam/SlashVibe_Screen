@@ -15,9 +15,24 @@
  #else
    #define OUT_SW_BUF_MEM_ATTR CFG_TUD_MEM_SECTION CFG_TUD_MEM_ALIGN
  #endif
-@@ -467,8 +467,18 @@
+@@ -392,7 +392,7 @@
+ tu_static CFG_TUD_MEM_SECTION audiod_function_t _audiod_fct[CFG_TUD_AUDIO];
+
+ #if CFG_TUD_AUDIO_ENABLE_EP_OUT
+-static bool audiod_rx_xfer_isr(uint8_t rhport, audiod_function_t* audio, uint16_t n_bytes_received);
++static bool audiod_rx_xfer_isr(uint8_t rhport, audiod_function_t* audio, uint16_t bytes, bool success);
+ #endif
+
+ #if CFG_TUD_AUDIO_ENABLE_EP_IN
+@@ -463,23 +463,41 @@
+   return NULL;
+ }
+
+-static bool audiod_rx_xfer_isr(uint8_t rhport, audiod_function_t* audio, uint16_t n_bytes_received) {
++static bool audiod_rx_xfer_isr(uint8_t rhport, audiod_function_t* audio, uint16_t bytes, bool success) {
    uint8_t idx_audio_fct = audiod_get_audio_fct_idx(audio);
 
++  const uint16_t n_bytes_received = success ? bytes : 0;
    #if !CFG_TUD_EDPT_DEDICATED_HWFIFO
 +  #if defined(UAC_SPK_RING_BYTES)
 +  // Copy before rearming the DMA buffer. Use the app ring level for feedback.
@@ -34,8 +49,17 @@
 +  #endif
 
    // Schedule for next receive
-   TU_VERIFY(usbd_edpt_xfer(rhport, audio->ep_out, audio->lin_buf_out, audio->ep_out_sz, true));
-@@ -479,7 +489,11 @@
+-  TU_VERIFY(usbd_edpt_xfer(rhport, audio->ep_out, audio->lin_buf_out, audio->ep_out_sz, true));
++  const bool rearmed = usbd_edpt_xfer(rhport, audio->ep_out, audio->lin_buf_out, audio->ep_out_sz, true);
+   #else
+   // Data is already placed in EP FIFO, schedule for next receive
+-  TU_VERIFY(usbd_edpt_xfer_fifo(rhport, audio->ep_out, &audio->ep_out_ff, audio->ep_out_sz, true));
+-  #endif
++  const bool rearmed = usbd_edpt_xfer_fifo(rhport, audio->ep_out, &audio->ep_out_ff, audio->ep_out_sz, true);
++  #endif
++  extern void sv_uac_spk_note_transfer(bool success, uint16_t bytes, bool rearmed);
++  sv_uac_spk_note_transfer(success, bytes, rearmed);
++  TU_VERIFY(rearmed);
 
    #if CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP
    if (audio->feedback.compute_method == AUDIO_FEEDBACK_METHOD_FIFO_COUNT) {
@@ -47,11 +71,32 @@
    }
    #endif
 
-@@ -543,7 +557,12 @@
+@@ -531,6 +549,12 @@
+
+   // Only send something if current alternate interface is not 0 as in this case nothing is to be sent due to UAC2 specifications
+   if (audio->ep_in_alt == 0) { return false; }
++
++  // Drop buffered pre-suspend samples from the sole FIFO consumer.
++  extern bool sv_uac_mic_take_fifo_reset(void);
++  if (sv_uac_mic_take_fifo_reset()) {
++    tu_fifo_clear(&audio->ep_in_ff);
++  }
+
+   // Send everything in ISO EP FIFO
+   uint16_t n_bytes_tx;
+@@ -542,8 +566,19 @@
+   n_bytes_tx = tu_min16(tu_fifo_count(&audio->ep_in_ff), audio->ep_in_sz);// Limit up to max packet size, more can not be done for ISO
    #endif
    #if !CFG_TUD_EDPT_DEDICATED_HWFIFO
-   tu_fifo_read_n(&audio->ep_in_ff, audio->lin_buf_in, n_bytes_tx);
+-  tu_fifo_read_n(&audio->ep_in_ff, audio->lin_buf_in, n_bytes_tx);
 -  TU_VERIFY(usbd_edpt_xfer(rhport, audio->ep_in, audio->lin_buf_in, n_bytes_tx, true));
++  // During flow-control blackout the FIFO can hold one sample less than requested.
++  const uint16_t copied = tu_fifo_read_n(&audio->ep_in_ff, audio->lin_buf_in, n_bytes_tx);
++  if (copied < n_bytes_tx) {
++    extern void sv_uac_mic_note_short_read(void);
++    sv_uac_mic_note_short_read();
++  }
++  n_bytes_tx = copied - copied % CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_TX;
 +  const bool submitted = usbd_edpt_xfer(rhport, audio->ep_in, audio->lin_buf_in, n_bytes_tx, true);
 +  if (!submitted || !n_bytes_tx) {
 +    extern void sv_uac_mic_note_submit(bool accepted);
@@ -61,7 +106,7 @@
    #else
    // Send everything in ISO EP FIFO
    TU_VERIFY(usbd_edpt_xfer_fifo(rhport, audio->ep_in, &audio->ep_in_ff, n_bytes_tx, true));
-@@ -593,9 +612,9 @@
+@@ -593,9 +628,9 @@
  // This function is called once a transmit of a feedback packet was successfully completed. Here, we get the next feedback value to be sent
  static inline bool audiod_fb_send(uint8_t func_id, bool is_isr) {
    audiod_function_t *audio = &_audiod_fct[func_id];
@@ -74,7 +119,7 @@
      uint8_t *fb = (uint8_t *) audio->fb_buf;
 
      // For FS format is 10.14
-@@ -607,7 +626,7 @@
+@@ -607,7 +642,7 @@
      *audio->fb_buf = audio->feedback.value;
    }
 
@@ -83,7 +128,7 @@
  }
 
  uint32_t tud_audio_feedback_update(uint8_t func_id, uint32_t cycles) {
-@@ -1230,8 +1249,9 @@
+@@ -1230,8 +1265,9 @@
            if (is_feedback_ep) {
              audio->ep_fb = ep_addr;
              audio->feedback.frame_shift = desc_ep->bInterval - 1;
@@ -95,7 +140,7 @@
            }
    #else
            (void) is_feedback_ep;
-@@ -1249,11 +1269,6 @@
+@@ -1249,11 +1285,6 @@
 
        // Invoke one callback for a final set interface
        TU_VERIFY(tud_audio_set_itf_cb(rhport, p_request));
@@ -107,7 +152,7 @@
 
        // We are done - abort loop
        break;
-@@ -1300,8 +1315,9 @@
+@@ -1300,8 +1331,9 @@
          uint8_t entityID = TU_U16_HIGH(p_request->wIndex);
 
          if (entityID != 0) {
@@ -118,7 +163,7 @@
 
  #if CFG_TUD_AUDIO_ENABLE_EP_IN && CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL
            if (tud_audio_n_version(func_id) == 2) {
-@@ -1313,8 +1329,7 @@
+@@ -1313,8 +1345,7 @@
            }
  #endif
 
@@ -128,7 +173,7 @@
          } else {
            // Find index of audio driver structure and verify interface really exists
            TU_VERIFY(audiod_verify_itf_exists(itf, &func_id));
-@@ -1514,6 +1529,8 @@
+@@ -1514,6 +1545,8 @@
        // This is the only place where we can fill something into the EPs buffer!
 
        // Load new data
@@ -137,7 +182,14 @@
        audiod_tx_xfer_isr(rhport, audio, (uint16_t) xferred_bytes);
        return true;
      }
-@@ -1528,6 +1545,14 @@
+@@ -1522,12 +1555,20 @@
+ #if CFG_TUD_AUDIO_ENABLE_EP_OUT
+     // New audio packet received
+     if (audio->ep_out == ep_addr) {
+-      audiod_rx_xfer_isr(rhport, audio, (uint16_t) xferred_bytes);
++      audiod_rx_xfer_isr(rhport, audio, (uint16_t) xferred_bytes, result == XFER_RESULT_SUCCESS);
+       return true;
+     }
    #if CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP
      // Transmission of feedback EP finished
      if (audio->ep_fb == ep_addr) {

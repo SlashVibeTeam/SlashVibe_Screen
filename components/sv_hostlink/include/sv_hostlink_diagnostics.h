@@ -16,5 +16,8 @@ typedef struct {
 typedef struct {
     uint32_t frames, underflows, discontinuities;
     uint32_t mic_queued_empty, mic_rejected, mic_complete_empty, mic_failed, mic_data_packets;
+    uint32_t i2s_rx_queue_overflows, mic_zero_samples, mic_short_reads;
+    uint32_t spk_failed, spk_empty, spk_rearm_failed, spk_overwritten_frames;
+    uint32_t spk_expand, spk_shrink;
     bool streaming;
 } sv_uac_diagnostics_t;
