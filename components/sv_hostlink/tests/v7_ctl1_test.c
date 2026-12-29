@@ -116,6 +116,13 @@ esp_err_t sv_usb_frame_write_bound(uint8_t address, const void *body, size_t siz
 static unsigned s_usb_init_calls, s_usb_calls;
 static esp_err_t s_usb_init_status;
 static slashvibe_tx_usb_control_frame_t s_usb_request, s_usb_reply;
+static uint32_t s_usb_timeout_ms = 1000;
+static bool s_usb_connected;
+
+bool bsp_mic_tx_usb_control_connected(void)
+{
+    return s_usb_connected;
+}
 
 esp_err_t slashvibe_tx_usb_runtime_init(void)
 {
@@ -131,7 +138,9 @@ esp_err_t bsp_mic_tx_usb_control_exchange(const slashvibe_tx_usb_control_frame_t
     sv_ctl1_ticket_t ticket;
     uint32_t deadline;
     assert(sv_ctl1_worker_ticket(&ticket, &deadline));
-    assert(deadline == deadline_ms && deadline_ms == ticket.started_ms + 1000);
+    assert(deadline == deadline_ms && deadline_ms == ticket.started_ms + s_usb_timeout_ms);
+    assert(s_now - ticket.started_ms < s_usb_timeout_ms);
+    assert(request->payload_length >= 1 && request->payload_length <= 32);
     assert(generation == s_generation && is_current(generation) && !is_current(generation + 1));
     ++s_usb_calls;
     s_usb_request = *request;
@@ -362,6 +371,33 @@ static void exchange(unsigned id, const char *method, const char *args, const ch
     expect_tx(id, method, body);
 }
 
+static void test_usb_capabilities(void)
+{
+    fresh_binding();
+    const char *method = "usb.control.capabilities";
+#if TEST_USB_CONTROL_ENABLED
+    /* Read bridge limits and connection state without starting USB, queueing work or sending data. */
+    for (unsigned i = 0; i < 2; ++i) {
+        s_usb_connected = i != 0;
+        unsigned before = s_sent;
+        request(i + 2, method, "{}");
+        assert(s_sent == before + 1 && !sv_ctl1_tx_command_active());
+        char body[320];
+        snprintf(body, sizeof(body),
+                 "{\"version\":2,\"channel\":1,\"max_request_bytes\":32,\"max_reply_bytes\":32,"
+                 "\"max_wire_request_bytes\":32,\"max_wire_reply_bytes\":44,\"min_timeout_ms\":100,"
+                 "\"default_timeout_ms\":1000,\"max_timeout_ms\":3000,\"variable_length\":true,"
+                 "\"connected\":%s}", i ? "true" : "false");
+        expect_tx(i + 2, method, body);
+    }
+    request(4, method, "{\"channel\":1}");
+    expect_tx(4, method, "invalid_argument");
+    assert(!s_usb_init_calls && !s_usb_calls);
+#else
+    exchange(2, method, "{}", "unsupported_method");
+#endif
+}
+
 static void test_usb_control(void)
 {
     fresh_binding();
@@ -372,6 +408,11 @@ static void test_usb_control(void)
         "{}", "{\"hex\":1234567890}", "{\"hex\":\"1e2aa55\"}", "{\"hex\":\"1e2aa55a0\"}",
         "{\"hex\":\"1e2Ga55a\"}", "{\"hex\":\" 12aa55a\"}", "{\"hex\":\"1e2aa55a\",\"channel\":1}",
         "{\"hex\":\"1e2aa500\"}", "{\"hex\":\"1e2a005a\"}", "{\"hex\":\"1f2aa55a\"}",
+        "{\"hex\":\"\"}", "{\"hex\":\"1e\"}", "{\"hex\":\"1e2aa55a00\"}", "{\"hex\":\"1F\"}",
+        "{\"hex\":\"ab\",\"timeout_ms\":99}", "{\"hex\":\"ab\",\"timeout_ms\":3001}",
+        "{\"hex\":\"ab\",\"timeout_ms\":4294967296}", "{\"hex\":\"ab\",\"timeout_ms\":true}",
+        "{\"hex\":\"ab\",\"timeout_ms\":\"100\"}", "{\"timeout_ms\":500}",
+        "{\"hex\":\"ab\",\"timeout_ms\":500,\"extra\":0}",
     };
     unsigned id = 2;
     s_pairing = true;
@@ -386,11 +427,16 @@ static void test_usb_control(void)
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
         exchange(id++, method, invalid[i], "invalid_argument");
     }
+    request(id, method,
+            "{\"hex\":\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\"}");
+    expect("{\"id\":0,\"target\":\"ESP32P4\",\"method\":\"sys.frame.reject\","
+           "\"error\":{\"code\":\"bad_frame\",\"retryable\":false}}");
     assert(!s_usb_init_calls && !s_usb_calls);
     s_usb_reply.sequence = 3;
+    s_usb_reply.payload_length = 4;
     memcpy(s_usb_reply.payload, "\x1f\x2a\xa5\x5a", 4);
     exchange(id, method, ping, "{\"hex\":\"1f2aa55a\"}");
-    assert(s_usb_request.sequence == 0);
+    assert(s_usb_request.sequence == 0 && s_usb_request.payload_length == 4);
     assert(memcmp(s_usb_request.payload, "\x1e\x2a\xa5\x5a", 4) == 0);
     exchange(id, method, ping, "{\"hex\":\"1f2aa55a\"}");
     const char *command = "{\"hex\":\"ab00ff12\"}";
@@ -440,6 +486,100 @@ static void test_usb_control(void)
 }
 
 #if TEST_USB_CONTROL_ENABLED
+static void test_usb_variable_payloads(void)
+{
+    /* TX 1.1.0.131 opcode 0x18 reply formats with synthetic values and device IDs. */
+    static const struct {
+        uint8_t group;
+        const char *reply;
+    } groups[] = {
+        {1, "190141433731305458008300010107"},
+        {2, "190254106307"},
+        {3, "190378563412010203040501"},
+        {4, "19040191040010000f"},
+        {5, "1905000102030405060708090a0b0c0d0e0f"},
+        {0xfe, "19fe"},
+    };
+    fresh_binding();
+    const char *method = "usb.control.exchange";
+    unsigned id = 2;
+    for (size_t i = 0; i < sizeof(groups) / sizeof(groups[0]); ++i) {
+        char args[32], body[64];
+        snprintf(args, sizeof(args), "{\"hex\":\"18%02X0000\"}", (unsigned)groups[i].group);
+        snprintf(body, sizeof(body), "{\"hex\":\"%s\"}", groups[i].reply);
+        s_usb_reply.sequence = (uint16_t)id;
+        s_usb_reply.payload_length = (uint16_t)(strlen(groups[i].reply) / 2);
+        for (size_t j = 0; j < s_usb_reply.payload_length; ++j) {
+            assert(sscanf(groups[i].reply + 2 * j, "%2hhx", &s_usb_reply.payload[j]) == 1);
+        }
+        exchange(id++, method, args, body);
+        const uint8_t expected[] = {0x18, groups[i].group, 0, 0};
+        assert(!s_usb_request.sequence && s_usb_request.payload_length == sizeof(expected));
+        assert(!memcmp(s_usb_request.payload, expected, sizeof(expected)));
+    }
+
+    /* Opaque payloads cover both size limits, unequal lengths and embedded zeros. */
+    s_usb_reply.payload_length = 1;
+    s_usb_reply.payload[0] = 0;
+    exchange(id++, method, "{\"hex\":\"aB\"}", "{\"hex\":\"00\"}");
+    assert(s_usb_request.payload_length == 1 && s_usb_request.payload[0] == 0xab);
+    s_usb_reply.payload_length = 32;
+    for (unsigned i = 0; i < 32; ++i) {
+        s_usb_reply.payload[i] = (uint8_t)(31 - i);
+    }
+    s_usb_reply.payload[0] = 0xf0;
+    exchange(id++, method,
+             "{\"hex\":\"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F\"}",
+             "{\"hex\":\"f01e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100\"}");
+    assert(s_usb_request.payload_length == 32);
+    for (unsigned i = 0; i < 32; ++i) {
+        assert(s_usb_request.payload[i] == i);
+    }
+    /* Reject invalid BSP replies without truncating them or exceeding the buffer. */
+    s_usb_reply.payload_length = 0;
+    exchange(id++, method, "{\"hex\":\"ab\"}", "invalid_response");
+    s_usb_reply.payload_length = 33;
+    exchange(id++, method, "{\"hex\":\"ab\"}", "invalid_response");
+    puts("PASS TX USB variable replies and opaque 1..32 byte payloads");
+}
+
+static void test_usb_deadlines(void)
+{
+    fresh_binding();
+    const char *method = "usb.control.exchange";
+    const char *short_wait = "{\"hex\":\"ab\",\"timeout_ms\":100}";
+    const char *long_wait = "{\"timeout_ms\":3000,\"hex\":\"ab\"}";
+    unsigned calls = s_usb_calls;
+    s_now = UINT32_MAX - 50;
+    request(2, method, short_wait);
+    s_now += 99;
+    request(2, method, short_wait);
+    assert(!usb_ctl1_poll() && sv_ctl1_tx_command_active());
+    ++s_now;
+    assert(!usb_ctl1_poll() && !sv_ctl1_tx_command_active());
+    expect_tx(2, method, "timeout");
+    sv_ctl1_worker_run_one();
+    assert(s_usb_calls == calls);
+
+    /* Queue time counts toward the deadline. Changing the budget under the same ID cannot resend. */
+    s_usb_timeout_ms = 3000;
+    s_usb_reply.payload_length = 1;
+    s_usb_reply.payload[0] = 0xcd;
+    request(3, method, long_wait);
+    s_now += 2999;
+    assert(!usb_ctl1_poll() && sv_ctl1_tx_command_active());
+    sv_ctl1_worker_run_one();
+    assert(!usb_ctl1_poll());
+    expect_tx(3, method, "{\"hex\":\"cd\"}");
+    exchange(3, method, short_wait, "id_reused");
+    assert(s_usb_calls == calls + 1);
+    s_usb_timeout_ms = 733;
+    exchange(4, method, "{\"hex\":\"cd00\",\"timeout_ms\":733}", "{\"hex\":\"cd\"}");
+    assert(s_usb_request.payload_length == 2 && !memcmp(s_usb_request.payload, "\xcd\x00", 2));
+    s_usb_timeout_ms = 1000;
+    puts("PASS TX USB per-request deadlines include queue time and survive clock wrap");
+}
+
 static void test_usb_control_wire(void)
 {
     fresh_binding();
@@ -460,6 +600,13 @@ static void test_usb_control_wire(void)
         "{\"wire_hex\":\"040101040204091e2aa55a52ade5e101\"}",  /* missing delimiter */
         "{\"wire_hex\":\"040101040204091e2aa55a52ade5e1\"}",
         "{\"wire_hex\":\"040101040204091e2aa55a52ade5e10000\"}",
+        "{\"wire_hex\":\"00040101040204091e2aa55a52ade5e100\"}", /* Leading delimiter. */
+        "{\"wire_hex\":\"ff00040101040204091e2aa55a52ade5e100\"}",
+        "{\"wire_hex\":\"040101040204091e2aa55a52ade5e100ff\"}",
+        "{\"wire_hex\":\"040101050201061e96163efd00\"}", /* 1 B PING */
+        "{\"wire_hex\":\"040101050201061f9595550f00\"}", /* 1 B PONG */
+        "{\"wire_hex\":\"040101050205051e2aa55a0558e6bf7e00\"}",
+        "{\"wire_hex\":\"0401010501010574e36c2600\"}", /* Empty payload. */
         "{\"wire_hex\":\"040101040204091e2aa55a52ade5e100040101040204091e2aa55a52ade5e100\"}",
         "{\"wire_hex\":\"040101040204091e2aa55a52ade5e100\",\"hex\":\"1e2aa55a\"}",
         "{\"wire_hex\":\"040101040204091e2aa55a52ade5e100\",\"seq\":4}",
@@ -469,13 +616,19 @@ static void test_usb_control_wire(void)
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
         exchange(id++, method, invalid[i], "invalid_argument");
     }
+    /* The JSON layer rejects strings over 64 scalars before dispatch to the worker. */
+    request(id, method,
+            "{\"wire_hex\":\"06010121431502a0180102030405060708090a0b0c0d0e0f10111213eca30e1700\"}");
+    expect("{\"id\":0,\"target\":\"ESP32P4\",\"method\":\"sys.frame.reject\","
+           "\"error\":{\"code\":\"bad_frame\",\"retryable\":false}}");
     assert(s_usb_init_calls == inits && s_usb_calls == calls);
 
     /* TX assigns PONG sequence 3. Preserve it instead of using request sequence 4 or the CTL1 ID. */
     s_usb_reply.sequence = 3;
+    s_usb_reply.payload_length = 4;
     memcpy(s_usb_reply.payload, "\x1f\x2a\xa5\x5a", 4);
     exchange(id, method, ping, pong);
-    assert(s_usb_request.sequence == 4);
+    assert(s_usb_request.sequence == 4 && s_usb_request.payload_length == 4);
     assert(memcmp(s_usb_request.payload, "\x1e\x2a\xa5\x5a", 4) == 0);
     exchange(id, method, ping, pong);
     exchange(id++, method, "{\"hex\":\"1e2aa55a\"}", "id_reused");
@@ -493,6 +646,28 @@ static void test_usb_control_wire(void)
     exchange(id++, method, command, "outcome_unknown");
     s_issued = false;
     s_transport = ESP_OK;
+
+    s_usb_timeout_ms = 100;
+    s_usb_reply.sequence = 5;
+    s_usb_reply.payload_length = 1;
+    s_usb_reply.payload[0] = 0;
+    exchange(id++, method, "{\"wire_hex\":\"04010105020106ab4370da7a00\",\"timeout_ms\":100}",
+             "{\"wire_hex\":\"0401010502010105de6e184100\"}");
+    assert(s_usb_request.sequence == 5 && s_usb_request.payload_length == 1);
+    assert(s_usb_request.payload[0] == 0xab);
+    s_usb_timeout_ms = 1000;
+    s_usb_reply.sequence = 0x4321;
+    s_usb_reply.payload_length = 32;
+    s_usb_reply.payload[0] = 0xb0;
+    for (unsigned i = 1; i < 32; ++i) {
+        s_usb_reply.payload[i] = (uint8_t)(i - 1);
+    }
+    exchange(id++, method,
+             "{\"wire_hex\":\"06010121431402A0170102030405060708090A0B0C0D0E0F1011122334494300\"}",
+             "{\"wire_hex\":\"06010121432002b0230102030405060708090a0b0c0d0e0f101112"
+             "131415161718191a1b1c1d1e30a827e500\"}");
+    assert(s_usb_request.sequence == 0x4321 && s_usb_request.payload_length == 20);
+    assert(s_usb_request.payload[0] == 0xa0 && s_usb_request.payload[19] == 18);
     puts("PASS TX USB wire CDC framing, strict channel, original sequences and replay");
 }
 #endif
@@ -650,6 +825,7 @@ static void test_tx_discovery(void)
         "{\"target\":\"TX\",\"method\":\"status.voltage.read\"}",
 #endif
 #if TEST_USB_CONTROL_ENABLED
+        "{\"target\":\"TX\",\"method\":\"usb.control.capabilities\"}",
         "{\"target\":\"TX\",\"method\":\"usb.control.exchange\"}",
 #endif
     };
@@ -672,7 +848,7 @@ static void test_tx_discovery(void)
         assert(!strstr(s_last, "status.hall.read"));
 #endif
 #if !TEST_USB_CONTROL_ENABLED
-        assert(!strstr(s_last, "usb.control.exchange"));
+        assert(!strstr(s_last, "usb.control."));
 #endif
         for (unsigned i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
             if (strstr(s_last, entries[i])) {
@@ -1262,6 +1438,27 @@ static void test_imu_schedule(void)
     assert(!usb_ctl1_poll() && s_sent == ++sent);
     feed("{\"id\":6,\"target\":\"ESP32P4\",\"method\":\"diag.imu.read\",\"args\":{}}");
     assert(strstr(s_last, "\"coalesced\":0") && strstr(s_last, "\"worker_deferred\":1,"));
+#if TEST_USB_CONTROL_ENABLED
+    /* Unknown opcodes may change TX state. Defer IMU events and send only the latest sample. */
+    sent = s_sent;
+    request(7, "usb.control.exchange", "{\"hex\":\"bc00\",\"timeout_ms\":3000}");
+    s_now += 1200;
+    s_sample.received += 60;
+    assert(!usb_ctl1_poll() && s_sent == sent && sv_ctl1_tx_command_active());
+    s_usb_timeout_ms = 3000;
+    s_usb_reply = (slashvibe_tx_usb_control_frame_t){
+        .sequence = 42, .payload_length = 2, .payload = {0xbd, 0x00},
+    };
+    sv_ctl1_worker_run_one();
+    s_usb_timeout_ms = 1000;
+    s_updating = true;
+    assert(!usb_ctl1_poll() && s_sent == ++sent);
+    expect_tx(7, "usb.control.exchange", "{\"hex\":\"bd00\"}");
+    s_updating = false;
+    assert(!usb_ctl1_poll() && s_sent == ++sent && strstr(s_last, "\"received\":61,"));
+    assert(!usb_ctl1_poll() && s_sent == sent);
+    puts("PASS TX USB waits defer IMU events and resume with the latest sample");
+#endif
     s_sample = (sv_mic_imu_snapshot_t){0};
     puts("PASS concurrent haptic, IMU control barrier, OTA, clock and counter wrap");
 }
@@ -1657,8 +1854,11 @@ int main(void)
     assert(usb_ctl1_configure_platform(&platform) == ESP_OK);
     test_tx_discovery();
     test_battery();
+    test_usb_capabilities();
     test_usb_control();
 #if TEST_USB_CONTROL_ENABLED
+    test_usb_variable_payloads();
+    test_usb_deadlines();
     test_usb_control_wire();
 #endif
 #if SV_CTL1_TX_CONTROL_ENABLED

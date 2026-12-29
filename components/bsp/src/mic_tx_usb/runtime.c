@@ -135,22 +135,41 @@ static struct {
     int64_t deadline_us;
     bool (*is_current)(uint32_t generation);
     slashvibe_tx_usb_control_frame_t request;
+    slashvibe_tx_usb_control_frame_t reply;
     bool issued;
     esp_err_t result;
 } s_control;
 
-static bool control_link_ready(void)
+static bool link_closing(void)
+{
+    return atomic_load(&s_disconnect_pending) || atomic_load(&s_close_pending);
+}
+
+static bool control_session_ready(void)
 {
     return s_status.runtime_started && s_session.ac710_compat &&
            s_session.status.enumerated && s_session.status.protocol_ready &&
-           !atomic_load(&s_stop_requested) && !atomic_load(&s_disconnect_pending) &&
-           !atomic_load(&s_close_pending);
+           !atomic_load(&s_stop_requested);
 }
 
-static bool control_link_current(void)
+bool bsp_mic_tx_usb_control_connected(void)
 {
-    return control_link_ready() && s_session.status.enumerations == s_control.enumerations &&
+    portENTER_CRITICAL(&s_lock);
+    const bool connected = control_session_ready() && !link_closing();
+    portEXIT_CRITICAL(&s_lock);
+    return connected;
+}
+
+static bool control_same_session(void)
+{
+    return control_session_ready() && s_session.status.enumerations == s_control.enumerations &&
            s_session.status.ping_timeouts == s_control.ping_timeouts;
+}
+
+static bool control_reply_pending(void)
+{
+    return s_control.id && s_control.issued && s_control.result == ESP_ERR_NOT_FINISHED &&
+           control_same_session();
 }
 
 /* ID 1 requests PING. Local IDs starting at 3 distinguish stale queue entries.
@@ -485,7 +504,8 @@ static bool cdc_rx(const uint8_t *data, size_t length, void *context)
 {
     (void)context;
     if (s_rx_stream == NULL) return false;
-    const size_t accepted = xStreamBufferSend(s_rx_stream, data, length, 0u);
+    /* Never append bytes received after disconnect to the previous connection's last frame. */
+    const size_t accepted = link_closing() ? 0u : xStreamBufferSend(s_rx_stream, data, length, 0u);
     if (accepted != length) {
         portENTER_CRITICAL(&s_lock);
         s_status.rx_queue_drops += (uint32_t)(length - accepted);
@@ -529,9 +549,46 @@ static void request_close(void)
     }
 }
 
+/* Save matched replies under the worker lock before a TX reset can clear the session.
+ * The waiting task checks the host generation again before taking the reply. */
+static void feed_session_locked(const uint8_t *rx, size_t received)
+{
+    const int64_t now = esp_timer_get_time();
+    slashvibe_tx_usb_session_feed(&s_session, rx, received, (uint64_t)now);
+    if (s_session.control.reply.sequence && control_reply_pending() && now < s_control.deadline_us) {
+        s_control.reply = s_session.control.reply;
+        s_control.result = ESP_OK;
+    }
+}
+
+/* CDC may report a reply and then a disconnect before the worker wakes.
+ * Drain only queued bytes, without waiting, sending or invoking other maintenance callbacks. */
+static void finish_control_rx(void)
+{
+    uint8_t rx[64];
+    for (size_t left = TX_USB_RX_STORAGE_BYTES; left > 0;) {
+        portENTER_CRITICAL(&s_lock);
+        const bool pending = control_reply_pending();
+        portEXIT_CRITICAL(&s_lock);
+        if (!pending) {
+            break;
+        }
+        const size_t capacity = left < sizeof(rx) ? left : sizeof(rx);
+        const size_t received = xStreamBufferReceive(s_rx_stream, rx, capacity, 0);
+        if (!received) {
+            break;
+        }
+        portENTER_CRITICAL(&s_lock);
+        feed_session_locked(rx, received);
+        portEXIT_CRITICAL(&s_lock);
+        left -= received;
+    }
+}
+
 static esp_err_t service_close(void)
 {
     cdc_acm_dev_hdl_t device;
+    finish_control_rx();
     portENTER_CRITICAL(&s_lock);
     device = s_cdc;
     s_status.close_pending = device != NULL;
@@ -729,6 +786,16 @@ static bool update_connection_state(connection_timers_t *timers, bool power_heal
         /* Try opening as soon as VBUS stabilizes. */
         timers->open = (retry_timer_t){now_ms, TX_USB_OPEN_RETRY_INITIAL_MS};
     }
+    if (!ready && timers->power_was_ready) {
+        /* Fence new bytes and drain a queued reply before set_power clears the handshake. */
+        portENTER_CRITICAL(&s_lock);
+        const bool pending = control_reply_pending();
+        portEXIT_CRITICAL(&s_lock);
+        if (pending) {
+            request_close();
+            finish_control_rx();
+        }
+    }
     timers->power_was_ready = ready;
     portENTER_CRITICAL(&s_lock);
     slashvibe_tx_usb_session_set_power(&s_session, ready,
@@ -736,12 +803,13 @@ static bool update_connection_state(connection_timers_t *timers, bool power_heal
     s_status.session = s_session.status;
     const bool has_device = s_cdc != NULL;
     portEXIT_CRITICAL(&s_lock);
-    const bool disconnected = atomic_exchange(&s_disconnect_pending, false);
+    const bool disconnected = atomic_load(&s_disconnect_pending);
     if (disconnected) {
+        request_close();
+        atomic_store(&s_disconnect_pending, false);
         timers->open.delay_ms = TX_USB_OPEN_RETRY_INITIAL_MS;
         timers->open.due_ms = now_ms + timers->open.delay_ms;
-    }
-    if (disconnected || (has_device && (!ready || atomic_load(&s_stop_requested)))) {
+    } else if (has_device && (!ready || atomic_load(&s_stop_requested))) {
         request_close();
     }
     return ready;
@@ -797,8 +865,7 @@ static void feed_received(const uint8_t *rx, size_t received)
     uint32_t ota_request_id = 0u;
     portENTER_CRITICAL(&s_lock);
     const uint32_t ota_generation = s_session.status.ota.generation;
-    slashvibe_tx_usb_session_feed(&s_session, rx, received,
-                                  (uint64_t)esp_timer_get_time());
+    feed_session_locked(rx, received);
     s_status.session = s_session.status;
     ping_probe_observe();
     if (s_session.status.ota.generation != ota_generation) {
@@ -985,7 +1052,7 @@ static bool prepare_send(tx_usb_send_t *tx)
     const bool heartbeat_timed_out =
         s_session.status.ping_timeouts != timeouts_before;
     if (!send && s_control.id && !s_control.issued &&
-        s_control.result == ESP_ERR_NOT_FINISHED && control_link_current() &&
+        s_control.result == ESP_ERR_NOT_FINISHED && control_same_session() && !link_closing() &&
         !s_session.status.ping_pending) {
         tx->control = s_control.id;
         tx->host_generation = s_control.host_generation;
@@ -1017,7 +1084,7 @@ static uint32_t encode_control_for_send(tx_usb_send_t *tx)
     }
     uint32_t budget_ms = 0;
     const int64_t remaining_ms = (s_control.deadline_us - esp_timer_get_time()) / 1000;
-    if (!current || !control_link_current()) {
+    if (!current || !control_same_session() || link_closing()) {
         s_control.result = ESP_ERR_INVALID_STATE;
     } else if (remaining_ms <= 0) {
         s_control.result = ESP_ERR_TIMEOUT;
@@ -1306,7 +1373,7 @@ esp_err_t bsp_mic_tx_usb_control_exchange(const slashvibe_tx_usb_control_frame_t
         *issued = false;
     }
     if (!request || !reply || !issued || !is_current ||
-        !slashvibe_tx_usb_control_valid(request->payload)) {
+        !slashvibe_tx_usb_control_valid(request)) {
         return ESP_ERR_INVALID_ARG;
     }
     const int64_t now_us = esp_timer_get_time();
@@ -1314,7 +1381,7 @@ esp_err_t bsp_mic_tx_usb_control_exchange(const slashvibe_tx_usb_control_frame_t
     if (remaining_ms <= 0) {
         return ESP_ERR_TIMEOUT;
     }
-    if (remaining_ms > BSP_MIC_TX_USB_CONTROL_TIMEOUT_MS) {
+    if (remaining_ms > BSP_MIC_TX_USB_CONTROL_MAX_TIMEOUT_MS) {
         return ESP_ERR_INVALID_ARG;
     }
     if (!is_current(generation) || !s_platform.other_maintenance_active) {
@@ -1324,7 +1391,7 @@ esp_err_t bsp_mic_tx_usb_control_exchange(const slashvibe_tx_usb_control_frame_t
         return ESP_ERR_NOT_FINISHED;
     }
     portENTER_CRITICAL(&s_lock);
-    if (!control_link_ready()) {
+    if (!control_session_ready() || link_closing()) {
         portEXIT_CRITICAL(&s_lock);
         return ESP_ERR_INVALID_STATE;
     }
@@ -1354,13 +1421,14 @@ esp_err_t bsp_mic_tx_usb_control_exchange(const slashvibe_tx_usb_control_frame_t
         const bool current = is_current(generation);
         portENTER_CRITICAL(&s_lock);
         esp_err_t result = s_control.result;
-        if (!current || !control_link_current()) {
+        if (!current) {
+            result = ESP_ERR_INVALID_STATE;
+        } else if (result == ESP_OK) {
+            *reply = s_control.reply;
+        } else if (!control_same_session() || (!s_control.issued && link_closing())) {
             result = ESP_ERR_INVALID_STATE;
         } else if (esp_timer_get_time() >= s_control.deadline_us) {
             result = ESP_ERR_TIMEOUT;
-        } else if (s_control.issued && s_session.control.reply.sequence) {
-            *reply = s_session.control.reply;
-            result = ESP_OK;
         }
         if (result != ESP_ERR_NOT_FINISHED) {
             *issued = s_control.issued;
@@ -1669,6 +1737,11 @@ esp_err_t slashvibe_tx_usb_runtime_stop(void)
 esp_err_t slashvibe_tx_usb_runtime_request_ping(void)
 {
     return ESP_ERR_NOT_SUPPORTED;
+}
+
+bool bsp_mic_tx_usb_control_connected(void)
+{
+    return false;
 }
 
 esp_err_t bsp_mic_tx_usb_control_exchange(const slashvibe_tx_usb_control_frame_t *request,

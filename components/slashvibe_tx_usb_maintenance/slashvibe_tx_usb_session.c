@@ -37,7 +37,7 @@ bool slashvibe_tx_usb_session_encode_control(slashvibe_tx_usb_session_t *session
 {
     if (!session || !request || !session->ac710_compat || !session->status.protocol_ready ||
         !session->status.enumerated || session->control.sequence ||
-        !slashvibe_tx_usb_control_valid(request->payload)) {
+        !slashvibe_tx_usb_control_valid(request)) {
         return false;
     }
     const uint8_t *payload = request->payload;
@@ -53,12 +53,12 @@ bool slashvibe_tx_usb_session_encode_control(slashvibe_tx_usb_session_t *session
     } else if (!ping && last && (sequence == last || (uint16_t)(sequence - last) >= 0x8000u)) {
         return false;
     }
-    if (!slashvibe_aw_uart_frame_encode(SLASHVIBE_AW_UART_CHANNEL_CONTROL, sequence,
-            payload, SLASHVIBE_AW_UART_PAYLOAD_SIZE, wire, capacity, length)) {
+    if (!slashvibe_aw_uart_control_frame_encode(sequence, payload, request->payload_length,
+                                               wire, capacity, length)) {
         return false;
     }
     session->control.sequence = sequence;
-    session->control.reply.sequence = 0;
+    session->control.reply = (slashvibe_tx_usb_control_frame_t){0};
     session->control.ping = ping;
     if (ping) {
         if (!request->sequence) {
@@ -78,14 +78,15 @@ static bool take_control_reply(slashvibe_tx_usb_session_t *session,
                                const slashvibe_aw_uart_frame_t *frame)
 {
     if (frame->channel != SLASHVIBE_AW_UART_CHANNEL_CONTROL ||
-        frame->payload_length != SLASHVIBE_AW_UART_PAYLOAD_SIZE ||
+        !frame->payload_length || frame->payload_length > sizeof(session->control.reply.payload) ||
         !session->status.protocol_ready || !session->control.sequence ||
         session->control.reply.sequence) {
         return false;
     }
     const uint8_t *payload = frame->payload;
     if (session->control.ping) {
-        if (payload[0] != SLASHVIBE_TX_USB_PING_REPLY ||
+        if (frame->payload_length != SLASHVIBE_AW_UART_PAYLOAD_SIZE ||
+            payload[0] != SLASHVIBE_TX_USB_PING_REPLY ||
             payload[1] != session->control.token ||
             payload[2] != SLASHVIBE_TX_USB_PING_MAGIC_0 ||
             payload[3] != SLASHVIBE_TX_USB_PING_MAGIC_1) {
@@ -98,7 +99,8 @@ static bool take_control_reply(slashvibe_tx_usb_session_t *session,
         return false;
     }
     session->control.reply.sequence = frame->sequence;
-    memcpy(session->control.reply.payload, payload, sizeof(session->control.reply.payload));
+    session->control.reply.payload_length = frame->payload_length;
+    memcpy(session->control.reply.payload, payload, frame->payload_length);
     return true;
 }
 
@@ -167,7 +169,12 @@ static void handle_tx_usb_frame(const slashvibe_aw_uart_frame_t *frame, void *co
     }
 
     const bool control_reply = take_control_reply(session, frame);
-    if (control_reply && !session->control.ping) {
+    /* Late, duplicate and out-of-order control replies must not advance the heartbeat sequence. */
+    if (frame->channel == SLASHVIBE_AW_UART_CHANNEL_CONTROL &&
+        frame->payload[0] != SLASHVIBE_TX_USB_PING_REPLY) {
+        if (!control_reply) {
+            session->status.protocol_errors++;
+        }
         return;
     }
     if (session->rx_wire_sequence_valid) {

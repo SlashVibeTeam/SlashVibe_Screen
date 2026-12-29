@@ -94,10 +94,10 @@ const char *sv_ctl1_poll_action(sv_ctl1_session_t *s, uint32_t now)
     const char *code = NULL;
     uint32_t finished = 0;
     if(s->worker->take(s->ticket, s->transient, sizeof(s->transient), &code, &finished)) {
-        if(finished - s->ticket.started_ms >= s->timeout_ms && (!code || strcmp(code, "timeout") != 0))
+        if(finished - s->ticket.started_ms >= s->ticket.timeout_ms && (!code || strcmp(code, "timeout") != 0))
             code = "outcome_unknown";
     } else {
-        if(now - s->ticket.started_ms < s->timeout_ms) return NULL;
+        if(now - s->ticket.started_ms < s->ticket.timeout_ms) return NULL;
         code = s->worker->abandon(s->ticket) ? "outcome_unknown" : "timeout";
     }
     s->worker = NULL;
@@ -179,12 +179,14 @@ static const char *start_action(sv_ctl1_session_t *s, const sv_ctl1_device_t *de
     if (!device->worker) {
         return "unavailable";
     }
-    s->timeout_ms = entry->timeout_ms;
-    s->ticket = (sv_ctl1_ticket_t){s->generation, request->id, now};
+    s->ticket = (sv_ctl1_ticket_t){
+        .generation = s->generation, .id = request->id,
+        .started_ms = now, .timeout_ms = entry->timeout_ms,
+    };
     strcpy(s->inflight_request, s->normalized);
     s->worker = device->worker;
     s->worker_handle = entry->handle;
-    const char *code = s->worker->start(device, entry, s->ticket, request->args);
+    const char *code = s->worker->start(device, entry, &s->ticket, request->args);
     if (code) {
         s->worker = NULL;
         s->worker_handle = NULL;

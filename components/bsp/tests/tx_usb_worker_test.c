@@ -15,13 +15,18 @@ static uint8_t s_channel;
 static const uint8_t s_pair[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 static const uint8_t s_control_data[4] = {0xa2, 0x00, 0xff, 0x41};
 static const uint8_t s_control_reply[4] = {0xb0, 0x01, 0x00, 0xff};
+static const uint8_t s_full_payload[32] = {0xa3, 0, 0xff, [31] = 0x55};
 static const uint8_t s_ping[4] = {0x1e, 3, 0xa5, 0x5a};
 static const uint8_t s_pong[4] = {0x1f, 3, 0xa5, 0x5a};
 static enum {
     CTRL_DISABLED, CTRL_REPLY, CTRL_SILENT, CTRL_STALLED, CTRL_CANCEL_QUEUED, CTRL_CANCEL_SENT,
-    CTRL_DISCONNECT
+    CTRL_DELAYED, CTRL_ACK_PARSED, CTRL_ACK_BUFFERED, CTRL_ACK_OTHER_HOST, CTRL_DISCONNECT,
+    CTRL_ACK_POWER_LOSS
 } s_control_case;
-static const uint8_t *s_control_payload;
+static const uint8_t *s_control_payload, *s_expected_reply;
+static uint16_t s_control_length, s_reply_length;
+static unsigned s_background_pings;
+static connection_timers_t s_timers;
 static uint16_t s_host_sequence, s_wire_sequence;
 static uint16_t s_reply_sequence;
 static uint32_t s_host_generation = 7;
@@ -67,7 +72,11 @@ static void reply(uint8_t channel, uint16_t sequence, const uint8_t *data, size_
 {
     uint8_t wire[SLASHVIBE_AW_UART_RX_MAX_WIRE];
     size_t length;
-    assert(slashvibe_aw_uart_frame_encode(channel, sequence, data, n, wire, sizeof(wire), &length));
+    if (channel == SLASHVIBE_AW_UART_CHANNEL_CONTROL) {
+        assert(slashvibe_aw_uart_control_frame_encode(sequence, data, n, wire, sizeof(wire), &length));
+    } else {
+        assert(slashvibe_aw_uart_frame_encode(channel, sequence, data, n, wire, sizeof(wire), &length));
+    }
     assert(cdc_rx(wire, length, NULL));
 }
 
@@ -80,11 +89,14 @@ static esp_err_t write_device(cdc_acm_dev_hdl_t device, const uint8_t *wire, siz
     ++s_writes;
     s_channel = buf[1];
     uint16_t sequence = buf[2] | (buf[3] << 8);
-    if (s_control_payload) {
-        assert(s_channel == 1 && sequence && size == 14 && buf[4] == 4 && !buf[5]);
+    if (s_control_payload && !s_session.status.ping_pending) {
+        assert(s_channel == 1 && sequence && size == 10u + s_control_length);
+        assert(buf[4] == s_control_length && !buf[5]);
         assert(!s_host_sequence || s_host_sequence == sequence);
         s_wire_sequence = sequence;
-        assert(!memcmp(buf + 6, s_control_payload, 4) && ms && s_ms + ms <= s_control_deadline);
+        assert(!memcmp(buf + 6, s_control_payload, s_control_length));
+        assert(ms && ms <= CONFIG_SLASHVIBE_TX_USB_PING_TIMEOUT_MS && s_ms + ms <= s_control_deadline);
+        assert(bsp_mic_tx_usb_control_connected());
         assert(slashvibe_tx_usb_runtime_pair_claim() != ESP_OK);
         const uint8_t query = SLASHVIBE_TX_USB_OTA_OP_QUERY;
         assert(slashvibe_tx_usb_runtime_send_ota(&query, 1) != ESP_OK);
@@ -92,11 +104,26 @@ static esp_err_t write_device(cdc_acm_dev_hdl_t device, const uint8_t *wire, siz
             ++s_host_generation;
         } else if (s_control_case == CTRL_DISCONNECT) {
             notify_disconnect();
+            reply(1, sequence, s_expected_reply, s_reply_length); /* Ignore data after disconnect. */
+        } else if (s_control_case == CTRL_ACK_POWER_LOSS) {
+            /* POGO power can drop after the reply is queued but before the worker wakes. */
+            reply(1, sequence, s_expected_reply, s_reply_length);
+            s_powered = false;
+        } else if (s_control_case == CTRL_ACK_PARSED || s_control_case == CTRL_ACK_BUFFERED ||
+                   s_control_case == CTRL_ACK_OTHER_HOST) {
+            /* Batch two 44-byte replies so the matching frame crosses a 64-byte worker read. */
+            if (s_control_case == CTRL_ACK_BUFFERED) {
+                reply(1, sequence + 1, s_full_payload, sizeof(s_full_payload));
+            }
+            reply(1, sequence, s_expected_reply, s_reply_length);
+            if (s_control_case == CTRL_ACK_BUFFERED) {
+                notify_disconnect();
+            }
         } else {
             /* Inject a wrong token and sequence, then deliver the valid reply in the next USB read. */
             reply(1, sequence, (uint8_t[]){0x1f, 0x79, 0xa5, 0x5a}, 4);
             reply(1, sequence + 1, (uint8_t[]){0xff, 1, 2, 3}, 4);
-            if (s_control_case == CTRL_REPLY) {
+            if (s_control_case == CTRL_REPLY || s_control_case == CTRL_DELAYED) {
                 s_reply_sequence = sequence;
             }
         }
@@ -111,6 +138,8 @@ static esp_err_t write_device(cdc_acm_dev_hdl_t device, const uint8_t *wire, siz
     } else {
         assert(ms == CONFIG_SLASHVIBE_TX_USB_PING_TIMEOUT_MS);
         if (s_channel == SLASHVIBE_AW_UART_CHANNEL_CONTROL) {
+            assert(size == 14 && buf[6] == SLASHVIBE_TX_USB_PING_REQUEST);
+            ++s_background_pings;
             reply(s_channel, sequence, (uint8_t[]){0x1f, buf[7], 0xa5, 0x5a}, 4);
         } else if (s_channel == SLASHVIBE_AW_UART_CHANNEL_WIRED_PAIR) {
             assert(!memcmp(buf + 6, s_pair, 8));
@@ -151,14 +180,24 @@ static bool host_is_current(uint32_t generation)
 static void pump_worker(void)
 {
     tx_usb_send_t tx;
+    if (!service_connection(&s_timers)) {
+        return;
+    }
     drain_received();
-    if (s_reply_sequence) {
-        /* TX generates PONG sequence numbers. Other channel 1 replies echo the P4 sequence. */
-        if (s_control_payload == s_ping) {
-            reply(1, s_reply_sequence + 2, s_pong, 4);
-        } else {
-            reply(1, s_reply_sequence, s_control_reply, 4);
+    if ((s_control_case == CTRL_ACK_PARSED || s_control_case == CTRL_ACK_OTHER_HOST) &&
+        s_control.issued && s_session.control.reply.sequence) {
+        /* Disconnect TX after parsing the reply but before the waiting task can collect it. */
+        notify_disconnect();
+        assert(!service_connection(&s_timers));
+        if (s_control_case == CTRL_ACK_OTHER_HOST) {
+            ++s_host_generation;
         }
+        return;
+    }
+    if (s_reply_sequence && (s_control_case != CTRL_DELAYED || s_ms + 2 >= s_control_deadline)) {
+        /* TX generates PONG sequence numbers. Other channel 1 replies echo the P4 sequence. */
+        reply(1, s_reply_sequence + (s_control_payload == s_ping ? 2 : 0),
+              s_expected_reply, s_reply_length);
         s_reply_sequence = 0;
     }
     if (prepare_send(&tx)) {
@@ -179,33 +218,65 @@ static void vTaskDelay(unsigned ticks)
     }
 }
 
-static void check_control(const uint8_t data[4], unsigned budget, esp_err_t result, bool sent)
+static void check_exchange(const uint8_t *data, uint16_t length, const uint8_t *expected,
+                           uint16_t reply_length, unsigned budget, esp_err_t result, bool sent)
 {
-    slashvibe_tx_usb_control_frame_t request = {.sequence = s_host_sequence}, response = {0};
-    memcpy(request.payload, data, sizeof(request.payload));
-    const unsigned before = s_writes;
+    slashvibe_tx_usb_control_frame_t request = {
+        .sequence = s_host_sequence, .payload_length = length,
+    }, response = {0};
+    if (length <= sizeof(request.payload)) {
+        memcpy(request.payload, data, length);
+    }
+    const unsigned before = s_writes - s_background_pings;
     bool issued = !sent;
     s_control_payload = data;
+    s_control_length = length;
+    s_expected_reply = expected;
+    s_reply_length = reply_length;
     s_control_deadline = s_ms + budget;
     assert(bsp_mic_tx_usb_control_exchange(&request, (uint32_t)s_control_deadline,
         s_host_generation, host_is_current, &response, &issued) == result);
     s_control_payload = NULL;
-    assert(issued == sent && s_writes == before + sent && !s_reply_sequence);
+    assert(issued == sent && s_writes - s_background_pings == before + sent && !s_reply_sequence);
     if (result == ESP_OK) {
         assert(response.sequence == s_wire_sequence + (data == s_ping ? 2 : 0));
-        assert(!memcmp(response.payload, data == s_ping ? s_pong : s_control_reply, 4));
+        assert(response.payload_length == reply_length);
+        assert(!memcmp(response.payload, expected, reply_length));
     } else {
         assert(!response.sequence);
     }
 }
 
+static void check_control(const uint8_t data[4], unsigned budget, esp_err_t result, bool sent)
+{
+    check_exchange(data, 4, data == s_ping ? s_pong : s_control_reply, 4, budget, result, sent);
+}
+
+static void reconnect(void)
+{
+    assert(!s_cdc && !bsp_mic_tx_usb_control_connected());
+    s_ms += TX_USB_OPEN_RETRY_INITIAL_MS;
+    assert(service_connection(&s_timers) && s_cdc && !bsp_mic_tx_usb_control_connected());
+    for (unsigned i = 0; i < SLASHVIBE_TX_USB_HANDSHAKE_REPLIES; ++i) {
+        assert(slashvibe_tx_usb_runtime_request_ping() == ESP_OK);
+        pump_worker();
+    }
+    pump_worker();
+    assert(bsp_mic_tx_usb_control_connected());
+}
+
 static void test_control(void)
 {
+    assert(bsp_mic_tx_usb_control_connected());
     check_control(s_pong, 20, ESP_ERR_INVALID_ARG, false);
     check_control((uint8_t[]){0x1e, 1, 0xa5, 0}, 20, ESP_ERR_INVALID_ARG, false);
+    check_exchange(s_control_data, 0, NULL, 0, 100, ESP_ERR_INVALID_ARG, false);
+    check_exchange(s_full_payload, 33, NULL, 0, 100, ESP_ERR_INVALID_ARG, false);
     check_control(s_control_data, 0, ESP_ERR_TIMEOUT, false);
-    check_control(s_control_data, 1001, ESP_ERR_INVALID_ARG, false);
+    check_control(s_control_data, 1, ESP_ERR_TIMEOUT, false);
+    check_control(s_control_data, 3001, ESP_ERR_INVALID_ARG, false);
     assert(slashvibe_tx_usb_runtime_pair_claim() == ESP_OK);
+    assert(bsp_mic_tx_usb_control_connected());
     check_control(s_control_data, 20, ESP_ERR_NOT_FINISHED, false);
     slashvibe_tx_usb_runtime_pair_release();
     const uint8_t query = SLASHVIBE_TX_USB_OTA_OP_QUERY;
@@ -246,9 +317,31 @@ static void test_control(void)
     check_control(s_control_data, 20, ESP_ERR_INVALID_STATE, true);
     s_control_case = CTRL_REPLY;
     check_control(s_control_data, 20, ESP_OK, true);
+    check_exchange(s_full_payload, 32, s_control_reply, 1, 100, ESP_OK, true);
+    s_control_case = CTRL_DELAYED;
+    const unsigned replies = s_session.status.ping_replies;
+    check_exchange(s_control_data, 1, s_full_payload, 32, 3000, ESP_OK, true);
+    assert(s_session.status.ping_replies >= replies + 2);
+    s_control_case = CTRL_SILENT;
+    check_exchange(s_full_payload, 32, NULL, 0, 3000, ESP_ERR_TIMEOUT, true);
+    s_busy_closes = 0;
+    s_control_case = CTRL_ACK_BUFFERED;
+    check_exchange(s_control_data, 3, s_full_payload, 32, 100, ESP_OK, true);
+    reconnect();
+    s_control_case = CTRL_ACK_PARSED;
+    check_control(s_control_data, 100, ESP_OK, true);
+    reconnect();
+    s_control_case = CTRL_ACK_OTHER_HOST;
+    check_control(s_control_data, 100, ESP_ERR_INVALID_STATE, true);
+    reconnect();
     s_control_case = CTRL_DISCONNECT;
     check_control(s_control_data, 20, ESP_ERR_INVALID_STATE, true);
-    printf("PASS V%d USB control: PONG, payload, maintenance, timeout, cancel, disconnect\n",
+    assert(!bsp_mic_tx_usb_control_connected());
+    reconnect();
+    s_control_case = CTRL_ACK_POWER_LOSS;
+    check_exchange(s_control_data, 3, s_full_payload, 32, 100, ESP_OK, true);
+    assert(!s_cdc && !bsp_mic_tx_usb_control_connected());
+    printf("PASS V%d USB control: PONG, variable payload, maintenance, timeout, ACK and disconnect\n",
            CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL ? 7 : 6);
 }
 
@@ -416,6 +509,7 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && !strcmp(argv[1], "--control")) {
         s_control_case = CTRL_REPLY;
+        assert(!bsp_mic_tx_usb_control_connected());
         check_control(s_control_data, 20, ESP_ERR_INVALID_STATE, false);
     }
     slashvibe_tx_usb_runtime_set_pair_callback(on_pair, NULL);

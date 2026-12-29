@@ -54,7 +54,7 @@ bool sv_ctl1_worker_ticket(sv_ctl1_ticket_t *ticket, uint32_t *deadline_ms)
     bool active = phase == RUNNING;
     if (active) {
         *ticket = binding;
-        *deadline_ms = binding.started_ms + operation->timeout_ms;
+        *deadline_ms = binding.started_ms + binding.timeout_ms;
     }
     taskEXIT_CRITICAL(&lock);
     return active;
@@ -82,14 +82,14 @@ void sv_ctl1_worker_run_one(void)
 
     const char *code;
     if(usb_cdc_runtime_connection_generation() != binding.generation) code = "unavailable";
-    else if(usb_ctl1_now_ms() - binding.started_ms >= operation->timeout_ms) code = "timeout";
+    else if(usb_ctl1_now_ms() - binding.started_ms >= binding.timeout_ms) code = "timeout";
     else {
         sv_ctl1_value_t args = {arguments, strlen(arguments)};
         code = operation->handle(&device, args, body, sizeof(body));
     }
     uint32_t now = usb_ctl1_now_ms();
     taskENTER_CRITICAL(&lock);
-    if (s_read_only && now - binding.started_ms >= operation->timeout_ms) {
+    if (s_read_only && now - binding.started_ms >= binding.timeout_ms) {
         code = "timeout";
     }
     terminal_error = code;
@@ -138,10 +138,16 @@ void sv_ctl1_streaming_poll_cleanup(void)
 #endif
 
 static const char *start(const sv_ctl1_device_t *d, const sv_ctl1_method_t *method,
-                         sv_ctl1_ticket_t ticket, sv_ctl1_value_t args)
+                         sv_ctl1_ticket_t *ticket, sv_ctl1_value_t args)
 {
     if(args.size >= sizeof(arguments)) return "too_large";
     /* start has a single caller: the existing CDC reader. */
+#if SV_CTL1_TX_USB_ENABLED
+    if (method->handle == sv_ctl1_tx_usb_exchange &&
+        !sv_ctl1_tx_usb_timeout(args, &ticket->timeout_ms)) {
+        return "invalid_argument";
+    }
+#endif
 #if SV_CTL1_TX_CONTROL_ENABLED
     if (sv_ctl1_streaming_cleanup_pending()) {
         sv_ctl1_streaming_poll_cleanup();
@@ -166,12 +172,12 @@ static const char *start(const sv_ctl1_device_t *d, const sv_ctl1_method_t *meth
         taskEXIT_CRITICAL(&lock);
         return "busy";
     }
-    binding = ticket;
+    binding = *ticket;
     device = *d;
     operation = method;
 #if SV_CTL1_TX_CONTROL_ENABLED
     s_read_only = read_only;
-    sv_ctl1_streaming_bind_command(ticket.generation);
+    sv_ctl1_streaming_bind_command(binding.generation);
 #endif
     memcpy(arguments, args.text, args.size);
     arguments[args.size] = 0;
@@ -199,7 +205,7 @@ static bool take(sv_ctl1_ticket_t ticket, char *out, size_t size, const char **c
      * a repeated OPEN retains an existing subscription. */
     if (operation->handle == sv_ctl1_imu_stream_open &&
         (!*code || !strcmp(*code, "outcome_unknown"))) {
-        bool uncertain = *code || finished_ms - binding.started_ms >= operation->timeout_ms;
+        bool uncertain = *code || finished_ms - binding.started_ms >= binding.timeout_ms;
         sv_ctl1_streaming_note_open_result(binding.id, uncertain);
     } else if (operation->handle == sv_ctl1_imu_stream_close && !*code) {
         sv_ctl1_streaming_reset_imu_delivery();

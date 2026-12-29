@@ -28,9 +28,17 @@ After a physical disconnection, it is reconnected with CDC. If the heartbeat tim
 
 ## Diagnostics and OTA
 
-Use `TX/usb.control.exchange` on the existing CTL1 connection to exchange a
-single channel 1 frame with a docked controller. Check for the method in
-`sys.protocol.list` before sending a request. [Wire formats and deadlines](../../docs/development/cross_device_protocol.md#docked-tx-usb-control-exchange)
+Look up `TX/usb.control.capabilities` and `TX/usb.control.exchange` in
+`sys.protocol.list`. Read the bridge limits and handshake state before sending
+a channel 1 request over CTL1. Payloads can be 1–32 bytes. The optional
+`timeout_ms` covers queueing, transmission and the reply. [Wire formats and deadlines](../../docs/development/cross_device_protocol.md#docked-tx-usb-control-exchange)
+
+When migrating C callers, set `slashvibe_tx_usb_control_frame_t.payload_length`
+explicitly, including for four-byte PING requests. Read only `payload_length`
+bytes from each reply. A custom `sv_ctl1_worker_t.start` callback now receives
+a pointer to the ticket. Validate any timeout override before queueing, then
+copy the ticket and arguments. Use the copied `started_ms` and `timeout_ms` to
+enforce the original deadline. [Control frames](include/slashvibe_tx_usb_session.h) · [Worker interface](../sv_hostlink/include/sv_ctl1_session.h)
 
 Maintain the status through `SVDBG:TXUSB STATUS`, `TEST`, `PING`, and `QUERY`.
 `QUERY` queries the OTA status, not the battery level. `PASS_ENUM` only demonstrates USB standard enumeration.

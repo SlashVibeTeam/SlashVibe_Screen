@@ -136,6 +136,116 @@ static void test_log(slashvibe_tx_usb_session_t *session)
     assert(!slashvibe_tx_usb_session_take_log(session, result));
 }
 
+/* Build CRC-valid frames directly to test lengths the encoder refuses to produce. */
+static void test_usb_lengths(void)
+{
+    for (uint16_t n = 0; n <= 33; ++n) {
+        const bool control = n >= 1 && n <= 32;
+        const bool allowed[] = {false, control, n >= 1 && n <= 13, false, n == 8,
+                                n == 4 || n == 13, CONFIG_SLASHVIBE_TX_USB_SHIPPING && n == 4};
+        uint8_t raw[10 + 33] = {1, 1, 1, 0, (uint8_t)n, 0, 0xb2};
+        uint8_t wire[12 + 33];
+        size_t length;
+        assert(slashvibe_aw_uart_control_frame_encode(1, raw + 6, n, wire, sizeof(wire),
+                                                     &length) == control);
+        for (uint8_t ch = 1; ch <= 6; ++ch) {
+            raw[1] = ch;
+            const uint32_t crc = slashvibe_wire_crc32c(raw, 6u + n);
+            for (unsigned i = 0; i < 4; ++i) {
+                raw[6 + n + i] = (uint8_t)(crc >> (8 * i));
+            }
+            assert(slashvibe_wire_cobs_encode(raw, 10u + n, wire, sizeof(wire) - 1, &length));
+            wire[length++] = 0;
+            slashvibe_aw_uart_parser_t parser;
+            slashvibe_aw_uart_parser_init_ac710_usb(&parser);
+            slashvibe_aw_uart_parser_feed(&parser, wire, length, NULL, NULL);
+            assert(parser.valid_frames == allowed[ch]);
+            if (ch == 1) {
+                slashvibe_aw_uart_parser_init(&parser);
+                slashvibe_aw_uart_parser_feed(&parser, wire, length, NULL, NULL);
+                assert(parser.valid_frames == (n == 4));
+            }
+        }
+    }
+}
+
+static void test_usb_control(slashvibe_tx_usb_session_t *session)
+{
+    /* Cover .131 device info, a synthetic UUID, an empty data field and both extension limits. */
+    static const struct {
+        uint8_t request[32];
+        uint16_t request_size;
+        uint8_t reply[32];
+        uint16_t reply_size;
+    } cases[] = {
+        {{0x18, 1}, 4, {0x19, 1, 'A', 'C', '7', '1', '0', 'T', 'X', 0, 0x83, 0, 1, 1, 7}, 15},
+        {{0x18, 5}, 4, {0x19, 5, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, 18},
+        {{0x18, 0xfe}, 4, {0x19, 0xfe}, 2},
+        {{0xb2}, 1, {0xb3, [31] = 0xff}, 32},
+        {{0xb4, [31] = 0xff}, 32, {0xb5}, 1},
+    };
+    uint8_t wire[SLASHVIBE_AW_UART_CONTROL_MAX_WIRE];
+    size_t length;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        slashvibe_tx_usb_control_frame_t request = {.payload_length = cases[i].request_size};
+        memcpy(request.payload, cases[i].request, request.payload_length);
+        assert(slashvibe_tx_usb_session_encode_control(session, &request, wire, sizeof(wire),
+                                                      &length));
+        assert(length == request.payload_length + 12u);
+        const uint16_t seq = session->control.sequence;
+        assert(slashvibe_aw_uart_control_frame_encode(seq, cases[i].reply, cases[i].reply_size,
+                                                      wire, sizeof(wire), &length));
+        /* Recover after truncation and CRC errors. Repeated delimiters yield no extra replies. */
+        const uint8_t zeros[2] = {0};
+        slashvibe_tx_usb_session_feed(session, wire, length / 2, 1);
+        slashvibe_tx_usb_session_feed(session, zeros, sizeof(zeros), 2);
+        wire[7] ^= 0x40;
+        slashvibe_tx_usb_session_feed(session, wire, length, 3);
+        wire[7] ^= 0x40;
+        const slashvibe_tx_usb_control_frame_t *reply = &session->control.reply;
+        for (size_t j = 0; j < length; ++j) {
+            assert(!reply->sequence);
+            slashvibe_tx_usb_session_feed(session, wire + j, 1, 4);
+        }
+        assert(reply->sequence == seq && reply->payload_length == cases[i].reply_size);
+        assert(!memcmp(reply->payload, cases[i].reply, reply->payload_length));
+        session->control.sequence = 0;
+        /* Late extended replies must not advance the TX heartbeat sequence. */
+        slashvibe_tx_usb_session_feed(session, wire, length, 5);
+        assert(!session->rx_wire_sequence_valid);
+    }
+    assert(session->status.crc_errors == sizeof(cases) / sizeof(cases[0]));
+}
+
+static void test_usb_ping(slashvibe_tx_usb_session_t *session)
+{
+    slashvibe_tx_usb_control_frame_t ping = {.payload = {0x1e, 42, 0xa5, 0x5a}};
+    for (uint16_t n = 0; n <= 33; ++n) {
+        ping.payload_length = n;
+        assert(slashvibe_tx_usb_control_valid(&ping) == (n == 4));
+        ping.payload[0] = 0x1f;
+        assert(!slashvibe_tx_usb_control_valid(&ping));
+        ping.payload[0] = 0x1e;
+    }
+    ping.payload_length = 4;
+    uint8_t wire[4 * SLASHVIBE_AW_UART_MAX_WIRE];
+    size_t length;
+    assert(slashvibe_tx_usb_session_encode_control(session, &ping, wire, sizeof(wire), &length));
+    /* One read contains a short frame, a long frame, a wrong token and the matching PONG. */
+    size_t used = 0;
+    const uint16_t sizes[] = {3, 5, 4, 4};
+    for (unsigned i = 0; i < 4; ++i) {
+        const uint8_t pong[5] = {0x1f, i == 2 ? 43 : 42, 0xa5, 0x5a, 0};
+        assert(slashvibe_aw_uart_control_frame_encode(10 + i, pong, sizes[i], wire + used,
+                                                      sizeof(wire) - used, &length));
+        used += length;
+    }
+    slashvibe_tx_usb_session_feed(session, wire, used, 5);
+    assert(session->control.reply.sequence == 13 && session->control.reply.payload_length == 4);
+    assert(!session->status.ping_replies && !session->control.guard_token);
+    session->control.sequence = 0;
+}
+
 static void test_tx_usb(void)
 {
     const bool hall = CONFIG_SLASHVIBE_TX_HALL;
@@ -147,6 +257,8 @@ static void test_tx_usb(void)
     session.status.power_ready = true;
     session.status.enumerated = true;
     session.status.protocol_ready = true;
+    test_usb_control(&session);
+    test_usb_ping(&session);
 
     uint8_t wire[SLASHVIBE_AW_UART_PAIR_MAX_WIRE];
     size_t size;
@@ -193,6 +305,7 @@ static void test_tx_usb(void)
 int main(void)
 {
     test_pair();
+    test_usb_lengths();
     test_tx_usb();
     puts("TX USB and wired pairing checks passed");
     return 0;

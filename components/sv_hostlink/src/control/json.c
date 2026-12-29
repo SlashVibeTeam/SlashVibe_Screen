@@ -84,7 +84,7 @@ static bool string(parser_t *p)
     unsigned scalars = 0;
     while(*p->read != '"') {
         unsigned unit = (unsigned char)*p->read;
-        if(unit < 0x20 || ++scalars > 64) return false;
+        if(unit < 0x20 || ++scalars > SV_CTL1_JSON_STRING_MAX) return false;
         ++p->read;
         if(unit == '\\') {
             char escape = *p->read;
