@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the P4 host tests. Supply both V7 source roots for offline RX/TX loopback."""
+"""Run the Screen audio, controller protocol and TX USB worker tests on the host."""
 
 import argparse
 import os
@@ -94,22 +94,12 @@ def run_host_tests(out):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rx", type=Path, help="V7 receiver source root")
-    parser.add_argument("--tx", type=Path, help="V7 transmitter source root")
-    args = parser.parse_args()
-    if (args.rx is None) != (args.tx is None):
-        parser.error("Specify --rx and --tx together")
+    argparse.ArgumentParser(description=__doc__).parse_args()
 
     with tempfile.TemporaryDirectory(prefix="sv_v7_tests_") as tmp:
         run_host_tests(Path(tmp))
     subprocess.run([sys.executable, "-B", BSP / "tests/run_tx_usb_worker.py"],
                    check=True, timeout=150)
-    if args.rx is not None:
-        subprocess.run([
-            sys.executable, "-B", TESTS / "v7_peer_loopback.py",
-            "--rx", args.rx, "--tx", args.tx,
-        ], check=True, timeout=240)
     print("P4 host tests passed")
 
 

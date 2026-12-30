@@ -46,7 +46,7 @@ bool slashvibe_ac710_power_decode_v7(const uint8_t *payload, size_t length,
     if (power == NULL || !slashvibe_ac710_power_decode(payload, length, &out)) {
         return false;
     }
-    /* V7 TX sv_power_manager reports charging, full or weak supply only with
+    /* V7 TX reports charging, full or weak supply only with
      * external power. These flags are mutually exclusive. Invalid voltage is
      * 0xffff. An invalid charge level cannot carry the low-battery flag. */
     if (out.kind == 2u || out.kind == 3u) {

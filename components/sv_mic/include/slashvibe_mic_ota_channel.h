@@ -3,8 +3,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 
-/* Local channel adapter, consumed only by main's RX maintenance bridge.
- * Payload ABI follows AC710TX bcbd882d5f20643cb7c28b6e1615c1a5f762cd57. */
+/* The RX maintenance bridge receives a UART sequence and a 13-byte channel 2 status payload. */
 typedef struct {
     uint16_t sequence;
     uint8_t payload[13];

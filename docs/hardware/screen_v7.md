@@ -55,7 +55,8 @@ the P4. U1 and U5 suffixes are package pin numbers.
 | UART1 TX, RX | 39, 40 | TX to AW_UART_RX at U5.6, RX from AW_UART_TX at U5.5 |
 | I2S0 DATA, LRCK, SCLK | 41, 42, 43 | P4 receives from U5.4/PB11, U5.28/PA0 and U5.26/PA2 respectively |
 
-The AC7106A signal directions match `SV_MIC_V2_RX` revision `93322fab`.
+The AC7106A drives the I2S clock and data lines. Screen receives both slots
+and uses the left slot for mono capture. [RX audio diagnostics](../development/cross_device_protocol.md#v7-rx-audio-diagnostics)
 USB Serial/JTAG is disabled on GPIO24/25. The Mac uses dedicated high-speed USB.
 UART0 logging uses GPIO37/38.
 

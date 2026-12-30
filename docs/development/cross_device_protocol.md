@@ -1,6 +1,6 @@
 # Screen V6 and V7 cross-device protocol
 
-This reference covers the normal Screen application at source revision `9f475e298d219278a9afdea5f434edd5e5210742` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
+This reference covers the normal Screen application at SDK revision `bcf73e0d4e3481b47be8876511bc42c2bb92b69b` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
 
 ## Transport topology
 
@@ -170,7 +170,7 @@ Send an empty argument object to read the bridge limits and handshake status. Th
 
 #### Request and reply formats
 
-Prefer `hex` for payloads. Screen assigns the TX USB sequence and handles framing. This device information query sends 4 B and receives 15 B. [V7 TX 1.1.0.131 maintenance protocol](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/blob/958e8ba5dae729dd1404e5376846bc49eca44a64/docs/development/V7_TX_USB%E7%BB%B4%E6%8A%A4%E5%8D%8F%E8%AE%AE.md)
+Prefer `hex` for payloads. Screen assigns the TX USB sequence and handles framing. This device information query sends 4 B and receives 15 B on V7 TX firmware `1.1.0.131`. [Example exchanges](../../components/sv_hostlink/tests/v7_ctl1_test.c)
 
 ```jsonl
 {"id":11,"target":"TX","method":"usb.control.exchange","args":{"hex":"18010000","timeout_ms":1000}}
@@ -225,7 +225,7 @@ The window spans about 500 ms. A gap over 100 ms between reads resets the baseli
 
 ### V7 controller commands
 
-Use CTL1 address 2 with `target="TX"`. Enumerate methods with `sys.protocol.list` and read device state before issuing a command. A listed method can still encounter an offline or incompatible controller. The baseline peers are [RX 1501a003](https://github.com/SlashVibeTeam/SV_MIC_V2_RX/tree/1501a003cf9a7124b3f2bf1cbdcf1ee23f3eb943) and [TX 61eb6e50](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/tree/61eb6e50f06b300a3967196c07b220ab3a335692). Numbers in this table are decimal. Use empty arguments unless specified.
+Use CTL1 address 2 with `target="TX"`. Enumerate methods with `sys.protocol.list` and read device state before issuing a command. A listed method can still encounter an offline or incompatible controller. Numbers in this table are decimal. Use empty arguments unless specified. [Screen command handlers](../../components/sv_hostlink/src/control/runtime/ctl1_tx_commands.c)
 
 | Method | Arguments and result |
 | --- | --- |
@@ -243,7 +243,7 @@ Use CTL1 address 2 with `target="TX"`. Enumerate methods with `sys.protocol.list
 | `haptic.custom.play` | Supply five integers. Use `strength` 1–100%, `frequency_hz` 165–185, `duration_ms` 10–45 per pulse, `count` 1–3 and `interval_ms` 0 for one pulse or 45–250 otherwise. A result of 1 confirms acceptance. Query `haptic.effect.read` for the final state. |
 | `imu.sample.read` / `imu.sample.changed` | Latest cached sample or event. `freshness` is `no_sample` without axes, `fresh` or `stale` after 100 ms. `age_ms` starts when P4 receives the sample. |
 
-The persistent motor switch and custom patterns use [TX 1.1.0.123](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/tree/8228a325e9d369fb17cc47f2def3310d01f3936b) and [RX 1.0.0.46](https://github.com/SlashVibeTeam/SV_MIC_V2_RX/tree/8104d2addc0b34a51f944edca97cbb509d7b0efc). A disabled motor rejects both playback methods with `haptic_disabled` (AUX `85`, nonretryable). Older peers may time out or reject custom playback. Never substitute a preset or retry unconfirmed playback with a new ID.
+TX firmware `1.1.0.123` and RX firmware `1.0.0.46` support the persistent motor switch and custom patterns. A disabled motor rejects both playback methods with `haptic_disabled` (AUX `85`, nonretryable). Older peers may time out or reject custom playback. Never substitute a preset or retry unconfirmed playback with a new ID. [V7 wire vectors](../../components/slashvibe_mic_control/tests/v7_wire_test.c)
 
 ```jsonl
 {"id":7,"target":"TX","method":"settings.haptic.read","args":{}}
@@ -493,7 +493,7 @@ Screen immediately tries to close the TX USB handle. On failure it retains the h
 
 ### V7 docked TX logs
 
-V7 enables `CONFIG_SLASHVIBE_TX_USB_LOG_READ` by default. P4 forwards channel 5 only on request. If this option and `CONFIG_DEBUG_LOG_ENABLE` are both disabled, `SVDBG:TXUSB LOG` returns `queued=0 result=ESP_ERR_NOT_SUPPORTED`. TX must run a `prepare-iic` build with `TCFG_SV_IIC_DEBUG_ENABLE`, which is disabled in ordinary builds. Check the actual build options independently of the version. RX is outside this path. [TX debug configuration at dfea253c](https://github.com/SlashVibeTeam/SV_MIC_V2_TX/blob/dfea253cb54edf9a9a4f1d0c6231581d7f713c2d/tools/README.md)
+V7 enables `CONFIG_SLASHVIBE_TX_USB_LOG_READ` by default. P4 forwards channel 5 only on request. If this option and `CONFIG_DEBUG_LOG_ENABLE` are both disabled, `SVDBG:TXUSB LOG` returns `queued=0 result=ESP_ERR_NOT_SUPPORTED`. TX must run a `prepare-iic` build with `TCFG_SV_IIC_DEBUG_ENABLE`, which is disabled in ordinary builds. Check the actual build options independently of the version. RX is outside this path. [Screen logging options](../../components/debug/Kconfig)
 
 On address 4, confirm `TXUSB STATUS` reports `state=READY usb_now=1 protocol=1`, then send `SVDBG:TXUSB LOG`. A response of `queued=1 result=ESP_OK` admits one batch. Read data from `SVDBG:TXLOG`. Pairing, upgrades and heartbeats take priority. USB request `01 4C 4F 47` returns at most eight frames with the same request sequence. Each 13 B response contains `81 count flags dropped_lo dropped_hi data[8]`. Consume only the first `count` bytes. Flag bits 0 and 1 mean more data and a prior buffer overflow respectively. Reading drains the TX buffer. A timeout leaves its contents unknown.
 

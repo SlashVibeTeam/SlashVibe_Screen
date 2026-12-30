@@ -11,9 +11,8 @@
 #include "bsp/mic_tx_usb.h"
 #include "usb_ota_session_runtime.h"
 
-/* Payload/state ABI follows AC710TX bcbd882d5f20643cb7c28b6e1615c1a5f762cd57.
- * The single CDC reader calls this bounded stop-and-wait adapter. UART RX stays
- * in MicControl's task; no second reader and no blocking work in a critical section. */
+/* The single CDC reader calls this bounded stop-and-wait adapter. MicControl owns UART RX.
+ * Match each channel 2 status to the outstanding sequence outside critical sections. */
 enum { RUNNING, ENTERING, READY, RECEIVING, VERIFYING, BURNING, REBOOT_PENDING, ABORTING };
 enum { BEGIN = 1, DATA, END, ABORT, QUERY, STATUS = 0x80 };
 #define RX_IMAGE_MAX 0xFB000u

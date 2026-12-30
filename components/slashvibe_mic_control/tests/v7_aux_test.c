@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* V7 payloads come from SV_MIC_V2_RX 1501a003 and SV_MIC_V2_TX 61eb6e50. */
+/* Compare the V7 AUX encoder output with fixed four-byte control vectors. */
 static void expect_send(sv_ac710_aux_t *s, uint8_t channel, uint32_t now,
                         uint8_t action, uint16_t tid, uint8_t arg)
 {

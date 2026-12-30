@@ -5,7 +5,7 @@
 #include <assert.h>
 #include <string.h>
 
-/* Independent vectors from SV_MIC_V2_RX 1501a003, tests/test_uart_protocol_runtime.py. */
+/* Fixed V7 wire vectors for IMU control, sample delivery and haptic playback. */
 static const uint8_t imu_start[] = {
     4, 1, 5, 1, 2, 4, 3, 0x21, 1, 1, 5, 0xa8, 0xf9, 0x92, 0x56, 0
 };
@@ -107,7 +107,7 @@ static void test_channels(void)
 
 static void test_haptic_wire(void)
 {
-    /* RX tests/test_uart_protocol_runtime.py, extended V7 haptic vectors. */
+    /* Check custom playback, acceptance and motor-disabled replies. */
     const uint8_t custom[] = {0x34, 3, 0, 100, 170, 30, 3, 70};
     const uint8_t request[] = {
         4, 1, 6, 3, 2, 8, 3, 0x34, 3, 10, 100, 170, 30, 3, 70, 0xa0, 0xe4, 0xc3, 0x4f, 0,
