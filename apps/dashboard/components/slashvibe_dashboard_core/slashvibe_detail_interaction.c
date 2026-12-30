@@ -147,6 +147,29 @@ static int32_t selected_option_scroll_y(const sv_detail_interaction_t *state)
                         state->document_scroll_max);
 }
 
+static void focus_first_option(sv_detail_interaction_t *state)
+{
+    state->waiting_focus = SV_DETAIL_WAITING_OPTIONS;
+    state->selected_option_index = 0U;
+    state->first_focus_waiting_id = 0U;
+}
+
+/* A new question focuses its first option once the whole row is visible. A row
+ * that cannot fit takes the focus where a move down would give it. */
+static void focus_visible_first_option(sv_detail_interaction_t *state)
+{
+    const int32_t entry_y = waiting_options_entry_y(state);
+    if(state->first_focus_waiting_id == 0U || entry_y < 0 ||
+       state->first_focus_waiting_id != state->document_waiting_id ||
+       state->page != SV_DETAIL_PAGE_MAIN) {
+        return;
+    }
+    const int32_t visible_y = state->document_waiting_first_visible_y;
+    if(state->document_scroll_y >= (visible_y < entry_y ? visible_y : entry_y)) {
+        focus_first_option(state);
+    }
+}
+
 static sv_detail_interaction_result_t document_move(
     sv_detail_interaction_t *state,
     int32_t delta_y,
@@ -252,6 +275,10 @@ void sv_detail_interaction_apply_bounds(
     if(state->document_waiting_options.count > SV_DETAIL_MAX_WAITING_ROWS) {
         state->document_waiting_options.count = SV_DETAIL_MAX_WAITING_ROWS;
     }
+    state->document_waiting_id = bounds->document_waiting_id;
+    state->document_waiting_first_visible_y =
+        bounds->document_waiting_first_visible_y > 0 ?
+            bounds->document_waiting_first_visible_y : 0;
     state->document_has_history = bounds->document_has_history;
     state->document_has_context = bounds->document_has_context;
     state->document_has_voice = bounds->document_has_voice;
@@ -273,6 +300,14 @@ void sv_detail_interaction_apply_bounds(
                                            state->history_scroll_max);
     state->context_scroll_y = clamp_scroll(state->context_scroll_y,
                                            state->context_scroll_max);
+    focus_visible_first_option(state);
+}
+
+bool sv_detail_interaction_awaits_question_bounds(
+    const sv_detail_interaction_t *state)
+{
+    return state != NULL && state->first_focus_waiting_id != 0U &&
+           state->first_focus_waiting_id != state->document_waiting_id;
 }
 
 void sv_detail_interaction_set_main_scroll(sv_detail_interaction_t *state,
@@ -385,8 +420,7 @@ static sv_detail_interaction_result_t handle_down(sv_detail_interaction_t *state
            waiting_options_entry_y(state) >= 0 &&
            state->document_scroll_y >= waiting_options_entry_y(state)) {
             if(state->option_count > 0U) {
-                state->waiting_focus = SV_DETAIL_WAITING_OPTIONS;
-                state->selected_option_index = 0U;
+                focus_first_option(state);
                 return result(true);
             }
         }
@@ -417,10 +451,10 @@ static sv_detail_interaction_result_t handle_down(sv_detail_interaction_t *state
            waiting_options_entry_y(state) >= 0 &&
            state->document_scroll_y >= waiting_options_entry_y(state) &&
            state->option_count > 0U) {
-            state->waiting_focus = SV_DETAIL_WAITING_OPTIONS;
-            state->selected_option_index = 0U;
+            focus_first_option(state);
             moved.changed = true;
         }
+        focus_visible_first_option(state);
         return moved;
     }
     if(state->page == SV_DETAIL_PAGE_CONTEXT) {
@@ -456,8 +490,7 @@ static sv_detail_interaction_result_t handle_down(sv_detail_interaction_t *state
                     state->main_scroll_y + SV_DETAIL_SCROLL_STEP,
                     state->question_scroll_max);
             } else if(state->option_count > 0) {
-                state->waiting_focus = SV_DETAIL_WAITING_OPTIONS;
-                state->selected_option_index = 0;
+                focus_first_option(state);
             }
             return result(true);
         }
@@ -528,7 +561,9 @@ sv_detail_interaction_result_t sv_detail_interaction_scroll(
             }
             if(state->page == SV_DETAIL_PAGE_HISTORY) return result(false);
         }
-        return document_move(state, delta_y, false);
+        const sv_detail_interaction_result_t moved = document_move(state, delta_y, false);
+        focus_visible_first_option(state);
+        return moved;
     }
 
     int32_t *position = scroll_position(state);

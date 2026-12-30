@@ -71,6 +71,7 @@ static void hide_detail_waiting_options(sv_dashboard_lvgl_detail_page_t *page)
     page->waiting_selected_option_index = UINT8_MAX;
     page->waiting_selected_option_id = 0U;
     page->waiting_options_start = 0;
+    page->waiting_first_option_bottom = 0;
     page->waiting_options = (sv_detail_waiting_option_layout_t){0};
     for(uint8_t index = 0U;
         index < SV_HOST_MAX_WAITING_ROWS;
@@ -370,6 +371,7 @@ static void render_detail_waiting_layout(
         layout->offsets[index] = next_y - first_y;
         int32_t overflow = height - (page->viewport_height - focus_y);
         layout->read_tail[index] = overflow > 0 ? overflow : 0;
+        if(index == 0U) page->waiting_first_option_bottom = next_y + height;
         next_y += height + gap;
 
         bool selected = interaction && interaction->waiting_focus == SV_DETAIL_WAITING_OPTIONS &&

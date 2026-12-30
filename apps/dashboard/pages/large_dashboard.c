@@ -742,6 +742,20 @@ static void check_waiting_results(uint32_t now_ms)
     (void)present_and_execute();
 }
 
+/* A question transition renders the new question on an animation tick, with no
+ * new snapshot. Its first option can take the focus only after that frame. */
+static void sync_question_bounds(void)
+{
+    sv_detail_interaction_bounds_t bounds = {0};
+    if(s_state->page != SV_DASHBOARD_CORE_PAGE_DETAIL ||
+       !sv_detail_interaction_awaits_question_bounds(&s_state->detail_interaction) ||
+       !sv_dashboard_ui_executor_get_detail_bounds(&s_ui_executor, &s_dashboard, &bounds)) {
+        return;
+    }
+    const sv_dashboard_action_t sync = sv_dashboard_action_detail_bounds_changed(bounds);
+    (void)apply_action(&sync);
+}
+
 /* 0x2B host platform: name Windows when the host reports it, else Mac. */
 static void sync_host_platform(void)
 {
@@ -791,6 +805,7 @@ void large_dashboard_tick(uint32_t now_ms)
 {
     sync_other_dictation();
     if(s_core_ready) sync_host_platform();
+    if(s_core_ready) sync_question_bounds();
     uint32_t failed;
     bool missing_round, unconfirmed;
     if(s_core_ready && slashvibe_hostlink_take_selection_failure(&failed, &missing_round, &unconfirmed)) {
