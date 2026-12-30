@@ -63,6 +63,10 @@ void large_dashboard_focus_set(uint8_t index);
 uint8_t large_dashboard_get_focus(void);
 uint8_t large_dashboard_get_count(void);
 const sv_host_task_t *large_dashboard_get_task(uint8_t index);
+/* UI task only. The workspace is valid until the next Dashboard call. */
+const sv_app_workspace_t *large_dashboard_get_workspace(void);
+/* UI task only. Uses the same orientation as Dashboard navigation. */
+uint32_t large_dashboard_map_joystick_key(uint32_t physical_key);
 void large_dashboard_open_detail(void);
 void large_dashboard_scroll_by(int32_t delta_y);
 void large_dashboard_scroll_to_top(void);
@@ -77,6 +81,11 @@ bool large_dashboard_handle_key(uint32_t key);
 bool large_dashboard_handle_send(void);
 /* UI task only. Emits a bounded skip intent for a capable Waiting request. */
 bool large_dashboard_handle_skip(void);
+/* UI task only. KEY4 ends an open Mac session through RETURN and keeps the same Detail; the
+ * application then opens the plugin switcher when the host listed plugins. Returns true when
+ * a session ended and the update was presented, false when no Mac session was open or
+ * presenting failed. */
+bool large_dashboard_handle_source_switch(void);
 bool large_dashboard_start_joystick_hold(uint32_t physical_key);
 bool large_dashboard_start_joystick_hold_at(uint32_t physical_key, uint32_t sample_ms, bool has_time);
 void large_dashboard_stop_joystick_hold(void);

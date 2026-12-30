@@ -118,6 +118,7 @@ typedef struct {
     sv_dashboard_scroll_intent_t scroll_intent;
     int32_t scroll_delta;
     uint32_t scroll_intent_sequence;
+    sv_app_host_platform_t host_platform;
     uint32_t revision;
 } sv_dashboard_state_t;
 
@@ -145,6 +146,9 @@ uint8_t sv_dashboard_state_task_index(const sv_dashboard_state_t *state,
                                       uint64_t task_id);
 uint8_t sv_dashboard_state_focus_index(const sv_dashboard_state_t *state);
 uint8_t sv_dashboard_state_detail_index(const sv_dashboard_state_t *state);
+/* Returns true when the platform changed; the caller publishes a revision. */
+bool sv_dashboard_state_set_host_platform(sv_dashboard_state_t *state,
+                                          sv_app_host_platform_t platform);
 const sv_host_task_t *sv_dashboard_state_focused_task(
     const sv_dashboard_state_t *state);
 

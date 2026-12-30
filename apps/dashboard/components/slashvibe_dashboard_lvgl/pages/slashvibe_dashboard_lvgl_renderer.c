@@ -883,6 +883,10 @@ void sv_dashboard_lvgl_render(sv_dashboard_lvgl_t *renderer,
     bool leaving_detail_for_list =
         renderer->page == SV_DASHBOARD_CORE_PAGE_DETAIL &&
         page == SV_DASHBOARD_CORE_PAGE_LIST;
+    if(leaving_detail_for_list) {
+        /* The overlay is outside the groups that fade out before deactivation. */
+        sv_dashboard_lvgl_detail_page_reset_host_focus(&renderer->detail);
+    }
     /* For shared page animations, transition_root should not be used. The details that have not yet been dismissed must also be preserved during host refresh. */
     bool detail_transition_visible = page_transition_active(renderer) &&
         (renderer->transition_root == renderer->detail_cover ||
@@ -1069,16 +1073,16 @@ bool sv_dashboard_lvgl_detail_input_blocked(
     const sv_dashboard_lvgl_t *renderer)
 {
     if(renderer == NULL || !renderer->initialized) return false;
-    /* The List/Detail transition is only responsible for presentation; the semantic page has already been switched, and the navigation can continue to be entered.
-     * The content identity switching and host handoff still protect the details, and it is not allowed to accidentally switch to the old screen. */
+    /* The List/Detail transition only animates; the semantic page has already switched, so
+     * navigation input continues. A Detail content identity switch still blocks input so it
+     * cannot land on the previous content. */
     if(renderer->page == SV_DASHBOARD_CORE_PAGE_LIST) return false;
     if(renderer->page != SV_DASHBOARD_CORE_PAGE_DETAIL)
         return page_transition_active(renderer);
     return renderer->detail.waiting_content_phase !=
                SV_DASHBOARD_WAITING_CONTENT_STABLE ||
            renderer->detail.content_phase !=
-               SV_DASHBOARD_DETAIL_CONTENT_STABLE ||
-           renderer->detail.handoff_pending || renderer->detail.handoff_active;
+               SV_DASHBOARD_DETAIL_CONTENT_STABLE;
 }
 
 int32_t sv_dashboard_lvgl_list_scroll_y(
@@ -1107,13 +1111,6 @@ bool sv_dashboard_lvgl_take_detail_history_rebase(
     return renderer != NULL && renderer->initialized &&
            sv_dashboard_lvgl_detail_page_take_history_rebase(
                &renderer->detail, out_delta_y);
-}
-
-void sv_dashboard_lvgl_play_host_handoff(sv_dashboard_lvgl_t *renderer)
-{
-    if(renderer == NULL || !renderer->initialized ||
-       renderer->page != SV_DASHBOARD_CORE_PAGE_DETAIL) return;
-    sv_dashboard_lvgl_detail_page_play_host_handoff(&renderer->detail);
 }
 
 static sv_dashboard_lvgl_rect_t inspect_detail_rect(

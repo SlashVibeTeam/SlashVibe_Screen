@@ -65,6 +65,7 @@ bool sv_dashboard_core_present(const sv_dashboard_state_t *state,
     render_state->scroll_intent = state->scroll_intent;
     render_state->scroll_delta = state->scroll_delta;
     render_state->scroll_intent_sequence = state->scroll_intent_sequence;
+    render_state->host_platform = state->host_platform;
     render_state->revision = state->revision;
     if(!render_state->has_tasks) {
         if(render_state->page == SV_DASHBOARD_CORE_PAGE_DETAIL) {

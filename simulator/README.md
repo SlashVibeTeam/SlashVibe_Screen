@@ -72,6 +72,9 @@ sh tools/simulator/run_markdown_demo.sh
 | Mission Board | Up/Down moves focus. Right opens Detail. |
 | Detail | Short Up/Down presses navigate sections. Holding for more than 250 ms scrolls continuously until release. Left or Escape returns. |
 | Waiting Detail | Use Up/Down to focus a row. Enter confirms a single choice, toggles a multiple-choice answer, or activates Done or Back. Press `X` to skip when permitted. Right requests a Mac session when available. |
+| Mac session | After Right, the Simulator confirms the takeover after 250 ms and shows the Host focus hint. Up/Down move the focus frame on the Screen only; the frame slides while a key is held, and past the top Up scrolls the outline. Left returns to the same Detail. `K` (KEY4), `C` (question changed or answered on the Mac), and `N` (disconnect) also end the session; `K` then opens the plugin switcher. |
+| Plugin switcher | Press `K` or `4` (KEY4) to open the row on the current page. Press again for the 5 × 3 overview and a third time to close. In either view, arrows move focus, Return (KEY2) confirms the highlighted card and `3` (KEY3) cancels. Streaming starts after a simulated 120 ms round trip. KEY4 over a stream reopens on its card. `O` cycles through no catalog, one, four (default), eight and twenty plugins. Lyrics cannot start. Meeting, Music Player, Pomodoro and To-do have preview frames. |
+| `W` | Simulate a host that reports Windows (`2B`), or switch back to Mac. Screen copy that names the computer follows it. |
 | `S` | Open Diagnostics. Left, Right, or Escape returns to Mission Board. |
 | `P` and `.` | Pause or resume the simulation clock. While paused, step forward 30 ms with `.`. |
 | `R` | Reset the fixture or restart the automatic motion demo. |
@@ -111,6 +114,12 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
   --capture-waiting-flow-dir /tmp/slashvibe-waiting-flow
 sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
   --capture-token-roll-dir /tmp/slashvibe-token-roll
+sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
+  --capture-host-focus-dir /tmp/slashvibe-host-focus
+sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
+  --capture-copy-dir /tmp/slashvibe-copy
+sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator \
+  --capture-plugin-switcher-dir /tmp/slashvibe-plugin-switcher
 sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --motion-demo
 ```
 
@@ -124,6 +133,51 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   It also injects a Mac completion snapshot and verifies that local answers
   pause while the draft stays intact. Add `--reduced-motion` to check
   the same flow without animation.
+- The Host focus capture (`--capture-host-focus-dir PATH`) checks the
+  Host focus hint: nothing changes before the Mac confirms, the enter order
+  and 360 ms timing, the 120x72 frame at the right edge, frame movement without
+  local scrolling, the outline scrolling once the frame is at the top,
+  recording that keeps the session, the 260 ms exit for Left, KEY4, answered
+  on the Mac, and disconnect, the frame color for Waiting, Working, Ready, and
+  Idle with the status word keeping its color outside Waiting, and Left
+  returning to the same Detail. A direct exit to Agent Monitor or loss of the
+  workspace clears the hint and restores Waiting styles on the first frame.
+  It prints one `HOST_FOCUS` line per check. The outline is a static demo
+  fixture and does not reflect the Mac window.
+- The plugin switcher capture (`--capture-plugin-switcher-dir PATH`)
+  checks the 12/15 plugin switcher with the simulated host: KEY4 without a
+  catalog keeps the old route; the row opens on the current page with the
+  focused card centred; the row slides (200 ms) and wraps from three cards;
+  the Can't start label; the 280 ms morph into the overview with focus kept;
+  overview edges; KEY4 in the overview and KEY3 in the row back to the page it
+  opened on;
+  KEY2 into a plugin with the hold until the stream; KEY4 over a plugin;
+  the Can't start page; KEY2 on Agent Monitor to the session list; KEY4
+  during Mac control; one plugin; twenty plugins with the scrollbar and the
+  one-row scroll; the 1500 ms stream wait; a page whose plugin leaves; and a
+  withdrawn catalog. It also tests Return in both views, KEY4 during the
+  stream wait, thumbnail reuse after a rebind, long names, the recording beam
+  and firmware input routing with rotated and mirrored joystick settings.
+  It prints one `PLUGIN_SWITCHER` line per check. Add
+  `--reduced-motion` for the same flow without motion. The simulated host
+  streams the real device screens of Meeting, Music Player, Pomodoro and
+  To-do ([plugin previews](assets/plugin_previews/README.md)) and builds each
+  thumbnail as the Mac does: the left 480 x 480 of the frame, scaled to
+  224 x 224. The card shows that whole thumbnail scaled to 220 px in the row
+  and 108 px in the overview. Other plugins have no frame yet and show their
+  names. The Agent Monitor card shows a fixed drawing of the session list, with
+  bars in place of titles; the top bar shows the session counts by state. The
+  capture renames two sessions to Chinese titles and
+  lists a plugin with a Chinese name, and checks that the list and label
+  fonts, which fall back to the CJK font as on a device, have every glyph. Every card keeps a 2 px gray outline so it stands out from a black
+  screen; the focus ring takes its place on the focused card, and a card
+  that cannot start is drawn at 40 %.
+- The copy capture (`--capture-copy-dir PATH`) checks platform-neutral
+  Screen copy: the disconnected List text and both Detail placeholders,
+  neither of which names the Mac. For Mac and Windows it then checks
+  `Right to open on …`, `Completing on …`, `Check on …` and the
+  `Open on …` title, that each fits its label on one line, and that the
+  Host focus hint keeps the app name.
 - The token capture records API, 5H, and 7D at 0, 85, 170, 190, 210, and
   230 ms. It exercises four changing slots, up to eight glyph nodes,
   serialized metric updates, and final values.

@@ -498,10 +498,45 @@ static void test_close_backoff(void)
            CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL ? 7 : 6);
 }
 
+static slashvibe_tx_usb_dock_state_t dock_after(connection_timers_t *timers, unsigned ms)
+{
+    for (unsigned i = 0; i < ms; i += TX_USB_WORKER_PERIOD_MS) {
+        s_ms += TX_USB_WORKER_PERIOD_MS;
+        (void)service_connection(timers);
+    }
+    slashvibe_tx_usb_dock_t dock;
+    slashvibe_tx_usb_runtime_get_dock(&dock);
+    return dock.state;
+}
+
+/* The worker must keep judging the dock before maintenance activates the TX link. */
+static void test_dock(void)
+{
+    connection_timers_t timers = {0};
+    assert(slashvibe_tx_usb_runtime_prepare() == ESP_OK);
+    assert(dock_after(&timers, 100) == SLASHVIBE_TX_USB_DOCK_UNKNOWN);
+    assert(dock_after(&timers, 2000) == SLASHVIBE_TX_USB_DOCK_UNDOCKED);
+    s_host_devices = 1;
+    assert(dock_after(&timers, 500) == SLASHVIBE_TX_USB_DOCK_DOCKED);
+    s_powered = false;
+    assert(dock_after(&timers, 100) == SLASHVIBE_TX_USB_DOCK_UNKNOWN);
+    s_powered = true;
+    assert(dock_after(&timers, 500) == SLASHVIBE_TX_USB_DOCK_DOCKED);
+    s_host_devices = 0;
+    assert(dock_after(&timers, 500) == SLASHVIBE_TX_USB_DOCK_UNDOCKED);
+    assert(!s_opens);
+    printf("PASS V%d dock state from the idle USB worker\n",
+           CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL ? 7 : 6);
+}
+
 int main(int argc, char **argv)
 {
     s_platform.other_maintenance_active = idle;
     s_platform.write_formatted = log_line;
+    if (argc == 2 && !strcmp(argv[1], "--dock")) {
+        test_dock();
+        return 0;
+    }
     assert(slashvibe_tx_usb_runtime_init() == ESP_OK);
     if (argc == 2 && !strcmp(argv[1], "--backoff")) {
         test_close_backoff();

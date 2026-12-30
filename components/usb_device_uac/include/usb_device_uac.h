@@ -65,6 +65,10 @@ uac_spk_transfer_stats_t uac_device_spk_transfer_stats(void);
 uac_mic_transfer_stats_t uac_device_mic_transfer_stats(void);
 void uac_device_mic_reset(void);
 void uac_device_mic_suspend(bool suspended);
+/* SV Mic master mute (UAC2 Feature Unit, set by the host through CoreAudio).
+ * While muted the stream keeps running and carries all-zero PCM. */
+void uac_device_mic_set_mute(bool muted);
+bool uac_device_mic_muted(void);
 bool uac_device_mic_active(void);
 void uac_device_spk_reset(void);
 void uac_device_spk_suspend(bool suspended);

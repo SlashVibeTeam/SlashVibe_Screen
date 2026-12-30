@@ -60,13 +60,13 @@ esp_err_t slashvibe_hostlink_command_handle(const char *arg,
                  " mic_zero_samples=%" PRIu32 " mic_short_reads=%" PRIu32
                  " spk_failed=%" PRIu32 " spk_empty=%" PRIu32
                  " spk_rearm_failed=%" PRIu32 " spk_overwritten_frames=%" PRIu32
-                 " spk_expand=%" PRIu32 " spk_shrink=%" PRIu32,
+                 " spk_expand=%" PRIu32 " spk_shrink=%" PRIu32 " mic_muted=%u",
                  (unsigned)audio.streaming, audio.frames, audio.underflows, audio.discontinuities,
                  audio.mic_queued_empty, audio.mic_rejected, audio.mic_complete_empty,
                  audio.mic_failed, audio.mic_data_packets, audio.i2s_rx_queue_overflows,
                  audio.mic_zero_samples, audio.mic_short_reads, audio.spk_failed, audio.spk_empty,
                  audio.spk_rearm_failed, audio.spk_overwritten_frames,
-                 audio.spk_expand, audio.spk_shrink);
+                 audio.spk_expand, audio.spk_shrink, (unsigned)audio.mic_muted);
         if (length < 0 || (size_t)length >= sizeof(line)) {
             io->emit("SVDBG:HOSTLINK AUDIO_DIAGNOSTICS unavailable", user_ctx);
             return ESP_ERR_INVALID_SIZE;

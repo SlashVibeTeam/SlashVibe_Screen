@@ -1,6 +1,7 @@
 #include "hostlink/ctl1_queries.h"
 #include "hostlink/ctl1_settings.h"
 #include "hostlink/ctl1_mic.h"
+#include "ctl1_dock.h"
 #include "hostlink/ctl1_worker.h"
 #include "ctl1_tx_commands.h"
 #include "ctl1_imu_events.h"
@@ -192,6 +193,10 @@ static const sv_ctl1_method_t methods[] = {
 #if SV_CTL1_TX_CONTROL_ENABLED
     TX_REQUEST("status.battery.refresh", tx_battery_refresh),
 #endif
+#endif
+    {"TX", SV_CTL1_TX_DOCK_EVENT, NULL, 0},
+    {"TX", SV_CTL1_TX_DOCK_READ, sv_ctl1_tx_dock, 0},
+#if CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE && CONFIG_SLASHVIBE_MIC_AC710_COMPAT
 #if CONFIG_SLASHVIBE_TX_HALL
     {"TX", "status.hall.read", sv_ctl1_tx_hall, 0},
 #endif

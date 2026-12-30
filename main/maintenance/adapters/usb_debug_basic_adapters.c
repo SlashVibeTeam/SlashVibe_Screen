@@ -86,6 +86,7 @@ static bool read_uac(sv_uac_diagnostics_t *out)
     out->mic_complete_empty = mic.complete_empty;
     out->mic_failed = mic.failed;
     out->mic_data_packets = mic.data_packets;
+    out->mic_muted = uac_device_mic_muted();
     out->mic_short_reads = mic.short_reads;
     const uac_spk_transfer_stats_t spk = uac_device_spk_transfer_stats();
     out->spk_failed = spk.failed;

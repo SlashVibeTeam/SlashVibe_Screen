@@ -8,6 +8,8 @@ set(SV_HOSTLINK_RUNTIME_SOURCES
     src/maintenance/endpoints/usb_ota_binary_adapter.c
     src/session/slashvibe_hostlink.c
     src/session/interaction_queue.c
+    src/session/plugin_store.c
+    src/session/plugin_switcher_frame.c
     src/session/slashvibe_hostlink_freshness.c
     src/input/input_report.c
     src/input/slashvibe_hostlink_interaction_action.c
@@ -20,6 +22,7 @@ set(SV_HOSTLINK_RUNTIME_SOURCES
     src/transport/usb_cdc_dispatcher.c
     src/control/runtime/ctl1_cdc.c
     src/control/runtime/ctl1_capture.c
+    src/control/runtime/ctl1_dock.c
     src/control/runtime/ctl1_mic.c
     src/control/runtime/ctl1_streaming_session.c
     src/control/runtime/ctl1_tx_commands.c

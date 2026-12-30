@@ -30,7 +30,8 @@ def main():
                 f"-DCONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL={int(board == 7)}",
                 f"-DCONFIG_SLASHVIBE_TX_HALL={int(board == 6)}",
                 f"-DCONFIG_SLASHVIBE_TX_USB_SHIPPING={int(board == 6)}",
-                f"-I{out}", f"-I{BSP / 'include'}", f"-I{BSP / 'src/mic_tx_usb'}",
+                f"-I{out}", f"-I{BSP / 'include'}", f"-I{BSP / 'private'}",
+                f"-I{BSP / 'src/mic_tx_usb'}",
                 f"-I{TX / 'include'}", f"-I{WIRE / 'include'}",
                 f"-I{BSP.parents[1] / 'tests/host/dashboard_commands/stubs'}",
                 HERE / "tx_usb_worker_test.c", TX / "slashvibe_tx_usb_session.c",
@@ -39,6 +40,7 @@ def main():
             subprocess.run([binary], cwd=out, check=True, timeout=10)
             subprocess.run([binary, "--backoff"], cwd=out, check=True, timeout=10)
             subprocess.run([binary, "--control"], cwd=out, check=True, timeout=10)
+            subprocess.run([binary, "--dock"], cwd=out, check=True, timeout=10)
 
 
 if __name__ == "__main__":

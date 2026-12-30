@@ -42,6 +42,7 @@ typedef struct {
     sv_dashboard_scroll_intent_t scroll_intent;
     int32_t scroll_delta;
     uint32_t scroll_intent_sequence;
+    sv_app_host_platform_t host_platform;
     uint32_t revision;
 } sv_dashboard_render_state_t;
 

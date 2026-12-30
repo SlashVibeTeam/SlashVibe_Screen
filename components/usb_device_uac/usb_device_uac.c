@@ -33,6 +33,19 @@ static atomic_uint mic_failed;
 static atomic_uint mic_data_packets;
 static atomic_uint s_mic_short_reads;
 static atomic_bool s_mic_fifo_reset;
+/* Host-set SV Mic master mute. Cleared on boot and on every attach/detach;
+ * an interface close keeps it so a reopening app stays muted. */
+static atomic_bool mic_muted;
+
+void uac_device_mic_set_mute(bool muted)
+{
+    atomic_store_explicit(&mic_muted, muted, memory_order_relaxed);
+}
+
+bool uac_device_mic_muted(void)
+{
+    return atomic_load_explicit(&mic_muted, memory_order_relaxed);
+}
 
 /* Only the IN completion path can discard queued PCM without racing its reader. */
 bool sv_uac_mic_take_fifo_reset(void)
@@ -512,6 +525,30 @@ void tud_audio_feedback_params_cb(uint8_t func_id, uint8_t alt_itf, audio_feedba
 
 #endif
 
+#if MIC_CHANNEL_NUM
+/* Only master (channel 0) mute is declared; everything else stalls. */
+static bool mic_feature_unit_get_request(uint8_t rhport, audio_control_request_t const *request)
+{
+    TU_VERIFY(request->bChannelNumber == 0 && request->bControlSelector == AUDIO_FU_CTRL_MUTE &&
+              request->bRequest == AUDIO_CS_REQ_CUR);
+    audio_control_cur_1_t mute = {.bCur = uac_device_mic_muted() ? 1 : 0};
+    return tud_audio_buffer_and_schedule_control_xfer(rhport,
+                                                      (tusb_control_request_t const *)request,
+                                                      &mute, sizeof(mute));
+}
+
+static bool mic_feature_unit_set_request(audio_control_request_t const *request, uint8_t const *buf)
+{
+    TU_VERIFY(request->bChannelNumber == 0 && request->bControlSelector == AUDIO_FU_CTRL_MUTE &&
+              request->bRequest == AUDIO_CS_REQ_CUR);
+    TU_VERIFY(tu_le16toh(request->wLength) == sizeof(audio_control_cur_1_t));
+    uac_device_mic_set_mute(((audio_control_cur_1_t const *)buf)->bCur != 0);
+    ESP_LOGI(TAG, "SV Mic mute %d", uac_device_mic_muted());
+    return true;
+}
+#endif
+
+#if SPEAK_CHANNEL_NUM
 // Helper for feature unit get requests
 static bool tud_audio_feature_unit_get_request(uint8_t rhport, audio_control_request_t const *request)
 {
@@ -592,6 +629,7 @@ static bool tud_audio_feature_unit_set_request(uint8_t rhport, audio_control_req
         return false;
     }
 }
+#endif
 
 //--------------------------------------------------------------------+
 // Application Callback API Implementations
@@ -606,12 +644,19 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
     if (rate_hz) {
         return tud_audio_clock_get_request(rhport, request, rate_hz);
     }
+#if SPEAK_CHANNEL_NUM
     if (request->bEntityID == UAC2_ENTITY_SPK_FEATURE_UNIT) {
         return tud_audio_feature_unit_get_request(rhport, request);
-    } else {
-        TU_LOG1("Get request not handled, entity = %d, selector = %d, request = %d\r\n",
-                request->bEntityID, request->bControlSelector, request->bRequest);
     }
+#endif
+#if MIC_CHANNEL_NUM
+    if (request->bEntityID == UAC2_ENTITY_MIC_FEATURE_TERMINAL) {
+        return mic_feature_unit_get_request(rhport, request);
+    }
+#endif
+    TU_LOG1("Get request not handled, entity = %d, selector = %d, request = %d\r\n",
+            request->bEntityID, request->bControlSelector, request->bRequest);
+
     return false;
 }
 
@@ -621,9 +666,16 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
     (void)rhport;
     audio_control_request_t const *request = (audio_control_request_t const *)p_request;
 
+#if SPEAK_CHANNEL_NUM
     if (request->bEntityID == UAC2_ENTITY_SPK_FEATURE_UNIT) {
         return tud_audio_feature_unit_set_request(rhport, request, buf);
     }
+#endif
+#if MIC_CHANNEL_NUM
+    if (request->bEntityID == UAC2_ENTITY_MIC_FEATURE_TERMINAL) {
+        return mic_feature_unit_set_request(request, buf);
+    }
+#endif
     const uint32_t rate_hz = clock_sample_rate(request->bEntityID);
     if (rate_hz) {
         return tud_audio_clock_set_request(request, buf, rate_hz);
@@ -985,6 +1037,8 @@ static void usb_mic_task(void *pvParam)
             s_uac_device->user_cfg.input_cb(s_uac_device->mic_buf_write, wanted, &bytes,
                                              s_uac_device->user_cfg.cb_ctx) == ESP_OK &&
             bytes > 0 && bytes <= wanted) {
+            /* Muted: keep the stream and its pacing, send silence. */
+            if (uac_device_mic_muted()) memset(s_uac_device->mic_buf_write, 0, bytes);
 #if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
             _Static_assert(UAC_MIC_SAMPLE_RATE == 32000 && MIC_INTERVAL_MS == 10 &&
                            CFG_TUD_AUDIO_FUNC_1_FORMAT_1_FRAME_SZ_TX == 2, "V7 mic format");

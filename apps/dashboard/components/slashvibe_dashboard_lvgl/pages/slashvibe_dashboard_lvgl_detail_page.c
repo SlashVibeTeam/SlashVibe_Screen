@@ -652,14 +652,18 @@ bool sv_dashboard_lvgl_detail_page_create(
            &page->scrollbar, page->root, SV_DASHBOARD_LVGL_DETAIL_SCROLLBAR_X,
            SV_DASHBOARD_LVGL_DETAIL_SCROLLBAR_Y,
            SV_DASHBOARD_LVGL_DETAIL_SCROLLBAR_H)) return false;
-    page->handoff_overlay = create_label(page->root, config->title,
-                                         SV_DASHBOARD_LVGL_COLOR_SELECTION);
-    if(page->handoff_overlay == NULL) return false;
-    lv_label_set_text(page->handoff_overlay, "OPENING ON MAC");
-    lv_obj_set_style_text_align(page->handoff_overlay, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_size(page->handoff_overlay, 420, 52);
-    lv_obj_center(page->handoff_overlay);
-    lv_obj_add_flag(page->handoff_overlay, LV_OBJ_FLAG_HIDDEN);
+    page->host_scrim = plain_object(page->root);
+    if(page->host_scrim == NULL) return false;
+    lv_obj_set_pos(page->host_scrim, 0, SV_DASHBOARD_LVGL_HEADER_H +
+                   SV_DASHBOARD_LVGL_DETAIL_WAITING_HEADER_H);
+    lv_obj_set_size(page->host_scrim, SV_DASHBOARD_LVGL_HOST_FOCUS_MASK_X,
+                    SV_DASHBOARD_LVGL_SCREEN_H - SV_DASHBOARD_LVGL_HEADER_H -
+                    SV_DASHBOARD_LVGL_DETAIL_WAITING_HEADER_H);
+    lv_obj_set_style_bg_color(page->host_scrim, lv_color_hex(SV_DASHBOARD_LVGL_COLOR_SCREEN), 0);
+    lv_obj_add_flag(page->host_scrim, LV_OBJ_FLAG_HIDDEN);
+    if(!sv_dashboard_lvgl_host_focus_create(
+           &page->host_focus, page->root, config->selection_glow,
+           config->reduced_motion)) return false;
     lv_obj_add_flag(page->root, LV_OBJ_FLAG_HIDDEN);
     sv_dashboard_lvgl_status_glow_configure_breathing(
         &page->header_marker, config->breathing, 0U, config->reduced_motion);
@@ -1028,6 +1032,9 @@ static void set_detail_section_labels(
                        "Thinking for %um",
                        task->elapsed_seconds / 60U);
     }
+    if(page->host_session_active) {
+        sv_dashboard_lvgl_detail_main_format_host_hint(task, meta, sizeof(meta));
+    }
     if(meta[0] == '\0') {
         (void)snprintf(meta,
                        sizeof(meta),
@@ -1375,36 +1382,75 @@ static bool update_waiting_content_transition(
     return true;
 }
 
-static void step_handoff(sv_dashboard_lvgl_detail_page_t *page,
-                         uint32_t now_ms)
+static void sync_scrollbar_with_host_focus(sv_dashboard_lvgl_detail_page_t *page)
 {
-    if(page->handoff_pending) {
-        page->handoff_pending = false;
-        page->handoff_active = true;
-        page->handoff_started_ms = now_ms;
-        lv_obj_set_style_opa(page->handoff_overlay, LV_OPA_COVER, 0);
-        lv_obj_clear_flag(page->handoff_overlay, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_move_foreground(page->handoff_overlay);
+    /* The focus frame grows out of the scrollbar and replaces it. */
+    const bool scrollbar_hidden = sv_dashboard_lvgl_host_focus_is_visible(&page->host_focus);
+    if(lv_obj_has_flag(page->scrollbar.root, LV_OBJ_FLAG_HIDDEN) != scrollbar_hidden) {
+        set_hidden(page->scrollbar.root, scrollbar_hidden);
     }
-    if(!page->handoff_active) return;
+}
 
-    uint32_t elapsed = now_ms - page->handoff_started_ms;
-    if(elapsed >= SV_DASHBOARD_MOTION_ERROR_HOLD_MS) {
-        page->handoff_active = false;
-        lv_obj_add_flag(page->handoff_overlay, LV_OBJ_FLAG_HIDDEN);
+void sv_dashboard_lvgl_detail_page_reset_host_focus(sv_dashboard_lvgl_detail_page_t *page)
+{
+    if(page == NULL) {
         return;
     }
-    if(page->config.reduced_motion) return;
-    uint16_t linear = (uint16_t)(
-        ((uint64_t)elapsed * 65535U) /
-        SV_DASHBOARD_MOTION_ERROR_HOLD_MS);
-    uint16_t eased = sv_dashboard_motion_ease_q16(
-        SV_DASHBOARD_MOTION_EASE_OUT, linear);
-    lv_obj_set_style_opa(
-        page->handoff_overlay,
-        (lv_opa_t)sv_dashboard_motion_lerp(
-            LV_OPA_COVER, LV_OPA_TRANSP, eased),
-        0);
+    if(sv_dashboard_lvgl_host_focus_is_visible(&page->host_focus)) {
+        sv_dashboard_lvgl_host_focus_reset(&page->host_focus);
+    }
+    page->host_session_active = false;
+    if(page->scrollbar.root != NULL) {
+        sv_dashboard_lvgl_detail_main_apply_host_dim(page, 0U);
+        sync_scrollbar_with_host_focus(page);
+    }
+}
+
+_Static_assert((int)SV_DETAIL_HOST_FOCUS_TRAVEL_PX ==
+               (int)SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL,
+               "Host focus travel differs between the interaction and the widget");
+
+static void step_host_focus(sv_dashboard_lvgl_detail_page_t *page,
+                            uint32_t now_ms)
+{
+    if(!sv_dashboard_lvgl_host_focus_is_animating(&page->host_focus)) return;
+    (void)sv_dashboard_lvgl_host_focus_step(&page->host_focus, now_ms);
+    sv_dashboard_lvgl_detail_main_apply_host_dim(
+        page, sv_dashboard_lvgl_host_focus_dim_q16(&page->host_focus));
+    sync_scrollbar_with_host_focus(page);
+}
+
+static void sync_host_focus(sv_dashboard_lvgl_detail_page_t *page,
+                            const sv_host_task_t *task,
+                            const sv_detail_interaction_t *interaction,
+                            uint32_t now_ms)
+{
+    sv_dashboard_lvgl_host_focus_t *focus = &page->host_focus;
+    sv_dashboard_lvgl_host_focus_set_color(
+        focus, lv_color_hex(sv_dashboard_lvgl_host_focus_color_rgb(task->state)));
+    sv_dashboard_lvgl_host_focus_set_position(
+        focus, interaction->host_focus_y, interaction->host_focus_scroll);
+    if(interaction->host_session_active !=
+       sv_dashboard_lvgl_host_focus_is_active(focus)) {
+        lv_obj_update_layout(page->scrollbar.thumb);
+        lv_area_t thumb;
+        lv_obj_get_coords(page->scrollbar.thumb, &thumb);
+        lv_area_t root;
+        lv_obj_get_coords(page->root, &root);
+        const sv_dashboard_lvgl_host_focus_rect_t origin = {
+            .x = thumb.x1 - root.x1,
+            .y = thumb.y1 - root.y1,
+            .width = lv_area_get_width(&thumb),
+            .height = lv_area_get_height(&thumb),
+        };
+        sv_dashboard_lvgl_host_focus_set_active(
+            focus, interaction->host_session_active,
+            focus->phase == SV_DASHBOARD_LVGL_HOST_FOCUS_HIDDEN ? &origin : NULL,
+            now_ms);
+    }
+    sv_dashboard_lvgl_detail_main_apply_host_dim(
+        page, sv_dashboard_lvgl_host_focus_dim_q16(focus));
+    sync_scrollbar_with_host_focus(page);
 }
 
 static void step_detail_motion_controllers(
@@ -1427,10 +1473,10 @@ static void step_detail_motion_controllers(
 
     /* Each one-shot transaction owns one logical controller and one retained
      * animated root; periodic effects may only consume the remainder. */
-    step_handoff(page, now_ms);
+    step_host_focus(page, now_ms);
     const uint8_t one_shot_count = (uint8_t)(
         page->scroll_motion.active +
-        page->handoff_active +
+        sv_dashboard_lvgl_host_focus_is_animating(&page->host_focus) +
         (page->waiting_content_phase !=
              SV_DASHBOARD_WAITING_CONTENT_STABLE) +
         (page->content_phase != SV_DASHBOARD_DETAIL_CONTENT_STABLE));
@@ -1614,6 +1660,8 @@ void sv_dashboard_lvgl_detail_page_render(
         (page->content_phase == SV_DASHBOARD_DETAIL_CONTENT_STABLE ||
          page->content_phase == SV_DASHBOARD_DETAIL_CONTENT_FADE_IN ||
          page->content_transition_swapped);
+    page->host_session_active = state->detail_interaction.host_session_active;
+    page->host_platform = state->host_platform;
     if(render_main) {
         sv_dashboard_lvgl_detail_main_render(
             page, task, &state->detail_interaction);
@@ -1714,6 +1762,7 @@ void sv_dashboard_lvgl_detail_page_render(
     sv_dashboard_lvgl_detail_history_update_reading_marker(
         page,
         -visible_scroll);
+    sync_host_focus(page, task, &state->detail_interaction, now_ms);
 
     step_waiting_content_transition(page, now_ms);
     step_detail_motion_controllers(page, now_ms, motion_visible,
@@ -1822,21 +1871,13 @@ bool sv_dashboard_lvgl_detail_page_take_history_rebase(
     page->history_rebase_pending = false;
     return *out_delta_y != 0;
 }
-void sv_dashboard_lvgl_detail_page_play_host_handoff(
-    sv_dashboard_lvgl_detail_page_t *page)
-{
-    if(page == NULL || page->root == NULL ||
-       page->handoff_overlay == NULL) {
-        return;
-    }
-    page->handoff_pending = true;
-}
 
 
 void sv_dashboard_lvgl_detail_page_reset(
     sv_dashboard_lvgl_detail_page_t *page)
 {
     if(page == NULL) return;
+    sv_dashboard_lvgl_detail_page_reset_host_focus(page);
     sv_dashboard_lvgl_text_roll_stop(&page->header_title_roll, 0U);
     sv_dashboard_lvgl_detail_section_header_set_activity(
         &page->working_section_header, false, false, false, 0U);
@@ -1855,8 +1896,6 @@ void sv_dashboard_lvgl_detail_page_reset(
     page->waiting_content_generation = 0U;
     page->retained_section_header_y =
         SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_Y;
-    page->handoff_pending = false;
-    page->handoff_active = false;
     page->surface = SV_DASHBOARD_LVGL_DETAIL_SURFACE_MAIN;
     page->document_initialized = false;
     sv_dashboard_lvgl_voice_panel_set_hidden(&page->voice, true);
@@ -1867,9 +1906,6 @@ void sv_dashboard_lvgl_detail_page_reset(
     page->periodic_controller_count = 0U;
     page->animated_node_count = 0U;
     sv_dashboard_lvgl_detail_page_settle_transition(page, false);
-    if(page->handoff_overlay != NULL) {
-        lv_obj_add_flag(page->handoff_overlay, LV_OBJ_FLAG_HIDDEN);
-    }
 }
 
 void sv_dashboard_lvgl_detail_page_prepare_enter(
@@ -1985,6 +2021,7 @@ void sv_dashboard_lvgl_detail_page_deactivate(
     sv_dashboard_lvgl_detail_page_t *page)
 {
     if(page == NULL) return;
+    sv_dashboard_lvgl_detail_page_reset_host_focus(page);
     sv_dashboard_lvgl_text_roll_stop(&page->header_title_roll, 0U);
     sv_dashboard_lvgl_detail_page_settle_transition(page, false);
     settle_waiting_content_transition(page);
@@ -2025,7 +2062,10 @@ bool sv_dashboard_lvgl_detail_page_inspect(
     }
     memset(out_inspection, 0, sizeof(*out_inspection));
     out_inspection->surface = page->surface;
-    out_inspection->handoff_active = page->handoff_active;
+    out_inspection->host_focus_active =
+        sv_dashboard_lvgl_host_focus_is_active(&page->host_focus);
+    out_inspection->host_focus_animating =
+        sv_dashboard_lvgl_host_focus_is_animating(&page->host_focus);
     out_inspection->waiting_content_active =
         page->waiting_content_phase != SV_DASHBOARD_WAITING_CONTENT_STABLE;
     out_inspection->content_transition_active =
@@ -2128,14 +2168,15 @@ void sv_dashboard_lvgl_detail_page_stop_animations(
     if(page->track != NULL) lv_obj_set_y(page->track, page->scroll_y);
     settle_waiting_content_transition(page);
     settle_content_transition(page);
-    page->handoff_pending = false;
-    page->handoff_active = false;
+    sv_dashboard_lvgl_host_focus_settle(&page->host_focus);
+    if(page->scrollbar.root != NULL) {
+        sv_dashboard_lvgl_detail_main_apply_host_dim(
+            page, sv_dashboard_lvgl_host_focus_dim_q16(&page->host_focus));
+        sync_scrollbar_with_host_focus(page);
+    }
     page->logical_controller_count = 0U;
     page->periodic_controller_count = 0U;
     page->animated_node_count = 0U;
-    if(page->handoff_overlay != NULL) {
-        lv_obj_add_flag(page->handoff_overlay, LV_OBJ_FLAG_HIDDEN);
-    }
 }
 
 void sv_dashboard_lvgl_detail_page_deinit(

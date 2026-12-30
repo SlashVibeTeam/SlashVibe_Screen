@@ -9,8 +9,13 @@ const char *sv_app_connection_status_text(sv_app_connection_t connection)
         return "No agent cards";
     case SV_APP_CONNECTION_DISCONNECTED:
     default:
-        return "Waiting for Mac Host";
+        return "Open SlashVibe on your computer";
     }
+}
+
+const char *sv_app_host_platform_name(sv_app_host_platform_t platform)
+{
+    return platform == SV_APP_HOST_PLATFORM_WINDOWS ? "Windows" : "Mac";
 }
 
 const char *sv_app_provider_name(sv_host_provider_t provider)

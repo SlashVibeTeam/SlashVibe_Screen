@@ -1,0 +1,174 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "lvgl.h"
+#include "slashvibe_app_state.h"
+#include "slashvibe_plugin_switcher.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Plugin switcher view: the row, the 5 x 3 overview and the morph into
+ * it, drawn over the whole screen from a sv_plugin_switcher_t model.
+ *
+ * Every card face is a 224 x 224 RGB565 image. Agent Monitor shows a
+ * fixed drawing of the session list, with bars for the titles. A plugin shows the host's
+ * thumbnail, the left 480 x 480 of its frame scaled, or its name until one
+ * arrives. The view also shows the full-screen Can't start page for a
+ * plugin that cannot run. UI task only. */
+
+#define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE SLASHVIBE_HOSTLINK_PLUGIN_THUMBNAIL_SIDE
+/* Default timings; both wait for tuning on hardware. */
+#define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH_MS 280U
+#define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS 200U
+#define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FOCUS_COLOR 0x72FF47
+
+typedef enum {
+    SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HIDDEN = 0,
+    SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW,
+    SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_GRID,
+    SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH,
+    /* Closed but still on screen while the host starts a plugin stream. */
+    SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_HOLD,
+    /* Full-screen page for a plugin that cannot start. */
+    SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_PAGE,
+} sv_dashboard_lvgl_plugin_switcher_phase_t;
+
+typedef struct {
+    const lv_font_t *bar;
+    const lv_font_t *bar_strong;
+    const lv_font_t *label;
+    const lv_font_t *label_focus;
+    const lv_font_t *grid_label;
+    const lv_font_t *grid_label_focus;
+    const lv_font_t *face_name;
+    const lv_font_t *page_title;
+    const lv_font_t *page_caption;
+    bool reduced_motion;
+    /* Face pixel storage, 100 KiB per card. Firmware passes PSRAM. */
+    void *(*alloc_pixels)(size_t size);
+    void (*free_pixels)(void *pixels);
+} sv_dashboard_lvgl_plugin_switcher_config_t;
+
+/* Top bar: session counts on the left, controller battery and host clock on
+ * the right. Invalid values are left out. */
+typedef struct {
+    uint16_t waiting;
+    uint16_t working;
+    uint16_t ready;
+    uint16_t idle;
+    bool battery_valid;
+    uint8_t battery_percent;
+    bool clock_valid;
+    uint16_t clock_minutes;
+} sv_dashboard_lvgl_plugin_switcher_status_t;
+
+/* Copies the newest thumbnail of plugin id into dst (224 rows of stride
+ * bytes, RGB565 little-endian) when it differs from *inout_serial, and
+ * updates the serial. Returns true when it copied. */
+typedef bool (*sv_dashboard_lvgl_plugin_switcher_face_source_t)(
+    uint32_t id, uint32_t *inout_serial, uint8_t *dst, size_t stride, void *context);
+
+typedef struct {
+    /* Rounded, outlined card that clips the face image. */
+    lv_obj_t *frame;
+    lv_obj_t *image;
+    lv_obj_t *label;
+    lv_draw_buf_t buffer;
+    void *pixels;
+    uint32_t id;
+    uint32_t serial;
+    bool name_face;
+    /* The face is drawn dimmed: the plugin cannot start. */
+    bool dimmed;
+} sv_dashboard_lvgl_plugin_switcher_card_t;
+
+typedef struct {
+    sv_dashboard_lvgl_plugin_switcher_config_t config;
+    lv_obj_t *root;
+    lv_obj_t *counts;
+    lv_obj_t *count_labels[4];
+    lv_obj_t *clock_group;
+    lv_obj_t *battery;
+    lv_obj_t *clock;
+    lv_obj_t *ring;
+    lv_obj_t *status;
+    lv_obj_t *track;
+    lv_obj_t *thumb;
+    lv_obj_t *page;
+    lv_obj_t *page_title;
+    lv_obj_t *page_caption;
+    lv_obj_t *canvas;
+    sv_dashboard_lvgl_plugin_switcher_card_t cards[SV_PLUGIN_SWITCHER_ITEM_MAX];
+    /* What is on screen. */
+    sv_plugin_switcher_t view;
+    sv_dashboard_lvgl_plugin_switcher_status_t status_values;
+    sv_dashboard_lvgl_plugin_switcher_phase_t phase;
+    bool agent_face_drawn;
+    bool status_set;
+    /* Card drawn above the focus ring, or -1. */
+    int8_t raised_card;
+    /* Morph progress: 0 is the row, 65535 the overview. */
+    uint16_t progress_q16;
+    uint32_t morph_started_ms;
+    /* Row slide after a focus move: card offset at the start, in px. */
+    int32_t slide_from_px;
+    int32_t slide_px;
+    uint32_t slide_started_ms;
+} sv_dashboard_lvgl_plugin_switcher_t;
+
+/* Session counts for the top bar. Battery and clock are left as they are.
+ * Waiting covers Input and Approve; Error and Unknown are not counted. */
+void sv_dashboard_lvgl_plugin_switcher_describe_workspace(
+    const sv_app_workspace_t *workspace,
+    sv_dashboard_lvgl_plugin_switcher_status_t *status);
+
+/* Creates the hidden overlay as the last child of parent. Returns false
+ * when an LVGL object cannot be created; destroy then frees what exists. */
+bool sv_dashboard_lvgl_plugin_switcher_create(
+    sv_dashboard_lvgl_plugin_switcher_t *switcher,
+    lv_obj_t *parent,
+    const sv_dashboard_lvgl_plugin_switcher_config_t *config);
+void sv_dashboard_lvgl_plugin_switcher_destroy(sv_dashboard_lvgl_plugin_switcher_t *switcher);
+
+/* Draws the model. Opening shows the row at once; entering the overview
+ * morphs; a row focus move slides. A closed model hides the overlay unless
+ * it is held or showing the Can't start page. */
+void sv_dashboard_lvgl_plugin_switcher_present(
+    sv_dashboard_lvgl_plugin_switcher_t *switcher,
+    const sv_plugin_switcher_t *model,
+    uint32_t now_ms);
+void sv_dashboard_lvgl_plugin_switcher_set_status(
+    sv_dashboard_lvgl_plugin_switcher_t *switcher,
+    const sv_dashboard_lvgl_plugin_switcher_status_t *status);
+/* Draws the Agent Monitor face once, pulls new plugin
+ * thumbnails through source and draws the plugin name on cards without one.
+ * Call after present; until then a new card shows its color. */
+void sv_dashboard_lvgl_plugin_switcher_refresh_faces(
+    sv_dashboard_lvgl_plugin_switcher_t *switcher,
+    sv_dashboard_lvgl_plugin_switcher_face_source_t source,
+    void *context);
+/* Keep the closed switcher on screen until hide (see HOLD). */
+void sv_dashboard_lvgl_plugin_switcher_hold(sv_dashboard_lvgl_plugin_switcher_t *switcher);
+void sv_dashboard_lvgl_plugin_switcher_show_page(
+    sv_dashboard_lvgl_plugin_switcher_t *switcher,
+    const char *name);
+/* Hide everything immediately, including the hold and the page. */
+void sv_dashboard_lvgl_plugin_switcher_hide(sv_dashboard_lvgl_plugin_switcher_t *switcher);
+/* Advance the morph or slide. Returns true while one runs. */
+bool sv_dashboard_lvgl_plugin_switcher_step(
+    sv_dashboard_lvgl_plugin_switcher_t *switcher,
+    uint32_t now_ms);
+void sv_dashboard_lvgl_plugin_switcher_settle(sv_dashboard_lvgl_plugin_switcher_t *switcher);
+sv_dashboard_lvgl_plugin_switcher_phase_t sv_dashboard_lvgl_plugin_switcher_phase(
+    const sv_dashboard_lvgl_plugin_switcher_t *switcher);
+bool sv_dashboard_lvgl_plugin_switcher_is_visible(
+    const sv_dashboard_lvgl_plugin_switcher_t *switcher);
+
+#ifdef __cplusplus
+}
+#endif

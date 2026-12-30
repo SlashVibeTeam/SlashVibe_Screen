@@ -56,7 +56,7 @@ def run_host_tests(out):
         ], [
             out, COMPONENTS.parent / "tests/host/dashboard_commands/stubs",
             MIC / "private", MIC / "include", WIRE / "include", TX_USB / "include",
-            BSP / "include", DEBUG / "include",
+            BSP / "include", BSP / "private", DEBUG / "include",
         ], v7=v7, flags=[
             "-DESP_ERR_NOT_SUPPORTED=0x106",
             f"-DCONFIG_SLASHVIBE_TX_HALL={hall}",

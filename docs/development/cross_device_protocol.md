@@ -1,6 +1,6 @@
 # Screen V6 and V7 cross-device protocol
 
-This reference covers the normal Screen application at SDK revision `bcf73e0d4e3481b47be8876511bc42c2bb92b69b` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
+This reference covers the normal Screen application in firmware `0.3.203` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
 
 ## Transport topology
 
@@ -49,9 +49,100 @@ The business session opens independently of CTL1. Mac sends a nonzero session ID
 | `28` | Mac → P4 | Original action u8, operation ID u32, task ID u64, result u8 (0 failure, 1 opened, 2 stale Other dictation turn) |
 | `29` | Mac → P4 | Task, question and Other-option IDs u64, candidate ID u32, status u8. 2 confirms opening and 0 reports failure without text. After 1, include 1–1024 B of UTF-8 |
 | `2A` | Mac → P4 | Version u8 (1), stage u8 (1 start, 2 stop), nonzero dictation turn u32 |
+| `2B` | Mac → P4 | Version u8 (1), platform u8 (1 macOS, 2 Windows), two reserved zero bytes. See [Host platform](#host-platform) |
 | `33` | Mac → P4 | Version u8 (1), state u8 (0 off, 1 on), two reserved zero bytes. Send absolute state after binding and then on change |
+| `2C` | Mac → P4 | Plugin catalog. See [Plugin switcher](#plugin-switcher) |
+| `2D` | Mac → P4 | Plugin thumbnail fragment. See [Plugin switcher](#plugin-switcher) |
+| `2E` | P4 → Mac | Plugin switcher event. See [Plugin switcher](#plugin-switcher) |
 
 For input reports, the low flag bits encode change (0), baseline (1) or invalidation (2). Bit 2 marks a known page and bit 3 an Other candidate. The physical byte carries KEY1–KEY4 in its low four bits and joystick center, left, right, up or down (0–4) in bits 4–6. The press byte has newly pressed keys in the low nibble and targeted keys in the high nibble. Scroll is 0 for none, 1 for up and 2 for down. The fixed payload is 9 B. Append the key target and then a separate scroll target as needed, each with task and snapshot IDs u64. For Other, append question and option IDs u64 and a nonzero candidate ID u32. Baselines and invalidations produce no new presses. Set reserved bits to zero.
+
+### Host platform
+
+`2B` host-platform-v1 tells Screen which operating system the bound host runs, so Screen copy can name it. The payload is exactly 5 B including the type. "Mac" in the address-1 tables means the bound host, Windows included.
+
+| Offset | Field | Value |
+| --- | --- | --- |
+| 0 | Type u8 | `2B` |
+| 1 | Version u8 | 1 |
+| 2 | Platform u8 | 1 macOS, 2 Windows. Other values are reserved |
+| 3 | Reserved u16 | 0 |
+
+Example for Windows: `2B 01 02 00 00`.
+
+- Send it once after Screen replies `02` to the current `01` bind, and again after every new bind. The value is absolute and idempotent; repeat it freely. Screen ignores it before binding.
+- Screen keeps the platform for the bound session only. A new connection, session reset or disconnect returns to the default.
+- Screen ignores frames with a different size or version, nonzero reserved bytes or a reserved platform value. There is no ACK.
+- Without a valid `2B`, Screen names the Mac. This keeps older hosts unchanged.
+- Screen uses it for the Waiting hints `Right to open on …`, `Completing on …` and `Check on …` and the `Open on …` title. Text sent by the host is not rewritten; the host sends its own platform wording.
+
+**Compatibility.** Firmware without this message drops unknown address-1 types in `slashvibe_hostlink_device_frame` without a reply, so the host can send `2B` unconditionally. Do not append the platform to `01`; older firmware accepts only a 9 B bind. [HostLink receiver](../../components/sv_hostlink/src/session/slashvibe_hostlink.c)
+
+### Plugin switcher
+
+With plugin-switcher-v1, KEY4 opens a row of cards on the current page, opens a five-column, three-row overview on the next press and closes it on the third. KEY3 closes either view. The joystick uses the Dashboard orientation setting. KEY2 confirms the focused card in either view, including during a recording. Agent Monitor is always first. The host lists the enabled plugins and manages their processes, frames and streams.
+
+Screen and compatible Mac hosts implement this exchange. Check the catalog handshake on each binding. [Earlier Mac hosts](https://github.com/SlashVibeTeam/SlashVibe_APP/blob/dc57f708021a5166b78aff04ca5adcf9c5d34567/Sources/SlashVibeDeviceProtocols/DevicePlugins/DeviceInputDispatch.swift) handle source rotation themselves. See the [Screen codec](../../components/sv_hostlink/src/session/plugin_switcher_frame.c) and [protocol tests](../../tests/host/plugin_switcher/).
+
+**`2C` plugin catalog (Mac → P4).** One frame, at most 1310 B.
+
+| Offset | Field | Value |
+| --- | --- | --- |
+| 0 | Type u8 | `2C` |
+| 1 | Version u8 | 1 |
+| 2 | Revision u32 | Nonzero. Change it whenever an entry, the order or `shown` changes |
+| 6 | Shown u32 | Source on screen now: 0 for Agent Monitor, otherwise a listed plugin ID |
+| 10 | Clock u16 | Host local time as minutes since midnight (0–1439), `FFFF` when unknown |
+| 12 | Count u8 | Plugins that follow, 0–24. Agent Monitor is not listed |
+| 13 | Reserved u8 | 0 |
+| 14 | Entries | Per plugin: ID u32 (nonzero, unique, stable for the session), flags u8 (bit 0 `cannot_start`, other bits zero), name length u8 (1–48) and UTF-8 name |
+
+- Send it after Screen replies `02` to each new bind, whenever the enabled plugins, their order, `cannot_start` or `shown` change, and after each `2E` opened event so the clock is fresh. List the plugins in the order to show; the default is by display name. Repeating an identical catalog is harmless.
+- Screen keeps the catalog for the bound session only and drops it on a new bind, a session reset or a disconnect. Screen ignores the whole frame for another version, a zero revision, a clock outside 0–1439 other than `FFFF`, a nonzero reserved byte, more than 24 entries, a zero or duplicate ID, reserved flag bits, a name length outside 1–48, invalid UTF-8, trailing bytes, or a `shown` that is neither 0 nor listed.
+- HostLink queues `2E` event 0 on acceptance, including while a plugin streams. Revisions, IDs and thumbnail serials are scoped to this binding. A new binding invalidates cached names and pictures even when the new host reuses those values.
+- Plugin labels, name cards and the failure page support Latin text and Chinese characters covered by the [CJK font assets](../../assets/ui_pack/). Send the UTF-8 display name and truncate only at a character boundary within 48 bytes. Hosts that substitute an ASCII plugin ID for a non-ASCII name will display that ID.
+- Example, revision 3, plugin 7 shown at 14:30, `Focus timer` (7) and `Lyrics` (9, cannot start): `2C 01 03 00 00 00 07 00 00 00 66 03 02 00`, then `07 00 00 00 00 0B` and the 11 name bytes, then `09 00 00 00 01 06` and the 6 name bytes.
+
+**`2D` plugin thumbnail (Mac → P4).** A thumbnail is 224 × 224 RGB565 little-endian pixels, row-major, 100352 B. It is the plugin's latest frame: the left 480 × 480 square of the 800 × 480 logical frame (x 0–479, full height), scaled to 224 × 224. Screen shows the whole thumbnail scaled to the card, 220 px in the row and 108 px in the overview, without further cropping. Send it in 49 fragments of exactly 2048 B.
+
+| Offset | Field | Value |
+| --- | --- | --- |
+| 0 | Type u8 | `2D` |
+| 1 | Version u8 | 1 |
+| 2 | Plugin ID u32 | A plugin in the current catalog |
+| 6 | Serial u32 | Nonzero. Change it for each new image of this plugin |
+| 10 | Index u16 | 0–48, in order |
+| 12 | Count u16 | 49 |
+| 14 | Data | 2048 B of pixels |
+
+- Screen assembles one thumbnail at a time. Index 0 starts a new image and abandons any partial one. A gap, a different plugin or serial, an unknown ID, a wrong count or a wrong data length abandons the partial image. The image becomes visible after index 48. There is no ACK.
+- Send thumbnails for every plugin with a frame after the catalog, and again after each `2E` opened event. While the switcher is open, refresh a changed plugin at most twice per second. Until a plugin has a thumbnail, its card shows its name.
+
+**`2E` plugin switcher event (P4 → Mac).** Each event is 11 B and requires no ACK.
+
+| Offset | Field | Value |
+| --- | --- | --- |
+| 0 | Type u8 | `2E` |
+| 1 | Version u8 | 1 |
+| 2 | Event u8 | 0 catalog accepted, 1 opened, 2 closed, 3 selected |
+| 3 | Revision u32 | Catalog revision Screen used |
+| 7 | ID u32 | 0 for Agent Monitor or a plugin ID, as below |
+
+| Event | ID | What Screen did | What the Mac does |
+| --- | --- | --- | --- |
+| 0 catalog accepted | 0 | Stored the catalog | From now on in this session, KEY4 in `0x19` no longer rotates sources |
+| 1 opened | Page shown before KEY4 | If it was streaming, Screen left streaming as a display exit (`display.mode.read` then reports `agent_monitor`) and now shows the switcher | Stop sending Vendor JPEG and treat the display mode as `agent_monitor`. Ignore KEY1–KEY3 and the joystick in `0x19` until event 2, event 3, confirmed entry into streaming or a new binding. Suppress both host mappings and plugin input. Send `2C` and fresh thumbnails |
+| 2 closed (KEY3, or KEY4 in the overview) | Page to return to | Closed the switcher. For Agent Monitor it shows the page that was open. For a plugin it keeps the switcher on screen until streaming resumes | For a plugin, set `display.mode.set` `streaming` and send a full frame within 1 s. For 0, nothing |
+| 3 selected (KEY2) | Chosen card | Agent Monitor: shows the session list. A startable plugin: waits for streaming as above. A plugin with `cannot_start`: shows its name and `Can’t start` | For a startable plugin, select it, set `streaming`, send a full frame within 1 s and update `shown`. Leave a `cannot_start` page on Screen. For 0, set `agent_monitor`, stop the plugin stream and set `shown` to 0 |
+
+- Screen holds a startable plugin selection or return for up to 1500 ms. KEY4 during that wait reopens on the pending plugin. If the stream does not start, Screen shows Agent Monitor.
+- A stream taking the panel dismisses an open switcher without sending event 2 or 3. On confirmed entry into `streaming`, clear the open flag and reset input tracking, even if the mode request crossed an opened event.
+- Suspend preserves the catalog and queued events for the same binding. HostLink defers writes until resume and retries a failed event on a later worker pass. Hosts must tolerate duplicate events. Screen discards pending events on rebind and cancels unsent opens on stream takeover.
+- The worker sends the triggering physical report (`0x19`) before reporting a close or selection. The four-entry queue can coalesce older confirmations or switcher states under sustained backpressure. The host should reset its input baseline on open, close and selection.
+- When the selected or shown plugin leaves the catalog, Screen returns to Agent Monitor.
+- Example, plugin 7 selected under catalog revision 3: `2E 01 03 03 00 00 00 07 00 00 00`.
+
+**Compatibility.** Firmware without plugin-switcher-v1 drops `2C` and `2D` and never sends `2E`. Keep KEY4 rotation until event 0 arrives for the current session. Without a catalog, Screen keeps the earlier KEY4 behavior: it ends a Mac session with Return and otherwise does nothing locally.
 
 ### Interaction actions and results
 
@@ -90,15 +181,16 @@ The transaction has version u8 (6), mode u8 (0 full, 1 delta), snapshot ID u64, 
 
 Fields 1–3 are provider u8, state u8 and elapsed seconds u32. Fields 4–7 are title, progress, prompt and reply. Add requires fields 2–7. State values 0–6 are Idle, Run, Check, Input, Approve, Error and Unknown.
 
-The provider field has exactly one byte. IDs 0–5 are unspecified, Claude Code, Codex CLI, Gemini CLI, Cursor and Codex App. IDs 2 and 5 share the Codex icon. The remaining values follow this table.
+The provider field has exactly one byte. IDs 0–5 are unspecified, Claude Code, Codex CLI, Gemini CLI, Cursor and Codex App. IDs 2 and 5 share the Codex icon, and IDs 4 and 28 share the Cursor icon. The remaining values follow this table.
 
 | IDs | Providers in order |
 | --- | --- |
 | 6–12 | Antigravity, Claude, Cline, CodeBuddy, Devin, DSH, GitHub Copilot |
 | 13–19 | Grok Bot, Hermes Agent, Junie, Kilo Code, Kimi Code, Kiro, OpenClaw |
 | 20–27 | OpenCode, OpenHands, Pi Agent, Qoder, Qwen Code, Roo Code, Trae, Windsurf |
+| 28 | Grok Build |
 
-Unknown IDs remain in the digest and leave the icon area empty. Omission on add is canonically `01 01 00 00`. Omission on update retains the provider. Explicit 0 clears it. Grok Bot encodes as `01 01 00 0D`, and unmapped ID 28 as `01 01 00 1C`. These IDs apply to V6 task field 1. The Token metrics enum stays independent. Older firmware requires field 1 on add and validates its older ID range. Confirm receiver support before using extensions.
+Unknown IDs remain in the digest and leave the icon area empty. Omission on add is canonically `01 01 00 00`. Omission on update retains the provider. Explicit 0 clears it. Grok Bot encodes as `01 01 00 0D`, Grok Build as `01 01 00 1C`, and unmapped ID 29 as `01 01 00 1D`. These IDs apply to V6 task field 1. The Token metrics enum stays independent. Older firmware requires field 1 on add and validates its older ID range. Confirm receiver support before using extensions.
 
 The state digest is CRC32 over canonical add operations in ascending task ID order, followed by order, selection and present metrics or board metadata. Apply the reassembled transaction atomically. Reuse the commit ACK for duplicate transactions and send a full snapshot again after a baseline reject. [Task decoding](../../components/sv_hostlink_tasks/src/task_state_v6.c) · [Snapshot channel](../../components/sv_hostlink/src/messages/snapshot/channel.c)
 
@@ -121,7 +213,7 @@ When either field changes, send both in the delta. To clear an extended question
 
 - KEY2 confirms a single choice or a supported approval. For multiple choice it toggles answers and submits on Done. Other requires valid text and a finished dictation turn. Done and Back occupy no answer bits.
 - KEY3 sends Skip only when `can_skip` is set. If answers are missing at the end of a request, the Mac opens the completion view with confirmed answers filled in and sets `completing_on_mac`. Screen pauses local answering while the Mac completes the request.
-- Moving right with `can_open` set opens the original Mac session without sending the local draft. KEY4 switches display sources on the Mac.
+- Moving right with `can_open` set opens the original Mac session without sending the local draft. Without a plugin catalog, KEY4 switches display sources on the Mac. With one, KEY4 opens the Screen's [plugin switcher](#plugin-switcher). While the Mac holds joystick control after Open, KEY4 also ends that control: Screen sends Return (action 3) and still reports KEY4 in `0x19`, so the Mac sees both.
 - For a local Waiting question with field 9, `0x19` retains the full physical state and marks new KEY2 and KEY3 presses with target bits `0x20` and `0x40`. Both share a single task target. Marking continues during Mac completion. Recording, remote control and streaming use their own input routes. Only KEY1 can carry an Other candidate.
 - The Mac consumes targeted KEY2 and KEY3 presses and their releases before applying generic shortcuts. It acts on `0x1D` for the decision. This prevents a local answer from also triggering Return, stop or undo.
 
@@ -146,6 +238,7 @@ Increment nonzero IDs across targets and methods within the connection. Replies 
 | `diag.firmware.read` | Version, ESP-IDF and ELF SHA-256 |
 | `maint.ota.inspect` | `app`, `version`, `running`, `configured`, `health`, `pending_verify`, `recovered`, `last_invalid` |
 | `TX/status.battery.read` / `status.hall.read` | Battery or V6 Hall status from the RX link. Battery updates can arrive as `status.battery.changed` |
+| `TX/status.dock.read` | Empty object. Whether the controller sits on the dock, see below. Changes arrive as `status.dock.changed` |
 | `TX/usb.control.capabilities` | Read the channel 1 formats, size limits, timeouts and current TX handshake status from Screen. |
 | `TX/usb.control.exchange` | Send one channel 1 control request to a docked TX and receive its matching reply. [Frame formats](#docked-tx-usb-control-exchange) |
 
@@ -328,6 +421,27 @@ NVS stores the new gain and revision in `sv_settings/volume_v1`. Startup reads i
 
 A compatible Mac uses host gain when both volume fields are absent. A single missing or invalid field is an unknown value. Simulator also keeps host-side gain. On the first `unset` result with `persistence=stored`, a compatible Mac can migrate its prior slider gain using `round(clamp(position, 0, 1)^2 * 10000)`. 25% maps to 625 and 0% to 0. Once the matching CDC and UAC2 device reports its stored gain, the Mac sends plugin PCM at original amplitude. Screen applies gain before I²S to Agent Monitor cues and Streaming playback. The macOS system volume and mute for `SV Speaker` apply to USB audio input to Screen. [Settings handler](../../components/sv_hostlink/src/control/runtime/ctl1_settings.c) · [NVS storage](../../components/sv_settings/src/slashvibe_settings_storage.c) · [Speaker playback](../../components/bsp/src/speaker/speaker_playback.c)
 
+### Controller dock
+
+Target `TX`. Both the read and the event carry the same object:
+
+```json
+{"docked":true,"at_ms":523410}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `docked` | `true` when a USB device has enumerated on the dock's POGO USB. `false` when the bus is empty with healthy POGO power. `null` when Screen cannot tell |
+| `at_ms` | Screen monotonic milliseconds (u32, since boot, wraps) when `docked` last changed. `0` means unchanged since boot. Compare only with values from the same boot |
+
+`docked` is `null` while POGO power is off, faulted, in its fault cooldown or settling, and for 1500 ms after power becomes ready while the bus is still empty. Builds without the TX USB runtime always report `null`. A controller that sits on the dock but fails to enumerate reads as `false`. Screen never reports `false` because of a power problem.
+
+After each hello, read `TX/status.dock.read` for the initial value. Screen also sends `status.dock.changed` once on every new binding with the current value, including `null`, then only when `docked` changes. It checks every 100 ms, so a pickup reaches the host within about 200 ms. Events are best effort. A busy link retries on later checks, and `at_ms` still names the change time. During Screen or TX OTA, events pause through a 10 s reboot guard. A read-only TX version query alone does not start a pause.
+
+For dock reporting, each queued TX BEGIN, DATA, END or ABORT and each fresh active or BUSY status refreshes an 11 s activity window. A matching QUERY or ABORT reply with RUNNING and offset zero ends that window early. If an update goes silent, the window expires and the 10 s guard runs even when maintenance still requires reconciliation. Cached status cannot extend the pause. This timeout affects dock reporting only. After the pause, Screen reports the current state if it changed. Intermediate changes may be coalesced. `TX/status.dock.read` remains available.
+
+The source is the passive device count the USB host worker already keeps. It does not activate the TX maintenance runtime or send TX heartbeats. Older firmware lists neither name in `sys.protocol.list`. Treat the state as unknown there. [Dock tracker](../../components/bsp/private/mic_tx_usb_dock.h) · [CTL1 handler](../../components/sv_hostlink/src/control/runtime/ctl1_dock.c) · [Host test](../../tests/host/controller_dock/dock_test.c)
+
 ## Address 5 maintenance
 
 A request starts with operation u8, nonzero sequence u16 and argument u32, then up to 512 B of data. A result starts with type u8, original operation u8 and sequence u16. Match results to the original request and connection.
@@ -400,6 +514,8 @@ At high speed, V7 speaker OUT `03` uses `bInterval=4` (1 ms), compared with V6 `
 | Read default speaker clock | `A1 01 00 01 02 05 04 00` | `80 BB 00 00` |
 | Select 44.1 kHz | `21 01 00 01 02 05 04 00` | `44 AC 00 00` |
 | Read microphone clock | `A1 01 00 01 02 04 04 00` | `00 7D 00 00` |
+| Read microphone mute | `A1 01 00 01 02 12 01 00` | `00` unmuted, `01` muted |
+| Mute microphone | `21 01 00 01 02 12 01 00` | `01` |
 
 Older V6 versions share clock `04` at 32 kHz. Plugin application PCM still reaches the Mac at 32 kHz. The Mac's USB playback follows the negotiated device format. Verify enumeration, startup latency, audio quality, both speaker rates and sustained full duplex on each board. [Descriptors](../../components/usb_device_uac/tusb_uac/uac_descriptors.h) · [Clock control and receive ring](../../components/usb_device_uac/usb_device_uac.c)
 
@@ -439,6 +555,14 @@ Address 4 command `SVDBG:HOSTLINK AUDIO_DIAGNOSTICS` exposes these cumulative co
 On V7, `SVDBG:MIC` counts `i2s_frames` in 5 ms blocks of 160 samples at 32 kHz. `diag.i2s.read` already counts frame pairs. `SVDBG:STATUS AUDIO` reports `uac_tx_queue_overflows` over the I²S TX driver's entire boot. Measure USB losses and audible dropouts independently.
 
 Run `python3 -B components/sv_mic/tests/run_v7.py` for PCM, maintenance recovery, speaker controls, close retries and diagnostic output. After ESP-IDF resolves the pinned TinyUSB dependency, run `sh components/usb_device_uac/tests/tinyusb_host/run.sh` to check short reads, suspend cleanup and OUT error handling in TinyUSB Audio and FIFO code.
+
+### Microphone mute
+
+Microphone Feature Unit `12` (`02` in a microphone-only build) declares one read-write master mute (channel 0) and no volume. macOS shows it as the `SV Mic` input mute (`kAudioDevicePropertyMute`, input scope, main element). Other selectors, channels and `GET_RANGE` stall.
+
+While muted, the stream keeps running at the same clock and packet size and carries all-zero PCM. Opening and closing the stream keeps the mute. Boot, USB attach and detach, including a bus reset, clear it. Every app that records from `SV Mic` then receives silence. SlashVibe dictation needs nonzero audio within 2 s of starting: a dictation forced onto the device microphone by a Screen key fails with no signal, and any other dictation falls back to the system microphone. Whoever sets the mute must clear it. Read the state with `GET_CUR` or the `mic_muted` field of `SVDBG:HOSTLINK AUDIO_DIAGNOSTICS`.
+
+Older firmware declares no microphone controls, so macOS reports no mute. Changing the declared controls changes the configuration descriptor. macOS rereads it only on enumeration, so a running device needs a replug or reboot after the firmware update.
 
 ## RX and TX
 

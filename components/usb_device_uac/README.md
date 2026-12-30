@@ -15,6 +15,10 @@ speed. V7 adjusts the microphone FIFO threshold and corrects sustained
 speaker clock drift. [UAC2 protocol](../../docs/development/cross_device_protocol.md#uac2)
 and [USB descriptors](../bsp/src/usb_device/descriptors.c)
 
+On both boards the microphone Feature Unit declares only a read-write master
+mute and no volume. While muted the stream keeps its clock and sends all-zero
+PCM. USB attach, detach and boot clear the mute. [Mute handling](usb_device_uac.c)
+
 ## Callback changes in 0.3.199
 
 When updating a custom `uac_device_config_t`, use designated initializers.

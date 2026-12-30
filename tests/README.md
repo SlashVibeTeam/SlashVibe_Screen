@@ -14,7 +14,8 @@ with AddressSanitizer and UndefinedBehaviorSanitizer.
   capabilities, wired requests, IMU event delivery and cleanup after a lost
   stream-open reply.
 - `python3 components/sv_hostlink/tests/run_controller_ota.py` checks the TX
-  and RX bridges, including timeout, reconnect and abort.
+  and RX bridges, including timeout, reconnect, abort and the separate TX
+  activity window for dock notifications.
 - `python3 components/sv_ui_runtime/tests/run_ota_display.py` checks the
   verification screen, revision matching, stale progress and boot health.
 
@@ -48,7 +49,8 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
 - The host suite compiles and runs the [USB speaker ring test](../components/usb_device_uac/tests/speaker_ring_test.c)
   for overflow, wraparound and partial reads. With the ESP-IDF Python
   environment active, run `python components/usb_device_uac/tests/v6_audio_descriptors.py --board v7 .build/idf-v5.5.4-real-v7/lvgl_demo_v9.elf`
-  to validate the linked full-speed and high-speed USB audio descriptors.
+  to validate the linked full-speed and high-speed USB audio descriptors,
+  including the SV Mic Feature Unit master mute control.
   Use `--board v6` and the V6 ELF for the V6 transfer intervals.
 - Run `sh tests/host/recording_cues/run.sh` to verify dictation-round
   deduplication on address 1 and PCM worker behavior during microphone
@@ -56,6 +58,19 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
 - Run `sh tests/host/settings/run.sh` to verify settings serialization, boot
   defaults, storage errors, revision conflicts, hardware rollback, and
   background retry.
+- Run `sh tests/host/host_platform/run.sh` to verify that 0x2B
+  host-platform-v1 accepts macOS and Windows frames and rejects wrong
+  lengths, versions, reserved bytes, and platform values.
+- Run `sh tests/host/controller_dock/run.sh` to verify the controller dock
+  state (unknown during POGO power faults and enumeration grace) and the
+  `TX/status.dock.*` read and event bodies.
+- Run `sh tests/host/plugin_switcher/run.sh` to verify plugin-switcher-v1:
+  the 0x2C catalog and its rejections, 0x2D thumbnail assembly and
+  abandonment, the 0x2E event bytes, and the row and overview model. The
+  session fixture checks recording key ownership, suspend, rebind, retry,
+  queue pressure and ordering against physical input reports. Run the
+  [Simulator captures](../simulator/README.md#deterministic-captures-and-motion-demo)
+  for keyboard confirmation in both views and the firmware input adapter.
 
 ## Maintainer checks
 

@@ -20,4 +20,5 @@ typedef struct {
     uint32_t spk_failed, spk_empty, spk_rearm_failed, spk_overwritten_frames;
     uint32_t spk_expand, spk_shrink;
     bool streaming;
+    bool mic_muted; /* SV Mic master mute set by the host */
 } sv_uac_diagnostics_t;

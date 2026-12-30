@@ -119,7 +119,8 @@ typedef struct {
     esp_err_t result;
     unsigned attempt, stage, elapsed_ms, device_count, matched_address, config_length;
 } cdc_acm_host_open_diagnostics_t;
-#define usb_host_lib_info(info) ESP_OK
+static unsigned s_host_devices;
+#define usb_host_lib_info(info) ((info)->num_devices = s_host_devices, ESP_OK)
 #define usb_host_lib_handle_events(ticks, flags) ESP_OK
 #define usb_host_device_free_all() ESP_OK
 #define usb_host_device_info(dev, info) ((void)(dev), ESP_ERR_INVALID_STATE)

@@ -8,6 +8,7 @@ idf_component_register(
         slashvibe_dashboard_render_state.c
         slashvibe_dashboard_state.c
         slashvibe_detail_interaction.c
+        slashvibe_plugin_switcher.c
         slashvibe_token_metric_presentation.c
     INCLUDE_DIRS include
     REQUIRES sv_hostlink sv_hostlink_tasks)

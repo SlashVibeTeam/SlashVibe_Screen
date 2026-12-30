@@ -25,6 +25,13 @@ typedef struct {
     void (*update_page)(bool fade_active, bool overlay_allowed);
     bool (*refresh_before_wake)(void);
     void (*cancel_input)(void);
+    /* Optional. Input while a host stream owns the panel; the sample is
+     * already reported to the host. leave_stream hands the panel back to
+     * LVGL. Returns true when the application handled the sample. */
+    bool (*handle_stream_input)(const sv_input_sample_t *sample,
+                                esp_err_t (*leave_stream)(void));
+    /* Optional. A host stream took the panel. UI task. */
+    void (*stream_started)(void);
 } sv_app_t;
 
 extern const sv_app_t sv_selected_app;

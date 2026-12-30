@@ -6,6 +6,7 @@
 #include "large_dashboard.h"
 #include "motion_demo.h"
 #include "slashvibe_dashboard_app.h"
+#include "slashvibe_plugin_switcher_runtime.h"
 #include "slashvibe_voice_aurora_runtime.h"
 #include "sv_mic/sv_mic_audio.h"
 #include "usb_device_diag.h"
@@ -29,14 +30,18 @@ static bool handle_input(const sv_input_sample_t *sample)
     const slashvibe_action_input_t input = sample->input;
     const uint32_t sample_ms = sample->sample_ms;
     uint32_t key = 0U;
+#if UI_USES_LARGE_DASHBOARD
+    /* KEY4 opens the switcher, which then owns local input. */
+    if(sv_plugin_switcher_runtime_handle_input(input, lv_tick_get())) {
+        demo_auto_mode_stop();
+        return true;
+    }
+#endif
     switch(input) {
     case SLASHVIBE_ACTION_INPUT_NAVIGATE_LEFT: key = LV_KEY_LEFT; break;
     case SLASHVIBE_ACTION_INPUT_NAVIGATE_RIGHT: key = LV_KEY_RIGHT; break;
     case SLASHVIBE_ACTION_INPUT_NAVIGATE_UP: key = LV_KEY_UP; break;
     case SLASHVIBE_ACTION_INPUT_NAVIGATE_DOWN: key = LV_KEY_DOWN; break;
-    case SLASHVIBE_ACTION_INPUT_KEY4_DOWN:
-        /* The physical source switch must never confirm a Waiting answer. */
-        return false;
     case SLASHVIBE_ACTION_INPUT_KEY3_DOWN:
 #if UI_USES_LARGE_DASHBOARD
         return large_dashboard_handle_skip();
@@ -116,6 +121,7 @@ static void update_page(bool fade_active, bool overlay_allowed)
          * lv_tick_get(). Sample the frame clock afterwards so this tick can
          * never predate a track created in the same LVGL callback. */
         sv_dashboard_app_tick(lv_tick_get());
+        sv_plugin_switcher_runtime_tick(lv_tick_get());
 #else
         motion_demo_tick(lv_tick_get());
 #endif
@@ -138,6 +144,8 @@ static bool create_page(lv_obj_t *screen)
     if(!slashvibe_voice_aurora_runtime_init(screen)) return false;
 #endif
     if(!sv_dashboard_app_create(screen)) return false;
+    /* Optional: without it KEY4 keeps the host's source switching. */
+    (void)sv_plugin_switcher_runtime_create(screen);
 #if CONFIG_SLASHVIBE_VOICE_AURORA_ENABLE
     /* Shared recording beam is already allocated by init, before first PTT. */
     slashvibe_voice_aurora_runtime_prepare(lv_tick_get());
@@ -161,6 +169,16 @@ static bool refresh_before_wake(void)
     return true;
 }
 
+#if UI_USES_LARGE_DASHBOARD
+/* KEY4 over a streamed plugin opens the plugin switcher and leaves the stream. */
+static bool handle_stream_input(const sv_input_sample_t *sample,
+                                esp_err_t (*leave_stream)(void))
+{
+    if(sample->input != SLASHVIBE_ACTION_INPUT_KEY4_DOWN) return false;
+    return sv_plugin_switcher_runtime_open_over_stream(lv_tick_get(), leave_stream);
+}
+#endif
+
 static void cancel_input(void)
 {
 #if UI_USES_LARGE_DASHBOARD
@@ -183,4 +201,8 @@ const sv_app_t sv_selected_app = {
     .update_page = update_page,
     .refresh_before_wake = refresh_before_wake,
     .cancel_input = cancel_input,
+#if UI_USES_LARGE_DASHBOARD
+    .handle_stream_input = handle_stream_input,
+    .stream_started = sv_plugin_switcher_runtime_stream_started,
+#endif
 };

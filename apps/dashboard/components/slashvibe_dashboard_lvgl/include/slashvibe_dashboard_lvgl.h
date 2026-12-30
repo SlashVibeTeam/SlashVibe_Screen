@@ -65,12 +65,13 @@ bool sv_dashboard_lvgl_take_detail_history_rebase(
 bool sv_dashboard_lvgl_detail_history_active_index(
     const sv_dashboard_lvgl_t *renderer,
     int8_t *out_active_index);
-/* Only translations are provided. Content identity switching/host handoff access control; animations on the List/Detail page do not lock the navigation. */
+/* Returns true while input must wait: during a Detail content identity switch, or while a
+ * transition into a page other than List or Detail runs. List/Detail transitions only
+ * animate and never block navigation. */
 bool sv_dashboard_lvgl_detail_input_blocked(
     const sv_dashboard_lvgl_t *renderer);
 bool sv_dashboard_lvgl_handle_key(sv_dashboard_lvgl_t *renderer,
                                   uint32_t key);
-void sv_dashboard_lvgl_play_host_handoff(sv_dashboard_lvgl_t *renderer);
 
 #ifdef __cplusplus
 }

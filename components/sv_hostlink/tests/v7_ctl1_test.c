@@ -1,5 +1,6 @@
 /* Exercise the production CDC entry point, method table, JSON parser, session
  * cache, single worker and event sender offline. */
+#include "ctl1_dock.h"
 #include "ctl1_tx_commands.h"
 #include "ctl1_imu_events.h"
 #include "ctl1_streaming_session.h"
@@ -39,6 +40,7 @@ static char s_last[SV_CTL1_JSON_MAX + 1];
 static esp_err_t s_writer;
 static sv_mic_tx_battery_t s_battery;
 static bool s_legacy_busy, s_pairing, s_updating;
+static bool s_tx_owned, s_tx_recent, s_dock_ota_active;
 #if SV_CTL1_TX_CONTROL_ENABLED || TEST_USB_CONTROL_ENABLED
 static esp_err_t s_transport;
 static bool s_issued, s_disconnect;
@@ -73,7 +75,34 @@ void usb_cdc_runtime_limit_poll_wait(uint32_t delay_ms)
 uint32_t usb_cdc_runtime_connection_generation(void) { return s_generation; }
 bool usb_ota_session_runtime_is_active(void) { return s_updating; }
 bool slashvibe_rx_uart_ota_bridge_is_active(void) { return false; }
-bool slashvibe_tx_usb_ota_bridge_is_active(void) { return false; }
+bool slashvibe_tx_usb_ota_bridge_is_active(void) { return s_tx_owned; }
+bool slashvibe_tx_usb_ota_bridge_has_recent_activity(void) { return s_tx_recent; }
+/* tests/host/controller_dock covers dock events. Pause them here to keep frame counts exact. */
+bool sv_ctl1_update_tx_dock_pause(sv_ctl1_dock_events_t *events, bool ota_active, uint32_t now_ms)
+{
+    (void)events;
+    s_dock_ota_active = ota_active;
+    (void)now_ms;
+    return true;
+}
+void sv_ctl1_poll_tx_dock(sv_ctl1_dock_events_t *events, sv_ctl1_stream_t *stream,
+                          const slashvibe_tx_usb_dock_t *dock)
+{
+    (void)events;
+    (void)stream;
+    (void)dock;
+    assert(false);
+}
+const char *sv_ctl1_tx_dock(const sv_ctl1_device_t *device, sv_ctl1_value_t args, char *out,
+                            size_t size)
+{
+    (void)device;
+    (void)args;
+    (void)out;
+    (void)size;
+    return "unavailable";
+}
+void slashvibe_tx_usb_runtime_get_dock(slashvibe_tx_usb_dock_t *out) { (void)out; assert(false); }
 static bool controller_command_active(void)
 {
     return s_legacy_busy || sv_ctl1_tx_command_active();
@@ -818,6 +847,8 @@ static void test_tx_discovery(void)
 #if CONFIG_SLASHVIBE_MIC_TX_AUX
         "{\"target\":\"TX\",\"method\":\"status.battery.refresh\"}",
 #endif
+        "{\"target\":\"TX\",\"method\":\"status.dock.changed\"}",
+        "{\"target\":\"TX\",\"method\":\"status.dock.read\"}",
 #if CONFIG_SLASHVIBE_TX_HALL
         "{\"target\":\"TX\",\"method\":\"status.hall.read\"}",
 #endif
@@ -1188,6 +1219,23 @@ static void expect_battery_fields(void)
 #else
     assert(!strstr(s_last, "\"flags\":"));
 #endif
+}
+
+static void test_dock_pause_source(void)
+{
+    fresh_binding();
+    s_tx_owned = true;
+    s_tx_recent = true;
+    assert(!usb_ctl1_poll() && s_dock_ota_active);
+    /* A pending QUERY or stale maintenance owner alone cannot extend the pause. */
+    s_tx_recent = false;
+    assert(!usb_ctl1_poll() && !s_dock_ota_active);
+    s_tx_owned = false;
+    s_updating = true;
+    assert(!usb_ctl1_poll() && s_dock_ota_active);
+    s_updating = false;
+    assert(!usb_ctl1_poll() && !s_dock_ota_active);
+    puts("PASS dock pause follows Screen updates and recent TX update activity");
 }
 
 static void test_battery(void)
@@ -1853,6 +1901,7 @@ int main(void)
     };
     assert(usb_ctl1_configure_platform(&platform) == ESP_OK);
     test_tx_discovery();
+    test_dock_pause_source();
     test_battery();
     test_usb_capabilities();
     test_usb_control();

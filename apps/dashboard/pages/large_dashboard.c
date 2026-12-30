@@ -1,5 +1,6 @@
 #include "large_dashboard.h"
 #include "slashvibe_hostlink_navigation.h"
+#include "slashvibe_hostlink.h"
 #include "hostlink/input_report.h"
 #include "slashvibe_hostlink_interaction_action.h"
 #include "slashvibe_hostlink_local_navigation.h"
@@ -37,6 +38,9 @@ static sv_dashboard_joystick_hold_t s_joystick_hold;
 static bool s_core_ready;
 static bool s_remote_requires_center;
 enum { WAITING_RESULT_TIMEOUT_MS = 8000 };
+/* Time integration for the Host focus slide while a direction is held. */
+static uint32_t s_host_focus_last_ms;
+static uint32_t s_host_focus_remainder;
 static uint32_t s_submission_sequence;
 static uint32_t s_submission_started_ms;
 static sv_local_navigation_snapshot_t s_local_navigation;
@@ -381,7 +385,7 @@ static bool apply_action(const sv_dashboard_action_t *action)
         if(!task || s_dashboard.pending_host_session_waiting_id != waiting ||
            task->waiting.completing_on_mac) {
             sv_dashboard_controller_request_host_session_return(&s_dashboard);
-            s_state->detail_interaction.host_session_active = false;
+            sv_detail_interaction_set_host_session(&s_state->detail_interaction, false);
         }
     }
     const bool entering_detail = !was_detail &&
@@ -719,13 +723,15 @@ static void check_waiting_results(uint32_t now_ms)
         if(s_state->detail_interaction.host_session_active) {
             return;
         }
-        s_state->detail_interaction.host_session_active = true;
+        sv_detail_interaction_set_host_session(&s_state->detail_interaction, true);
+        /* A direction already held must return to CENTER first, as on the Mac. */
+        s_remote_requires_center = s_last_joystick_sample_key != 0U;
     } else if(status == SV_HOST_OPEN_UNCONFIRMED || s_state->detail_interaction.host_session_active ||
               (int32_t)(now_ms - s_dashboard.open_started_ms) >= WAITING_RESULT_TIMEOUT_MS) {
         /* The Mac may have taken control before a short write or flush timeout.
          * Return control using the original operation ID. */
         sv_dashboard_controller_request_host_session_return(&s_dashboard);
-        s_state->detail_interaction.host_session_active = false;
+        sv_detail_interaction_set_host_session(&s_state->detail_interaction, false);
         s_state->detail_interaction.submission_unconfirmed = true;
     } else {
         return;
@@ -736,9 +742,55 @@ static void check_waiting_results(uint32_t now_ms)
     (void)present_and_execute();
 }
 
+/* 0x2B host platform: name Windows when the host reports it, else Mac. */
+static void sync_host_platform(void)
+{
+    const sv_app_host_platform_t platform =
+        slashvibe_hostlink_get_host_platform() == SLASHVIBE_HOST_PLATFORM_WINDOWS ?
+        SV_APP_HOST_PLATFORM_WINDOWS : SV_APP_HOST_PLATFORM_MAC;
+    if(!sv_dashboard_state_set_host_platform(s_state, platform)) return;
+    if(!++s_state->revision) ++s_state->revision;
+    (void)present_and_execute();
+}
+
+/* Demo-only: while the Mac scrolls its window, a held Up or Down slides the
+ * frame at a constant speed. The joystick reports edges only, so the tick
+ * integrates the time a vertical direction stays held. No Mac scroll
+ * position is read. */
+static void slide_host_focus(void)
+{
+    const uint32_t now = lv_tick_get();
+    uint32_t held = 0U;
+    if(s_core_ready && s_last_joystick_sample_key != 0U && !s_remote_requires_center &&
+       s_state->detail_interaction.host_session_active && remote_browsing_requested()) {
+        held = sv_dashboard_input_map_key(&s_dashboard.joystick_mapping,
+                                          s_last_joystick_sample_key);
+    }
+    uint32_t elapsed = now - s_host_focus_last_ms;
+    s_host_focus_last_ms = now;
+    if(held != LV_KEY_UP && held != LV_KEY_DOWN) {
+        s_host_focus_remainder = 0U;
+        return;
+    }
+    if(elapsed > SV_DASHBOARD_DETAIL_SCROLL_MAX_FRAME_MS) {
+        elapsed = SV_DASHBOARD_DETAIL_SCROLL_MAX_FRAME_MS;
+    }
+    const uint32_t scaled = elapsed * SV_DETAIL_HOST_FOCUS_SPEED_PX_PER_SEC +
+                            s_host_focus_remainder;
+    s_host_focus_remainder = scaled % 1000U;
+    const int32_t delta = (int32_t)(scaled / 1000U);
+    if(delta == 0 || !sv_detail_interaction_move_host_focus(
+           &s_state->detail_interaction, held == LV_KEY_UP ? -delta : delta)) {
+        return;
+    }
+    if(!++s_state->revision) ++s_state->revision;
+    (void)present_and_execute();
+}
+
 void large_dashboard_tick(uint32_t now_ms)
 {
     sync_other_dictation();
+    if(s_core_ready) sync_host_platform();
     uint32_t failed;
     bool missing_round, unconfirmed;
     if(s_core_ready && slashvibe_hostlink_take_selection_failure(&failed, &missing_round, &unconfirmed)) {
@@ -767,6 +819,7 @@ void large_dashboard_tick(uint32_t now_ms)
         (void)apply_action(&tick);
     }
     if(remote_browsing_requested() && !local_vertical_allowed()) sv_dashboard_joystick_hold_stop(&s_joystick_hold);
+    slide_host_focus();
 #if CONFIG_SLASHVIBE_VOICE_AURORA_ENABLE
     slashvibe_voice_aurora_runtime_tick(now_ms);
 #endif
@@ -829,6 +882,16 @@ void large_dashboard_stop_animations(void)
 
     sv_dashboard_joystick_hold_stop(&s_joystick_hold);
     sv_dashboard_ui_executor_stop_animations(&s_ui_executor);
+}
+
+const sv_app_workspace_t *large_dashboard_get_workspace(void)
+{
+    return s_core_ready ? &s_state->workspace : NULL;
+}
+
+uint32_t large_dashboard_map_joystick_key(uint32_t physical_key)
+{
+    return sv_dashboard_input_map_key(&s_dashboard.joystick_mapping, physical_key);
 }
 
 void large_dashboard_set_page(large_dashboard_page_t page)
@@ -1047,6 +1110,26 @@ bool large_dashboard_get_motion_inspection(
     return true;
 }
 
+/* Return control to the Screen through the existing RETURN flow and stay on
+ * the same Detail. */
+static bool end_host_session(void)
+{
+    if(!open_detail_requested()) return false;
+    sv_dashboard_controller_request_host_session_return(&s_dashboard);
+    /* Before TAKEN, BACK would leave Detail instead of ending the handoff. */
+    if(!s_state->detail_interaction.host_session_active) {
+        return present_and_execute();
+    }
+    const sv_dashboard_action_t back = sv_dashboard_action_simple(SV_DASHBOARD_ACTION_BACK);
+    return apply_action(&back);
+}
+
+bool large_dashboard_handle_source_switch(void)
+{
+    sync_other_dictation();
+    return s_core_ready && end_host_session();
+}
+
 static bool large_dashboard_handle_logical_key(uint32_t key)
 {
     sync_other_dictation();
@@ -1055,19 +1138,9 @@ static bool large_dashboard_handle_logical_key(uint32_t key)
     note_user_activity(lv_tick_get());
     if(open_detail_requested()) {
         if(key == LV_KEY_LEFT || key == LV_KEY_ESC) {
-            const sv_host_task_t *task = current_detail_task();
-            bool return_to_waiting = task &&
-                (task->state == SV_HOST_TASK_INPUT || task->state == SV_HOST_TASK_APPROVE);
+            /* Left from a Mac session always returns to the same Detail. */
             sv_dashboard_joystick_hold_stop(&s_joystick_hold);
-            sv_dashboard_controller_request_host_session_return(&s_dashboard);
-            if(return_to_waiting) {
-                s_state->detail_interaction.host_session_active = false;
-                if(!++s_state->revision) ++s_state->revision;
-                return present_and_execute();
-            }
-            sv_dashboard_action_t action =
-                sv_dashboard_action_simple(SV_DASHBOARD_ACTION_BACK);
-            return apply_action(&action);
+            return end_host_session();
         }
         if(key == LV_KEY_RIGHT || key == LV_KEY_ENTER) return true;
     }
@@ -1196,8 +1269,7 @@ bool large_dashboard_handle_skip(void)
 
 bool large_dashboard_handle_key(uint32_t physical_key)
 {
-    uint32_t logical_key = sv_dashboard_input_map_key(
-        &s_dashboard.joystick_mapping, physical_key);
+    const uint32_t logical_key = large_dashboard_map_joystick_key(physical_key);
     return large_dashboard_handle_logical_key(logical_key);
 }
 
@@ -1210,8 +1282,7 @@ static void stop_joystick_motion(void)
 bool large_dashboard_start_joystick_hold_at(uint32_t physical_key, uint32_t sample_ms, bool has_time)
 {
     note_user_activity(lv_tick_get());
-    uint32_t logical_key = sv_dashboard_input_map_key(
-        &s_dashboard.joystick_mapping, physical_key);
+    const uint32_t logical_key = large_dashboard_map_joystick_key(physical_key);
     const bool local_allowed = local_vertical_allowed();
     bool same_direction = s_last_joystick_sample_key == physical_key;
     s_last_joystick_sample_key = physical_key;

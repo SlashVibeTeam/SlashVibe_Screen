@@ -568,3 +568,44 @@ sv_detail_interaction_result_t sv_detail_interaction_handle(
         return result(false);
     }
 }
+
+void sv_detail_interaction_set_host_session(sv_detail_interaction_t *state,
+                                            bool active)
+{
+    if(state == NULL) return;
+    if(active && !state->host_session_active) {
+        state->host_focus_y = SV_DETAIL_HOST_FOCUS_TRAVEL_PX;
+        state->host_focus_scroll = 0U;
+    }
+    state->host_session_active = active;
+}
+
+bool sv_detail_interaction_move_host_focus(sv_detail_interaction_t *state,
+                                           int32_t delta_px)
+{
+    if(state == NULL || !state->host_session_active || delta_px == 0) {
+        return false;
+    }
+    int32_t y = state->host_focus_y;
+    int32_t scroll = state->host_focus_scroll;
+    if(delta_px < 0) {
+        /* The frame rises first; what is left scrolls older lines in. */
+        int32_t rest = -delta_px;
+        const int32_t frame = rest < y ? rest : y;
+        y -= frame;
+        rest -= frame;
+        scroll = scroll + rest > UINT16_MAX ? UINT16_MAX : scroll + rest;
+    } else {
+        /* The frame returns to the bottom first, then scrolls to the latest. */
+        int32_t rest = delta_px;
+        const int32_t room = SV_DETAIL_HOST_FOCUS_TRAVEL_PX - y;
+        const int32_t frame = rest < room ? rest : room;
+        y += frame;
+        rest -= frame;
+        scroll = rest < scroll ? scroll - rest : 0;
+    }
+    if(y == state->host_focus_y && scroll == state->host_focus_scroll) return false;
+    state->host_focus_y = (uint16_t)y;
+    state->host_focus_scroll = (uint16_t)scroll;
+    return true;
+}

@@ -66,6 +66,9 @@ bool sv_sim_scenario_apply_detail_input(
 bool sv_sim_scenario_set_voice_phase(sv_sim_scenario_t *scenario,
                                      sv_host_voice_phase_t phase);
 bool sv_sim_scenario_cycle_task_state(sv_sim_scenario_t *scenario);
+/* Renames task index through a snapshot, as the Mac would. */
+bool sv_sim_scenario_set_task_title(sv_sim_scenario_t *scenario, uint8_t index,
+                                    const char *title);
 bool sv_sim_scenario_segment1_waiting(sv_sim_scenario_t *scenario, bool waiting);
 bool sv_sim_scenario_complete_reference_task(sv_sim_scenario_t *scenario);
 bool sv_sim_scenario_update_metric(sv_sim_scenario_t *scenario,
