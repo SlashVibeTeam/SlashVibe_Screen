@@ -214,6 +214,7 @@ typedef struct {
     uint64_t waiting_selected_option_id;
     uint8_t waiting_selected_option_index;
     int32_t waiting_options_start;
+    int32_t waiting_first_option_bottom;
     sv_detail_waiting_option_layout_t waiting_options;
     uint8_t logical_controller_count;
     uint8_t periodic_controller_count;

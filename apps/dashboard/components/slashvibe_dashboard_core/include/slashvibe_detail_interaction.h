@@ -62,6 +62,11 @@ typedef struct {
     int32_t document_waiting_options_start;
     int32_t document_waiting_option_step;
     sv_detail_waiting_option_layout_t document_waiting_options;
+    /* The question this geometry belongs to; 0 when no options are rendered.
+     * It lags the task while a question transition shows the old content. */
+    uint64_t document_waiting_id;
+    /* Smallest scroll position that shows the whole first option. */
+    int32_t document_waiting_first_visible_y;
     bool document_has_history;
     bool document_has_context;
     bool document_has_voice;
@@ -76,6 +81,10 @@ typedef struct {
 typedef struct {
     sv_detail_page_t page;
     sv_detail_waiting_focus_t waiting_focus;
+    /* The question whose first option takes the focus as soon as it is fully
+     * visible; 0 once an option has had the focus, or when none may take it
+     * without a move down. */
+    uint64_t first_focus_waiting_id;
     bool is_waiting;
     bool has_done;
     bool submission_unconfirmed;
@@ -109,6 +118,8 @@ typedef struct {
     int32_t document_waiting_options_start;
     int32_t document_waiting_option_step;
     sv_detail_waiting_option_layout_t document_waiting_options;
+    uint64_t document_waiting_id;
+    int32_t document_waiting_first_visible_y;
     bool document_has_history;
     bool document_has_context;
     bool document_has_voice;
@@ -135,6 +146,10 @@ void sv_detail_interaction_set_bounds(sv_detail_interaction_t *state,
 void sv_detail_interaction_apply_bounds(
     sv_detail_interaction_t *state,
     const sv_detail_interaction_bounds_t *bounds);
+/* True until the rendered geometry of a newly opened question is applied. The
+ * owner applies the bounds again after the frame that renders the question. */
+bool sv_detail_interaction_awaits_question_bounds(
+    const sv_detail_interaction_t *state);
 void sv_detail_interaction_set_main_scroll(sv_detail_interaction_t *state,
                                            int32_t scroll_y);
 sv_detail_interaction_result_t sv_detail_interaction_handle(

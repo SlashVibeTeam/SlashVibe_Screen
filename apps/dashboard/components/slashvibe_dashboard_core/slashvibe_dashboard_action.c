@@ -212,6 +212,11 @@ static void reset_detail_interaction(sv_dashboard_state_t *state,
                                waiting ? task->waiting.option_count : 0U,
                                selected);
     state->detail_interaction.has_done = sv_detail_waiting_has_done(task);
+    /* An approval starts on the operation, so that KEY2 cannot allow it before
+     * the user moves to an answer. */
+    if(waiting && task->state != SV_HOST_TASK_APPROVE) {
+        state->detail_interaction.first_focus_waiting_id = task->waiting.waiting_id;
+    }
     if(waiting && task->waiting.draft.choices) {
         state->detail_interaction.checked_options = task->waiting.draft.choices;
         state->detail_interaction.adopted_dictation_round = task->waiting.draft.dictation_round;
@@ -220,6 +225,24 @@ static void reset_detail_interaction(sv_dashboard_state_t *state,
     }
     state->detail_input_latch_header = false;
     state->detail_scroll_continuous = false;
+}
+
+/* A question answered on the Mac is replaced with no transition to block input.
+ * A KEY2 already on its way to the old question must not answer the new one. */
+static void guard_first_focus(sv_dashboard_state_t *state)
+{
+    enum { GUARD_MS = 300 };
+    const uint32_t until = state->clock_ms + GUARD_MS;
+    state->first_focus_guard_until_ms = until != 0U ? until : 1U;
+}
+
+static bool first_focus_is_guarded(sv_dashboard_state_t *state)
+{
+    if(state->first_focus_guard_until_ms != 0U &&
+       (int32_t)(state->clock_ms - state->first_focus_guard_until_ms) >= 0) {
+        state->first_focus_guard_until_ms = 0U;
+    }
+    return state->first_focus_guard_until_ms != 0U;
 }
 
 static sv_detail_interaction_bounds_t detail_interaction_bounds(
@@ -242,6 +265,9 @@ static sv_detail_interaction_bounds_t detail_interaction_bounds(
         .document_waiting_option_step =
             interaction->document_waiting_option_step,
         .document_waiting_options = interaction->document_waiting_options,
+        .document_waiting_id = interaction->document_waiting_id,
+        .document_waiting_first_visible_y =
+            interaction->document_waiting_first_visible_y,
         .document_has_history = interaction->document_has_history,
         .document_has_context = interaction->document_has_context,
         .document_has_voice = interaction->document_has_voice,
@@ -660,10 +686,20 @@ static bool reduce_detail_input(
     sv_detail_interaction_apply_bounds(&interaction, &detail_input->bounds);
     sv_detail_page_t original_page = state->detail_interaction.page;
     uint32_t original_sequence = state->detail_intent.sequence;
+    /* These bounds can focus the first option before any frame showed it. Such
+     * an input only shows the focus; it neither moves nor confirms it. */
+    const bool shows_focus =
+        interaction.waiting_focus != state->detail_interaction.waiting_focus;
+    if(shows_focus) guard_first_focus(state);
 
     switch(detail_input->input) {
     case SV_DETAIL_INPUT_ENTER:
-        if(!confirm_waiting_row(state, task, &interaction)) return false;
+        if(shows_focus) {
+            state->detail_intent.kind = SV_DASHBOARD_DETAIL_INTENT_NONE;
+            break;
+        }
+        if(first_focus_is_guarded(state) ||
+           !confirm_waiting_row(state, task, &interaction)) return false;
         break;
     case SV_DETAIL_INPUT_RIGHT:
         if(!issue_detail_intent(state, SV_DASHBOARD_DETAIL_INTENT_OPEN_HOST_SESSION,
@@ -675,9 +711,11 @@ static bool reduce_detail_input(
         break;
     case SV_DETAIL_INPUT_UP:
     case SV_DETAIL_INPUT_DOWN: {
-        sv_detail_interaction_result_t result = sv_detail_interaction_handle(
-            &interaction, detail_input->input);
-        if(!result.changed) return false;
+        if(!shows_focus &&
+           !sv_detail_interaction_handle(&interaction, detail_input->input).changed) {
+            return false;
+        }
+        if(!shows_focus) state->first_focus_guard_until_ms = 0U;
         state->detail_intent.kind = SV_DASHBOARD_DETAIL_INTENT_NONE;
         break;
     }
@@ -796,6 +834,9 @@ static bool reduce_detail_bounds_changed(
               &state->detail_interaction,
               sizeof(interaction)) == 0) {
         return false;
+    }
+    if(interaction.waiting_focus != state->detail_interaction.waiting_focus) {
+        guard_first_focus(state);
     }
     state->detail_interaction = interaction;
     return true;

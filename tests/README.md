@@ -71,6 +71,10 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
   queue pressure and ordering against physical input reports. Run the
   [Simulator captures](../simulator/README.md#deterministic-captures-and-motion-demo)
   for keyboard confirmation in both views and the firmware input adapter.
+- Run `sh tests/host/waiting_focus/run.sh` to verify which row of a Waiting
+  question has the focus: the first option once it is fully visible, none for
+  an approval, no focus from the geometry of the previous question, and no
+  answer from a KEY2 pressed as the question was replaced.
 
 ## Maintainer checks
 

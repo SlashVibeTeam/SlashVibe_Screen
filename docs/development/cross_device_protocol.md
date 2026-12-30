@@ -1,6 +1,6 @@
 # Screen V6 and V7 cross-device protocol
 
-This reference covers the normal Screen application in firmware `0.3.203` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
+This reference covers the normal Screen application in firmware `0.3.204` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
 
 ## Transport topology
 
@@ -211,6 +211,7 @@ When either field changes, send both in the delta. To clear an extended question
 
 **Key routing.** The V6 Dashboard reads the controls from each question. The CTL1 handshake and TX/RX input formats stay the same.
 
+- Screen owns the option focus and does not report it. A question opens with its first option focused once that row is fully visible, and ignores KEY2 for the next 300 ms. An approval needs a move down first.
 - KEY2 confirms a single choice or a supported approval. For multiple choice it toggles answers and submits on Done. Other requires valid text and a finished dictation turn. Done and Back occupy no answer bits.
 - KEY3 sends Skip only when `can_skip` is set. If answers are missing at the end of a request, the Mac opens the completion view with confirmed answers filled in and sets `completing_on_mac`. Screen pauses local answering while the Mac completes the request.
 - Moving right with `can_open` set opens the original Mac session without sending the local draft. Without a plugin catalog, KEY4 switches display sources on the Mac. With one, KEY4 opens the Screen's [plugin switcher](#plugin-switcher). While the Mac holds joystick control after Open, KEY4 also ends that control: Screen sends Return (action 3) and still reports KEY4 in `0x19`, so the Mac sees both.

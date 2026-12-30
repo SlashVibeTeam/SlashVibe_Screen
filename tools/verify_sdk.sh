@@ -10,6 +10,7 @@ sh tests/host/settings/run.sh
 sh tests/host/host_platform/run.sh
 sh tests/host/controller_dock/run.sh
 sh tests/host/plugin_switcher/run.sh
+sh tests/host/waiting_focus/run.sh
 python3 tests/host/cdc_reconnect/run.py
 python3 tests/host/waiting_protocol/run.py
 python3 components/sv_mic/tests/run_v7.py

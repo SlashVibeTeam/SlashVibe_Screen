@@ -71,7 +71,7 @@ sh tools/simulator/run_markdown_demo.sh
 | List | Up/Down moves focus. Right or Enter opens Detail. |
 | Mission Board | Up/Down moves focus. Right opens Detail. |
 | Detail | Short Up/Down presses navigate sections. Holding for more than 250 ms scrolls continuously until release. Left or Escape returns. |
-| Waiting Detail | Use Up/Down to focus a row. Enter confirms a single choice, toggles a multiple-choice answer, or activates Done or Back. Press `X` to skip when permitted. Right requests a Mac session when available. |
+| Waiting Detail | The first option starts with the focus, except in an approval. Use Up/Down to focus a row. Enter confirms a single choice, toggles a multiple-choice answer, or activates Done or Back. Press `X` to skip when permitted. Right requests a Mac session when available. |
 | Mac session | After Right, the Simulator confirms the takeover after 250 ms and shows the Host focus hint. Up/Down move the focus frame on the Screen only; the frame slides while a key is held, and past the top Up scrolls the outline. Left returns to the same Detail. `K` (KEY4), `C` (question changed or answered on the Mac), and `N` (disconnect) also end the session; `K` then opens the plugin switcher. |
 | Plugin switcher | Press `K` or `4` (KEY4) to open the row on the current page. Press again for the 5 × 3 overview and a third time to close. In either view, arrows move focus, Return (KEY2) confirms the highlighted card and `3` (KEY3) cancels. Streaming starts after a simulated 120 ms round trip. KEY4 over a stream reopens on its card. `O` cycles through no catalog, one, four (default), eight and twenty plugins. Lyrics cannot start. Meeting, Music Player, Pomodoro and To-do have preview frames. |
 | `W` | Simulate a host that reports Windows (`2B`), or switch back to Mac. Screen copy that names the computer follows it. |
@@ -128,6 +128,9 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   It then captures steady focus A and A-to-B keyframes at 0, 55, 110, 165,
   and 220 ms in Waiting Detail. Check that the document track and scrollbar
   thumb stay in place. Keep only the reference frames needed for review.
+- The Waiting capture prints one `WAITING_FOCUS` line per check of the first
+  option focus: on opening, on the next question, in place of Working, below a
+  long question, and never for an approval without a move down.
 - The Waiting capture checks forward, Back, Skip and Done transitions,
   an empty selection, a long Other transcript, and the open-on-Mac prompt.
   It also injects a Mac completion snapshot and verifies that local answers

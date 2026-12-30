@@ -1847,6 +1847,11 @@ bool sv_dashboard_lvgl_detail_page_bounds(
         .document_waiting_option_step = page->waiting_options.count > 1U ?
             page->waiting_options.offsets[1] : 0,
         .document_waiting_options = page->waiting_options,
+        .document_waiting_id = page->waiting_rendered_option_count ?
+            page->waiting_content_bound_id : 0U,
+        .document_waiting_first_visible_y =
+            page->document_layout.y[SV_DASHBOARD_DETAIL_DOCUMENT_PRIMARY] +
+            page->waiting_first_option_bottom - page->viewport_height,
         .document_has_history =
             page->document_layout.visible[
                 SV_DASHBOARD_DETAIL_DOCUMENT_HISTORY],

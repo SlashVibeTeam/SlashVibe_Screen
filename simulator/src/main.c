@@ -139,7 +139,7 @@ static void present_voice(simulator_t *simulator, const sv_dashboard_render_stat
     if(!suppressed) slashvibe_voice_aurora_runtime_set_suppressed(false, simulator->now_ms);
 }
 
-static void render_scenario(simulator_t *simulator)
+static void render_frame(simulator_t *simulator)
 {
     const sv_dashboard_render_state_t *state =
         sv_sim_scenario_render_state(&simulator->scenario);
@@ -163,6 +163,28 @@ static void render_scenario(simulator_t *simulator)
     simulator->rendered_revision = state->revision;
     simulator->has_rendered_revision = true;
     present_voice(simulator, state);
+}
+
+/* Mirrors large_dashboard: a transition can render a question on a tick, so
+ * its first option takes the focus only after that frame. */
+static bool sync_question_bounds(simulator_t *simulator)
+{
+    sv_dashboard_state_t *state = &simulator->scenario.state;
+    sv_detail_interaction_bounds_t bounds;
+    if(state->page != SV_DASHBOARD_CORE_PAGE_DETAIL ||
+       !sv_detail_interaction_awaits_question_bounds(&state->detail_interaction) ||
+       !sv_dashboard_lvgl_detail_bounds(simulator->renderer, &bounds)) {
+        return false;
+    }
+    const sv_dashboard_action_t sync = sv_dashboard_action_detail_bounds_changed(bounds);
+    return sv_dashboard_reduce(state, &sync) &&
+           sv_dashboard_core_present(state, &simulator->scenario.render_state);
+}
+
+static void render_scenario(simulator_t *simulator)
+{
+    render_frame(simulator);
+    if(sync_question_bounds(simulator)) render_frame(simulator);
 }
 
 static bool apply_semantic_input(simulator_t *simulator,
@@ -1138,8 +1160,11 @@ static bool settle_detail(simulator_t *simulator,
     }
     sv_dashboard_action_t bounds_changed =
         sv_dashboard_action_detail_bounds_changed(bounds);
-    if(!sv_dashboard_reduce(&simulator->scenario.state, &bounds_changed) ||
-       !sv_dashboard_core_present(&simulator->scenario.state,
+    if(!sv_dashboard_reduce(&simulator->scenario.state, &bounds_changed)) {
+        /* A question with options has already applied its bounds. */
+        return simulator->scenario.state.detail_interaction.is_waiting;
+    }
+    if(!sv_dashboard_core_present(&simulator->scenario.state,
                                   &simulator->scenario.render_state)) {
         return false;
     }
@@ -1270,6 +1295,8 @@ static bool run_waiting_selection_keyframes(simulator_t *simulator,
 {
     static const uint32_t times[] = {0U, 55U, 110U, 165U, 220U};
     if(!settle_detail(simulator, SV_SIM_SCENARIO_WAITING)) return false;
+    /* The first option has the focus on opening. Let its highlight settle. */
+    pump_at(simulator, simulator->now_ms + SV_DASHBOARD_MOTION_WAITING_SELECTION_MS);
     for(unsigned step = 0U; step < 8U; ++step) {
         if(simulator->scenario.state.detail_interaction.waiting_focus ==
            SV_DETAIL_WAITING_OPTIONS) {
@@ -1351,6 +1378,8 @@ static bool select_waiting_option(simulator_t *simulator,
     if(simulator == NULL) return false;
     const sv_detail_interaction_t *view = &simulator->scenario.state.detail_interaction;
     if(target_index >= sv_detail_waiting_row_count(view)) return false;
+    /* KEY2 is ignored just after a question took the focus by itself. */
+    pump_at(simulator, simulator->now_ms + 300U);
     for(unsigned step = 0U; step < 24U; ++step) {
         bool option_focused = view->waiting_focus == SV_DETAIL_WAITING_OPTIONS;
         if(option_focused && view->selected_option_index == target_index) {
@@ -1631,6 +1660,172 @@ static bool check_waiting_answer_reorder(simulator_t *simulator)
     return publish_waiting_refresh(simulator, &workspace) &&
            view->selected_option_index == 5U && view->checked_options == 0U &&
            view->adopted_dictation_round == 0U && !view->other_listening && !view->other_text[0];
+}
+
+static bool waiting_focus_report(const char *name, bool ok)
+{
+    printf("WAITING_FOCUS %-52s %s\n", name, ok ? "PASS" : "FAIL");
+    return ok;
+}
+
+static bool waiting_row_is_inside_viewport(simulator_t *simulator, uint8_t index)
+{
+    const sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
+    lv_obj_update_layout(detail->root);
+    lv_area_t viewport, row;
+    lv_obj_get_coords(detail->viewport, &viewport);
+    lv_obj_get_coords(detail->waiting_option_container[index], &row);
+    return row.y1 >= viewport.y1 && row.y2 <= viewport.y2;
+}
+
+static void pump_waiting_transition(simulator_t *simulator)
+{
+    for(unsigned step = 0U; step < 40U; ++step) {
+        pump_at(simulator, simulator->now_ms + 20U);
+    }
+}
+
+/* The model and the settled frame agree on whether the first row has focus. */
+static bool waiting_first_row_focused(simulator_t *simulator, bool expected)
+{
+    const sv_detail_interaction_t *view = &simulator->scenario.state.detail_interaction;
+    const lv_obj_t *glow = simulator->renderer->detail.waiting_option_glow[0].root;
+    const bool focused = view->waiting_focus == SV_DETAIL_WAITING_OPTIONS &&
+                         view->selected_option_index == 0U;
+    return focused == expected &&
+           lv_obj_get_style_opa(glow, 0) == (expected ? LV_OPA_COVER : LV_OPA_TRANSP);
+}
+
+/* Replace the question of the open Detail, as a new host snapshot does. */
+static bool publish_waiting_question(simulator_t *simulator, uint64_t waiting_id,
+                                     sv_host_task_state_t task_state, const char *question)
+{
+    sv_app_workspace_t workspace = simulator->scenario.state.workspace;
+    const uint8_t index = sv_dashboard_state_detail_index(&simulator->scenario.state);
+    if(index >= workspace.count) return false;
+    sv_host_task_t *task = &workspace.tasks[index];
+    task->state = task_state;
+    task->waiting = (sv_host_waiting_t) {
+        .has_waiting = true,
+        .waiting_id = waiting_id,
+        .question_type = 1U,
+        .right_action = 3U,
+        .option_count = 2U,
+        .options = {
+            {.option_id = waiting_id * 10U + 1U, .kind = SV_HOST_WAITING_OPTION_NORMAL,
+             .label = "Allow"},
+            {.option_id = waiting_id * 10U + 2U, .kind = SV_HOST_WAITING_OPTION_NORMAL,
+             .label = "Deny"},
+        },
+    };
+    snprintf(task->waiting.question, sizeof(task->waiting.question), "%s", question);
+    if(!publish_waiting_refresh(simulator, &workspace)) return false;
+    pump_waiting_transition(simulator);
+    return true;
+}
+
+static bool check_long_question_focus(simulator_t *simulator, const char *directory, bool hold)
+{
+    static const char question[] =
+        "Read all of this first.\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16";
+    if(!settle_detail(simulator, SV_SIM_SCENARIO_WAITING) ||
+       !publish_waiting_question(simulator, 2501U, SV_HOST_TASK_INPUT, question) ||
+       !waiting_first_row_focused(simulator, false) ||
+       waiting_row_is_inside_viewport(simulator, 0U) ||
+       apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE)) return false;
+    if(!hold && !capture_frame(simulator, directory, "waiting-long-question", 0U)) return false;
+    const sv_detail_interaction_t *view = &simulator->scenario.state.detail_interaction;
+    for(unsigned step = 0U; step < 200U; ++step) {
+        const bool moved = hold ? apply_detail_scroll_delta(simulator, 6) :
+            apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN);
+        if(!moved) return false;
+        pump_at(simulator, simulator->now_ms + 400U);
+        const bool focused = view->waiting_focus == SV_DETAIL_WAITING_OPTIONS;
+        if(focused != waiting_row_is_inside_viewport(simulator, 0U)) return false;
+        if(focused) {
+            pump_at(simulator, simulator->now_ms + 400U);
+            return waiting_first_row_focused(simulator, true) &&
+                   (hold || capture_frame(simulator, directory, "waiting-long-question", 1U));
+        }
+    }
+    return false;
+}
+
+/* A new question opens with its first option focused. An approval, or a row
+ * still below the viewport, does not take the focus. */
+static bool check_waiting_first_focus(simulator_t *simulator, const char *directory)
+{
+    sv_dashboard_state_t *state = &simulator->scenario.state;
+    const sv_detail_interaction_t *view = &state->detail_interaction;
+
+    bool ok = settle_detail(simulator, SV_SIM_SCENARIO_WAITING);
+    pump_at(simulator, simulator->now_ms + 400U);
+    ok = waiting_focus_report("question opens on the first option",
+        ok && waiting_first_row_focused(simulator, true) && view->document_scroll_y == 0 &&
+        capture_frame(simulator, directory, "waiting-open", 0U));
+
+    bool step = apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_UP);
+    pump_waiting_transition(simulator);
+    step = step && waiting_first_row_focused(simulator, false) &&
+        !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE);
+    sv_app_workspace_t workspace = state->workspace;
+    step = step && publish_waiting_refresh(simulator, &workspace);
+    pump_waiting_transition(simulator);
+    ok &= waiting_focus_report("Up returns to the question and stays there",
+        step && waiting_first_row_focused(simulator, false));
+    step = apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN);
+    pump_at(simulator, simulator->now_ms + 400U);
+    ok &= waiting_focus_report("Down returns to the first option",
+        step && waiting_first_row_focused(simulator, true));
+
+    step = apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) &&
+        simulator->scenario.waiting_drafts[SV_SIM_WAITING_QUESTION_MORNING].choices == 0x01U;
+    /* The old question still shows: its geometry must not focus the new one. */
+    step = step && (simulator->renderer->config.reduced_motion ||
+                    view->waiting_focus == SV_DETAIL_WAITING_QUESTION);
+    pump_waiting_transition(simulator);
+    ok &= waiting_focus_report("next question focuses its first option",
+        step && simulator->renderer->detail.waiting_content_bound_id == 2201U &&
+        waiting_first_row_focused(simulator, true) && view->checked_options == 0U &&
+        capture_frame(simulator, directory, "waiting-open-next", 0U));
+
+    step = settle_detail(simulator, SV_SIM_SCENARIO_WAITING);
+    pump_at(simulator, simulator->now_ms + 400U);
+    sv_dashboard_action_t activity = {
+        .kind = SV_DASHBOARD_ACTION_USER_ACTIVITY,
+        .value.now_ms = simulator->now_ms,
+    };
+    (void)sv_dashboard_reduce(state, &activity);
+    workspace = state->workspace;
+    workspace.tasks[sv_dashboard_state_detail_index(state)].waiting.waiting_id = 2801U;
+    step = step && publish_waiting_refresh(simulator, &workspace) &&
+        view->waiting_focus == SV_DETAIL_WAITING_OPTIONS &&
+        !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) &&
+        !state->waiting_submission.pending;
+    pump_at(simulator, simulator->now_ms + 300U);
+    ok &= waiting_focus_report("late KEY2 does not answer a replaced question",
+        step && apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE));
+    ok &= waiting_focus_report("long question waits for the row, one push at a time",
+        check_long_question_focus(simulator, directory, false));
+    ok &= waiting_focus_report("long question waits for the row, held joystick",
+        check_long_question_focus(simulator, directory, true));
+
+    step = settle_detail(simulator, SV_SIM_SCENARIO_WORKING);
+    step = step && publish_waiting_question(simulator, 2601U, SV_HOST_TASK_INPUT, "Which one?");
+    ok &= waiting_focus_report("question that replaces Working in place",
+        step && waiting_first_row_focused(simulator, true));
+
+    step = settle_detail(simulator, SV_SIM_SCENARIO_WAITING) &&
+        publish_waiting_question(simulator, 2701U, SV_HOST_TASK_APPROVE, "rm -rf build");
+    step = step && waiting_first_row_focused(simulator, false) &&
+        !apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_ACTIVATE) &&
+        !state->waiting_submission.pending &&
+        capture_frame(simulator, directory, "waiting-approval", 0U) &&
+        apply_semantic_input(simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN);
+    pump_at(simulator, simulator->now_ms + 400U);
+    ok &= waiting_focus_report("approval needs a move down",
+        step && waiting_first_row_focused(simulator, true));
+    return ok;
 }
 
 static bool host_focus_report(const char *name, bool ok)
@@ -2215,6 +2410,7 @@ static bool run_waiting_flow_capture(simulator_t *simulator,
 {
     if(simulator == NULL || directory == NULL ||
        !sv_sim_capture_prepare_directory(directory) ||
+       !check_waiting_first_focus(simulator, directory) ||
        !settle_detail(simulator, SV_SIM_SCENARIO_WAITING)) return false;
 
     sv_dashboard_state_t *state = &simulator->scenario.state;

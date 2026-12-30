@@ -107,6 +107,9 @@ typedef struct {
     uint64_t pending_focus_task_id;
     uint64_t detail_task_id;
     sv_detail_interaction_t detail_interaction;
+    /* KEY2 is ignored until this clock_ms after the first option took the
+     * focus by itself; 0 once it passed or the user moved. */
+    uint32_t first_focus_guard_until_ms;
     sv_detail_input_t detail_input;
     uint32_t detail_input_sequence;
     uint32_t detail_rebase_sequence;
