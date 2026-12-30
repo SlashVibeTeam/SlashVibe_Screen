@@ -7,6 +7,7 @@
 #include "slashvibe_mic_ota_channel.h"
 #include "slashvibe_ota_display_events.h"
 #include "sv_hostlink_maintenance.h"
+#include "hostlink/ctl1_worker.h"
 #include "display_lifecycle.h"
 #include "usb_device_diag.h"
 #include "sv_debug_usb.h"
@@ -16,11 +17,19 @@
 #if SV_V6_SMOKE
 #include "sv_smoke_runner.h"
 static bool maintenance_system_busy(void) { return usb_ota_session_runtime_is_active() || sv_smoke_busy(); }
-static bool maintenance_settings_busy(void) { return slashvibe_hall_command_active() || sv_smoke_busy(); }
 #else
 #define maintenance_system_busy usb_ota_session_runtime_is_active
-#define maintenance_settings_busy slashvibe_hall_command_active
 #endif
+
+static bool controller_command_busy(void)
+{
+#if SV_V6_SMOKE
+    if (sv_smoke_busy()) {
+        return true;
+    }
+#endif
+    return slashvibe_hall_command_active() || sv_ctl1_tx_command_active();
+}
 
 static bool other_update_active(void)
 {
@@ -31,17 +40,17 @@ esp_err_t sv_device_maintenance_bindings_start(void)
 {
     static const bsp_mic_tx_usb_platform_t tx = {
         .other_maintenance_active = other_update_active,
-#if CONFIG_DEBUG_LOG_ENABLE
+#if CONFIG_DEBUG_LOG_ENABLE || CONFIG_SLASHVIBE_TX_USB_LOG_READ
         .write_formatted = sv_debug_usb_printf,
 #endif
     };
     static const sv_mic_pair_platform_t pairing = {
         .system_update_active = maintenance_system_busy,
-        .settings_command_active = maintenance_settings_busy,
+        .controller_command_active = controller_command_busy,
     };
     static const sv_hostlink_maintenance_platform_t maintenance = {
         .set_periodic_suppressed = usb_device_diag_set_periodic_cdc_suppressed,
-        .settings_command_active = maintenance_settings_busy,
+        .controller_command_active = controller_command_busy,
         .image_begin = usb_debug_image_runtime_begin,
         .image_write = usb_debug_image_runtime_write,
         .image_commit = usb_debug_image_runtime_commit,
@@ -53,6 +62,7 @@ esp_err_t sv_device_maintenance_bindings_start(void)
         .display_begin = sv_ota_display_begin,
         .display_progress = sv_ota_display_progress,
         .display_verifying = sv_ota_display_verifying,
+        .display_query = sv_ota_display_query,
     };
     esp_err_t result = bsp_mic_tx_usb_configure_platform(&tx);
     if(result != ESP_OK) return result;

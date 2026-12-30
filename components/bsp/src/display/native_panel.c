@@ -98,7 +98,8 @@ esp_err_t bsp_display_create_vendor(const bsp_display_config_t *config, bsp_lcd_
     esp_lcd_dsi_bus_config_t bus_config = {
         .bus_id = 0,
         .num_data_lanes = lane_num,
-        .phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT,
+        /* Let ESP-IDF select the PLL reference for the P4 revision. The old DEFAULT macro aborts on v3.x. */
+        .phy_clk_src = 0,
         .lane_bit_rate_mbps = lane_bit_rate_mbps,
     };
     ESP_GOTO_ON_ERROR(esp_lcd_new_dsi_bus(&bus_config, &mipi_dsi_bus), err, TAG, "New DSI bus init failed");

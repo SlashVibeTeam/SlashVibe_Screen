@@ -16,6 +16,10 @@ endif()
 idf_build_get_property(v6_smoke SV_V6_SMOKE)
 set(test_requires)
 if(v6_smoke)
+    # Kconfig is unavailable during dependency expansion. Check the smoke profile at configuration.
+    if(NOT CMAKE_BUILD_EARLY_EXPANSION AND NOT CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL)
+        message(FATAL_ERROR "SV_V6_SMOKE requires the Screen V6 board profile")
+    endif()
     list(APPEND test_requires tests)
 endif()
 
@@ -72,7 +76,7 @@ target_include_directories(${tinyusb_lib} BEFORE PRIVATE "${SV_BSP_USB_NORMAL_CO
 include("${CMAKE_CURRENT_LIST_DIR}/../components/bsp/sv_tinyusb_patch.cmake")
 sv_apply_tinyusb_patch(src/class/cdc/cdc_device.c sv_cdc_rx.c
     "${CMAKE_CURRENT_LIST_DIR}/../components/bsp/tinyusb_cdc_rx.patch")
-if(CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL)
+if(CONFIG_SLASHVIBE_BOARD_SCREEN_P4)
     sv_apply_tinyusb_patch(src/class/vendor/vendor_device.c sv_vendor_rx.c
         "${CMAKE_CURRENT_LIST_DIR}/../components/sv_streaming/tinyusb_vendor_rx.patch")
 endif()

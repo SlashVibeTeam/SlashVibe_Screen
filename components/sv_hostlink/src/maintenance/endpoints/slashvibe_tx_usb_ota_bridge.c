@@ -20,6 +20,8 @@ typedef struct {
     uint32_t expected_offset;
     uint32_t status_generation;
     uint32_t request_id;
+    uint32_t display_id;
+    bool end_sent;
     uint64_t deadline_us;
 } tx_ota_pending_t;
 
@@ -28,6 +30,12 @@ static tx_ota_pending_t s_pending;
 static bool s_end_uncertain;
 static bool s_reconcile_only;
 static bool s_maintenance_uncertain;
+/* Only the CDC reader updates this state. The USB callback uses the queued copy
+ * so a late reply cannot overwrite the next operation. */
+static uint32_t s_display_id;
+/* STATUS can race a CDC disconnect after the transport has reconciled END.
+ * Keep the display notification pending under s_lock for this update only. */
+static uint32_t s_display_end_id;
 
 bool slashvibe_tx_usb_ota_bridge_is_active(void)
 {
@@ -152,8 +160,26 @@ static void ota_status_received(const slashvibe_tx_usb_ota_status_t *status,
     if (!pending.active) return;
     sv_bridge_status(&pending.origin, status->state, status->detail, status->next_offset,
                      status->max_chunk, status->current_revision);
-    if(completed && pending.origin.type == USB_OTA_BIN_TYPE_TX_OTA_DATA) sv_hostlink_maintenance_display_progress(2, status->next_offset);
-    if(completed && pending.origin.type == USB_OTA_BIN_TYPE_TX_OTA_END) sv_hostlink_maintenance_display_verifying(2);
+    if (completed && pending.display_id && sv_bridge_current(&pending.origin)) {
+        if (pending.origin.type == USB_OTA_BIN_TYPE_TX_OTA_DATA) {
+            sv_hostlink_maintenance_display_progress(pending.display_id, status->next_offset);
+        } else if (pending.origin.type == USB_OTA_BIN_TYPE_TX_OTA_END) {
+            sv_hostlink_maintenance_display_verifying(pending.display_id);
+        } else if (pending.origin.type == USB_OTA_BIN_TYPE_TX_OTA_QUERY) {
+            const bool running = status->valid && status->state == SLASHVIBE_TX_USB_OTA_STATE_RUNNING &&
+                status->detail == 0 && status->next_offset == 0 &&
+                status->max_chunk == SLASHVIBE_TX_USB_OTA_CHUNK_MAX;
+            sv_hostlink_maintenance_display_query(pending.display_id,
+                running ? status->current_revision : 0, pending.end_sent);
+            if (pending.end_sent) {
+                portENTER_CRITICAL(&s_lock);
+                if (s_display_end_id == pending.display_id) {
+                    s_display_end_id = 0;
+                }
+                portEXIT_CRITICAL(&s_lock);
+            }
+        }
+    }
     if (failed) {
         sv_bridge_error(&pending.origin, ESP_FAIL, "tx ota rejected; inspect state/detail");
     } else if (completed) {
@@ -167,6 +193,8 @@ void slashvibe_tx_usb_ota_bridge_disconnect(void)
     s_reconcile_only |= s_maintenance_uncertain || s_end_uncertain;
     memset(&s_pending, 0, sizeof(s_pending));
     portEXIT_CRITICAL(&s_lock);
+    /* Reconcile after a reconnect, but restart the stability window. */
+    sv_hostlink_maintenance_display_query(s_display_id, 0, false);
 }
 
 void slashvibe_tx_usb_ota_bridge_init(void)
@@ -176,6 +204,8 @@ void slashvibe_tx_usb_ota_bridge_init(void)
     s_end_uncertain = false;
     s_reconcile_only = false;
     s_maintenance_uncertain = false;
+    s_display_id = 0;
+    s_display_end_id = 0;
     portEXIT_CRITICAL(&s_lock);
     slashvibe_tx_usb_runtime_set_ota_status_callback(ota_status_received, NULL);
 }
@@ -191,7 +221,7 @@ bool slashvibe_tx_usb_ota_bridge_process(const usb_ota_bin_frame_t *frame, uint3
     if (frame == NULL || !is_tx_ota_type(frame->type)) return false;
 
     const sv_bridge_origin_t origin = sv_bridge_origin(frame, generation);
-    if (sv_hostlink_maintenance_platform()->settings_command_active() &&
+    if (sv_hostlink_maintenance_platform()->controller_command_active() &&
         (frame->type == USB_OTA_BIN_TYPE_TX_OTA_BEGIN || !slashvibe_tx_usb_ota_bridge_is_active())) {
         sv_bridge_error(&origin, ESP_ERR_INVALID_STATE, "Hall exchange active");
         return true;
@@ -287,6 +317,7 @@ bool slashvibe_tx_usb_ota_bridge_process(const usb_ota_bin_frame_t *frame, uint3
     tx_ota_pending_t pending = {
         .active = true,
         .origin = origin,
+        .display_id = s_display_id,
         .expected_offset = expected_offset,
         .deadline_us = now_us + slashvibe_mic_ota_request_timeout_us(payload[0]),
     };
@@ -303,11 +334,15 @@ bool slashvibe_tx_usb_ota_bridge_process(const usb_ota_bin_frame_t *frame, uint3
          * generation and cannot complete the new host sequence. */
         slashvibe_tx_usb_runtime_get_status(&runtime_status);
         pending.status_generation = runtime_status.session.ota.generation;
+        pending.end_sent = s_end_uncertain ||
+            (pending.display_id && pending.display_id == s_display_end_id);
         s_pending = pending;
         result = slashvibe_tx_usb_runtime_send_ota_tracked(payload, payload_length,
                                                          &s_pending.request_id);
-        if (result == ESP_OK && frame->type == USB_OTA_BIN_TYPE_TX_OTA_END)
+        if (result == ESP_OK && frame->type == USB_OTA_BIN_TYPE_TX_OTA_END) {
             s_end_uncertain = true;
+            s_display_end_id = pending.display_id;
+        }
         if (result == ESP_OK && frame->type != USB_OTA_BIN_TYPE_TX_OTA_QUERY)
             s_maintenance_uncertain = true;
         if(result != ESP_OK) memset(&s_pending, 0, sizeof(s_pending));
@@ -317,7 +352,10 @@ bool slashvibe_tx_usb_ota_bridge_process(const usb_ota_bin_frame_t *frame, uint3
         sv_bridge_error(&origin, ESP_ERR_INVALID_STATE, "tx ota request pending");
         return true;
     }
-    if(result == ESP_OK && frame->type == USB_OTA_BIN_TYPE_TX_OTA_BEGIN) sv_hostlink_maintenance_display_begin(2, frame->arg0);
+    if (result == ESP_OK && frame->type == USB_OTA_BIN_TYPE_TX_OTA_BEGIN) {
+        s_display_id = sv_hostlink_maintenance_display_begin(2, frame->arg0,
+                                                            read_u32_le(frame->payload + 2));
+    }
     if (result != ESP_OK) {
         sv_bridge_error(&origin, result, "tx usb not ready");
     }

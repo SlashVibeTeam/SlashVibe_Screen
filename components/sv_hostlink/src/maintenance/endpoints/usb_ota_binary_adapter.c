@@ -154,7 +154,7 @@ static void bin_process_frame(const usb_ota_bin_frame_t *frame, void *user_ctx)
             bin_err(seq, type, ESP_ERR_INVALID_SIZE, "sha payload must be exactly 32 bytes");
             break;
         }
-        if(sv_hostlink_maintenance_platform()->settings_command_active()) {
+        if(sv_hostlink_maintenance_platform()->controller_command_active()) {
             bin_err(seq, type, ESP_ERR_INVALID_STATE, "Hall exchange active");
             break;
         }

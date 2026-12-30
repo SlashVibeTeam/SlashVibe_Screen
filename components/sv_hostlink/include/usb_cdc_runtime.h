@@ -27,6 +27,8 @@ typedef struct {
 /* USB Serial start before installation, entry copied by value, user_ctx valid during operation; creation can be retried if failed.
  * The same entry should not be launched repeatedly due to idempicity; once it has started, the entry should not be changed. It is necessary to avoid changing the recipient during the half-frame period. */
 esp_err_t usb_cdc_runtime_start(const usb_cdc_runtime_ops_t *ops, void *user_ctx);
+/* Only from the CDC task. Shorten the next idle wait, never to zero ticks. */
+void usb_cdc_runtime_limit_poll_wait(uint32_t delay_ms);
 void usb_cdc_runtime_notify_disconnect(void);
 uint32_t usb_cdc_runtime_connection_generation(void);
 /* The synchronous receive chain of the CDC reader uses the binding flag at the level when these bytes are read in.

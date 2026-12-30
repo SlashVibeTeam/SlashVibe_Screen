@@ -4,16 +4,27 @@
 #include "sdkconfig.h"
 #endif
 
-/* V6 reserves GPIO24/25 for POGO FAULT/EN, so these pins cannot enable the USB Serial/JTAG PHY.
- * Dedicated high-speed USB CDC and the full-speed host on GPIO26/27 are unaffected. */
-#if CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
+/* GPIO24/25 carry POGO FAULT/EN on V6 and DISP0_RST/SPKR_SDATA on V7.
+ * Disable USB Serial/JTAG on both boards. Dedicated HS Device and GPIO26/27 FS Host are unaffected. */
+#if CONFIG_SLASHVIBE_BOARD_SCREEN_P4
 #if CONFIG_USJ_ENABLE_USB_SERIAL_JTAG || CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED
-#error "V6 GPIO24/25 belong to POGO; disable USB Serial/JTAG PHY and console"
+#error "Screen uses GPIO24/25. Disable USB Serial/JTAG PHY and console"
 #endif
+#endif
+
 #if CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL && CONFIG_SLASHVIBE_POGO_POWER_ENABLE
-/* The Kconfig default values will not override the old sdkconfig; the native idf.py/IDE must also reject the old mappings. */
 #if CONFIG_SLASHVIBE_POGO_EN_GPIO != 25 || CONFIG_SLASHVIBE_POGO_FAULT_GPIO != 24
 #error "V6 POGO requires EN=25 and FAULT=24; regenerate the board sdkconfig"
 #endif
+#endif
+
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+#if CONFIG_SLASHVIBE_MAIN_LCD_RST_GPIO != 24 || CONFIG_SLASHVIBE_SPEAKER_I2S_SDATA_GPIO != 25
+#error "V7 requires DISP0_RST=24 and SPKR_SDATA=25"
+#endif
+#if CONFIG_SLASHVIBE_POGO_POWER_ENABLE && \
+    (CONFIG_SLASHVIBE_POGO_EN_GPIO != 32 || CONFIG_SLASHVIBE_POGO_FAULT_GPIO != 33 || \
+     CONFIG_SLASHVIBE_POWER_AMP_EN_GPIO != 30)
+#error "V7 requires POGO_EN=32, POGO_FAULT=33 and SPKR_CTRL=30"
 #endif
 #endif

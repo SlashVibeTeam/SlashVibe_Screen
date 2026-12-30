@@ -8,6 +8,11 @@
 #define SV_UART_HEADER_SIZE 6u
 #define SV_UART_CRC_SIZE 4u
 
+_Static_assert(SLASHVIBE_AW_UART_CONTROL_MAX_DECODED < 254u, "CH1 requires short COBS records");
+_Static_assert(SLASHVIBE_AW_UART_RX_MAX_DECODED >=
+               SV_UART_HEADER_SIZE + SLASHVIBE_AW_UART_OTA_RX_MAX_PAYLOAD + SV_UART_CRC_SIZE,
+               "USB receive buffer must fit OTA status");
+
 static uint16_t read_u16_le(const uint8_t *bytes)
 {
     return (uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8);
@@ -38,9 +43,13 @@ static bool payload_length_is_valid(uint8_t channel,
                                     uint16_t ota_max_payload,
                                     bool ac710_usb)
 {
+    if (ac710_usb && channel == SLASHVIBE_AW_UART_CHANNEL_CONTROL) {
+        return payload_length > 0 && payload_length <= SLASHVIBE_AW_UART_CONTROL_MAX_PAYLOAD;
+    }
     if (ac710_usb && channel == SLASHVIBE_AW_UART_CHANNEL_POWER) return false;
-    if (ac710_usb && channel == SLASHVIBE_AW_UART_CHANNEL_SHIPPING)
-        return payload_length == 4u;
+    if (ac710_usb && channel == SLASHVIBE_AW_UART_CHANNEL_SHIPPING) {
+        return SLASHVIBE_TX_USB_SHIPPING_SUPPORTED && payload_length == 4u;
+    }
     if (ac710_usb && channel == SLASHVIBE_AW_UART_CHANNEL_DEBUG_LOG)
         return payload_length == 4u || payload_length == 13u;
     if (ac710_usb && channel == SLASHVIBE_AW_UART_CHANNEL_WIRED_PAIR)
@@ -185,6 +194,15 @@ bool slashvibe_aw_uart_frame_encode_ex(uint8_t channel,
         decoded_capacity, wire, wire_capacity, wire_length);
 }
 
+bool slashvibe_aw_uart_control_frame_encode(uint16_t sequence, const uint8_t *payload,
+    uint16_t payload_length, uint8_t *wire, size_t capacity, size_t *length)
+{
+    uint8_t decoded[SLASHVIBE_AW_UART_CONTROL_MAX_DECODED];
+    return frame_encode_with_scratch(SLASHVIBE_AW_UART_CHANNEL_CONTROL, sequence,
+        payload, payload_length, SLASHVIBE_AW_UART_OTA_RX_MAX_PAYLOAD, true,
+        decoded, sizeof(decoded), wire, capacity, length);
+}
+
 bool slashvibe_aw_uart_shipping_frame_encode(uint16_t sequence,
     const uint8_t payload[4], uint8_t *wire, size_t capacity, size_t *length)
 {
@@ -209,6 +227,12 @@ bool slashvibe_aw_uart_pair_frame_encode(uint16_t sequence,
     const uint8_t payload[SLASHVIBE_AW_UART_PAIR_PAYLOAD_SIZE],
     uint8_t *wire, size_t wire_capacity, size_t *wire_length)
 {
+#if !CONFIG_SLASHVIBE_TX_HALL
+    /* Reject nonzero START ranges on boards without Hall support. */
+    if (payload != NULL && payload[1] == 1u && read_u32_le(payload + 4) != 0u) {
+        return false;
+    }
+#endif
     uint8_t decoded[18];
     return frame_encode_with_scratch(SLASHVIBE_AW_UART_CHANNEL_WIRED_PAIR,
         sequence, payload, SLASHVIBE_AW_UART_PAIR_PAYLOAD_SIZE,

@@ -56,6 +56,9 @@ esp_err_t sv_hostlink_cdc_prepare(sv_hostlink_app_config_t config)
         .periodic_suppressed = suppress_battery_events,
         .streaming_active = sv_streaming_is_active,
         .set_streaming = sv_streaming_set_mode,
+#if CONFIG_SLASHVIBE_MIC_TX_AUX
+        .streaming_session = sv_streaming_session,
+#endif
     };
     static const usb_cdc_dispatcher_ops_t dispatcher = {
         .debug_line = usb_debug_command_runtime_process_line,

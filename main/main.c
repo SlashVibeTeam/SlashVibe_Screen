@@ -35,8 +35,8 @@ void app_main(void)
 
     const esp_err_t layout_error = sv_partition_layout_init();
     if(layout_error != ESP_OK) {
-        ESP_LOGE(TAG, "V6 partition layout check failed: %s; ROM installation required",
-                 esp_err_to_name(layout_error));
+        ESP_LOGE(TAG, "%s partition layout check failed: %s; ROM installation required",
+                 CONFIG_SLASHVIBE_BOARD_PROFILE_NAME, esp_err_to_name(layout_error));
         rollback_pending_image();
         return;
     }

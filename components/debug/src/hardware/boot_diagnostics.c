@@ -40,7 +40,7 @@ void sv_debug_boot_run_backlight_gpio(void)
 void sv_debug_boot_run_heartbeat(void)
 {
 #if CONFIG_SLASHVIBE_BOOT_HEARTBEAT
-    ESP_LOGI("board_boot", "ESP32-P4 heartbeat: toggling V6 main LCD GPIOs");
+    ESP_LOGI("board_boot", "ESP32-P4 heartbeat: toggling main LCD GPIOs");
     ESP_ERROR_CHECK(bsp_display_probe_gpio_prepare());
     for(;;) {
         (void)bsp_display_probe_gpio_write(true);

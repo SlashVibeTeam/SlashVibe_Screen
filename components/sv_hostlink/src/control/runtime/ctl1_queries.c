@@ -3,6 +3,11 @@
 #include "hostlink/ctl1_mic.h"
 #include "ctl1_dock.h"
 #include "hostlink/ctl1_worker.h"
+#include "ctl1_tx_commands.h"
+#include "ctl1_imu_events.h"
+#if SV_CTL1_TX_USB_ENABLED
+#include "bsp/mic_tx_usb.h"
+#endif
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -128,6 +133,9 @@ static const char *display_mode_set(const sv_ctl1_device_t *d, sv_ctl1_value_t a
     return display_mode_reply(out, size, enable);
 }
 
+/* Radio requests and wired passthrough share one worker. Synchronous snapshots and events
+ * keep their zero timeout. */
+#define TX_REQUEST(name, handler) {"TX", name, sv_ctl1_##handler, SV_CTL1_TX_BUDGET_MS}
 static const sv_ctl1_method_t methods[] = {
     {"ESP32P4", "diag.board_led.read", board_led, 0},
     {"ESP32P4", "diag.device.read", device_status, 0},
@@ -135,6 +143,9 @@ static const sv_ctl1_method_t methods[] = {
     {"ESP32P4", "diag.hostlink.read", hostlink_status, 0},
 #if CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE
     {"ESP32P4", "diag.i2s.read", sv_ctl1_i2s, 0},
+#if SV_CTL1_TX_CONTROL_ENABLED
+    {"ESP32P4", "diag.imu.read", sv_ctl1_imu_diag, 0},
+#endif
 #endif
     {"ESP32P4", "diag.input.read", input_status, 0},
     {"ESP32P4", "diag.memory.read", memory_status, 0},
@@ -154,15 +165,51 @@ static const sv_ctl1_method_t methods[] = {
     {"ESP32P4", "sys.protocol.hello", sv_ctl1_hello, 0},
     {"ESP32P4", "sys.protocol.list", sv_ctl1_list, 0},
 #if CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE && CONFIG_SLASHVIBE_MIC_AC710_COMPAT
+#if SV_CTL1_TX_CONTROL_ENABLED
+    TX_REQUEST("diag.cursor.read", tx_cursor_read),
+    TX_REQUEST("diag.link.ping", tx_ping),
+    TX_REQUEST("haptic.custom.play", haptic_play_custom),
+    TX_REQUEST("haptic.effect.play", haptic_play),
+    TX_REQUEST("haptic.effect.read", haptic_state_read),
+    TX_REQUEST("haptic.effect.stop", haptic_stop),
+    TX_REQUEST("imu.calibration.cancel", imu_calibration_cancel),
+    TX_REQUEST("imu.calibration.read", imu_calibration_read),
+    TX_REQUEST("imu.calibration.restart", imu_calibration_restart),
+    TX_REQUEST("imu.calibration.start", imu_calibration_start),
+    {"TX", SV_CTL1_IMU_EVENT, NULL, 0},
+    {"TX", "imu.sample.read", sv_ctl1_imu_sample_read, 0},
+    TX_REQUEST("imu.stream.close", imu_stream_close),
+    TX_REQUEST("imu.stream.open", imu_stream_open),
+    TX_REQUEST("imu.stream.read", imu_stream_read),
+    TX_REQUEST("settings.haptic.read", haptic_enabled_read),
+    TX_REQUEST("settings.haptic.set", haptic_enabled_set),
+    TX_REQUEST("settings.inactivity.read", tx_inactivity_read),
+    TX_REQUEST("settings.inactivity.set", tx_inactivity_set),
+    TX_REQUEST("settings.led.read", tx_led_read),
+    TX_REQUEST("settings.led.set", tx_led_set),
+#endif
     {"TX", SV_CTL1_TX_BATTERY_EVENT, NULL, 0},
     {"TX", "status.battery.read", sv_ctl1_tx_battery, 0},
+#if SV_CTL1_TX_CONTROL_ENABLED
+    TX_REQUEST("status.battery.refresh", tx_battery_refresh),
+#endif
 #endif
     {"TX", SV_CTL1_TX_DOCK_EVENT, NULL, 0},
     {"TX", SV_CTL1_TX_DOCK_READ, sv_ctl1_tx_dock, 0},
 #if CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE && CONFIG_SLASHVIBE_MIC_AC710_COMPAT
+#if CONFIG_SLASHVIBE_TX_HALL
     {"TX", "status.hall.read", sv_ctl1_tx_hall, 0},
 #endif
+#if SV_CTL1_TX_CONTROL_ENABLED
+    TX_REQUEST("status.voltage.read", tx_voltage_read),
+#endif
+#endif
+#if SV_CTL1_TX_USB_ENABLED
+    {"TX", "usb.control.capabilities", sv_ctl1_tx_usb_capabilities, 0},
+    {"TX", "usb.control.exchange", sv_ctl1_tx_usb_exchange, BSP_MIC_TX_USB_CONTROL_TIMEOUT_MS},
+#endif
 };
+#undef TX_REQUEST
 
 static bool read_recovery_evidence(bool *recovered, const char **last_invalid)
 {

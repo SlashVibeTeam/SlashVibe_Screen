@@ -1,18 +1,18 @@
 <#
 .SYNOPSIS
-Build the current Screen worktree with the V6 default and ESP-IDF 5.5.4.
+Build the current Screen worktree with the V7 default and ESP-IDF 5.5.4.
 .EXAMPLE
 ./tools/firmware/build_profile.ps1 -DirtyOwner "P4 RX compatibility"
 .EXAMPLE
 ./tools/firmware/build_profile.ps1 -Profile v6 -ConfigureOnly -DirtyOwner "V6 configuration"
 .NOTES
 This is a worktree build, not a release qualification or flashing entry point.
-Both V6 application slots are 8128 KiB. Use standard ESP-IDF ROM flashing
+Both application slots are 8128 KiB. Use standard ESP-IDF ROM flashing
 for a single board or consult the maintainer workflow for batch provisioning.
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("v6")][string]$Profile = "v6",
+    [ValidateSet("v6", "v7")][string]$Profile = "v7",
     [string]$IdfPath = $env:IDF_PATH,
     [string]$IdfPythonEnvPath = $env:IDF_PYTHON_ENV_PATH,
     [string]$DirtyOwner,
@@ -21,16 +21,18 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$Profile = $Profile.ToLowerInvariant()
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $BuildDir = Join-Path $ProjectRoot ".build/idf-v5.5.4-real-$Profile"
 $ConfigPath = Join-Path $BuildDir "sdkconfig"
 $Defaults = "sdkconfig.defaults"
-$IdfArgs = @("-B", $BuildDir, "-D", "SDKCONFIG=$ConfigPath", "-D", "SDKCONFIG_DEFAULTS=$Defaults")
+if ($Profile -eq "v6") { $Defaults += ";sdkconfig.defaults.v6" }
+$IdfArgs = @("-B", $BuildDir, "-D", "SV_BOARD=$Profile", "-D", "SDKCONFIG=$ConfigPath", "-D", "SDKCONFIG_DEFAULTS=$Defaults")
 
 function Assert-ProfileConfig {
     if (!(Test-Path -LiteralPath $ConfigPath)) { return }
     $config = Get-Content -LiteralPath $ConfigPath -Raw
-    if ($config -notmatch '(?m)^CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL=y\r?$' -or
+    if ($config -notmatch "(?m)^CONFIG_SLASHVIBE_BOARD_REAL_$($Profile.ToUpperInvariant())_BOE_3_97_NO_SMALL=y\r?$" -or
         $config -notmatch '(?m)^CONFIG_SLASHVIBE_MIC_CONTROL_ENABLE=y\r?$' -or
         $config -notmatch '(?m)^CONFIG_SLASHVIBE_MIC_AC710_COMPAT=y\r?$') {
         throw "Cached sdkconfig does not match profile $Profile (including MicControl/AC710): $ConfigPath"
@@ -41,12 +43,13 @@ function Assert-ProfileConfig {
     if ($config -match '(?m)^CONFIG_SLASHVIBE_MIC_I2S_48K_INPUT=y\r?$') {
         throw "Cached $($Profile.ToUpper()) sdkconfig selects 48 kHz; the one-transmitter RX profile requires 32 kHz: $ConfigPath"
     }
-    if ($config -notmatch '(?m)^CONFIG_SLASHVIBE_POGO_EN_GPIO=25\r?$' -or
-         $config -notmatch '(?m)^CONFIG_SLASHVIBE_POGO_FAULT_GPIO=24\r?$') {
-        throw "Cached V6 sdkconfig requires POGO_EN=25 and POGO_FAULT=24: $ConfigPath"
+    $enablePin, $faultPin = if ($Profile -eq "v7") { 32, 33 } else { 25, 24 }
+    if ($config -notmatch "(?m)^CONFIG_SLASHVIBE_POGO_EN_GPIO=$enablePin\r?$" -or
+        $config -notmatch "(?m)^CONFIG_SLASHVIBE_POGO_FAULT_GPIO=$faultPin\r?$") {
+        throw "Cached $Profile sdkconfig requires POGO_EN=$enablePin and POGO_FAULT=$faultPin in $ConfigPath"
     }
     if ($config -match '(?m)^CONFIG_(USJ_ENABLE_USB_SERIAL_JTAG|ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED)=y\r?$') {
-        throw "Cached V6 sdkconfig must disable USB Serial/JTAG module and console; GPIO24/25 are reserved for POGO: $ConfigPath"
+        throw "Cached $Profile sdkconfig must disable USB Serial/JTAG on GPIO24/25 in $ConfigPath"
     }
 }
 

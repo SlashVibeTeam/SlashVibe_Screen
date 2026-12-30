@@ -3,8 +3,16 @@ menu "SlashVibe maintenance logging"
         bool "Enable maintenance logs"
         default n
         help
-            Enable local development diagnostics and explicit TX log output.
+            Enable local development diagnostics and TX log output.
             Protocol replies, error results and OTA health checks remain active.
+
+    config SLASHVIBE_TX_USB_LOG_READ
+        bool "Allow explicit V7 TX USB log reads"
+        depends on SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL && SLASHVIBE_TX_USB_MAINTENANCE_ENABLE && SLASHVIBE_TX_USB_AC710_COMPAT
+        default y
+        help
+            Forward requested TX channel 5 replies over SVDBG, including U31
+            IIC diagnostics. Does not enable periodic logs or change TX settings.
 
 endmenu
 

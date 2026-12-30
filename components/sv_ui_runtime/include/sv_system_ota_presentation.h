@@ -21,6 +21,7 @@ typedef enum {
     SV_SYSTEM_OTA_READY_TO_RESTART,
     SV_SYSTEM_OTA_CANCELLED,
     SV_SYSTEM_OTA_CHECKING_HEALTH,
+    SV_SYSTEM_OTA_UNCONFIRMED,
 } sv_system_ota_phase_t;
 
 typedef struct {

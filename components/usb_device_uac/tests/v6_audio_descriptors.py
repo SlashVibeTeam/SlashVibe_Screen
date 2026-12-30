@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Validate the V6 UAC2 wire descriptors in a linked ESP-IDF firmware ELF."""
+"""Validate the Screen UAC2 wire descriptors in a linked ESP-IDF firmware ELF."""
 
+import argparse
 from pathlib import Path
-import sys
 
 from elftools.elf.elffile import ELFFile
 
@@ -24,7 +24,7 @@ def parse_descriptors(raw):
         offset += length
 
 
-def check_configuration(raw, high_speed):
+def check_configuration(raw, high_speed, board="v6"):
     descriptors = list(parse_descriptors(raw))
     config = descriptors[0]
     assert config[1] == 0x02
@@ -65,14 +65,19 @@ def check_configuration(raw, high_speed):
                 for d in stream if d[1] == 0x05} == endpoints
 
     one_ms = 4 if high_speed else 1
-    check_stream(3, 0x01, {0x03: (98, 1), 0x85: (4 if high_speed else 3, one_ms)})
+    out_interval = one_ms if board == "v7" else 1
+    check_stream(3, 0x01, {0x03: (98, out_interval), 0x85: (4 if high_speed else 3, one_ms)})
     check_stream(4, 0x13, {0x84: (66, one_ms)})
 
 
 if __name__ == "__main__":
-    with Path(sys.argv[1]).open("rb") as firmware:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("elf", type=Path)
+    parser.add_argument("--board", choices=("v6", "v7"), default="v6")
+    args = parser.parse_args()
+    with args.elf.open("rb") as firmware:
         elf = ELFFile(firmware)
-        check_configuration(symbol_bytes(elf, "usb_fs_configuration_descriptor"), False)
-        check_configuration(symbol_bytes(elf, "usb_hs_configuration_descriptor"), True)
-    print("V6 UAC2: FS and HS clock routing, mic mute control, PCM formats and "
-          "endpoint limits passed")
+        check_configuration(symbol_bytes(elf, "usb_fs_configuration_descriptor"), False, args.board)
+        check_configuration(symbol_bytes(elf, "usb_hs_configuration_descriptor"), True, args.board)
+    print(f"{args.board} UAC2: FS and HS clock routing, mic mute control, PCM formats "
+          "and endpoint limits passed")

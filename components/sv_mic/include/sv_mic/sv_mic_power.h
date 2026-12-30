@@ -10,6 +10,7 @@ typedef struct {
     uint8_t percent;
     bool charging;
     bool external_power;
+    uint8_t flags; /* Raw status bits from the TX battery report. */
 } sv_mic_tx_battery_t;
 
 #ifdef __cplusplus

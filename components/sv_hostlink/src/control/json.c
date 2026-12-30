@@ -84,7 +84,7 @@ static bool string(parser_t *p)
     unsigned scalars = 0;
     while(*p->read != '"') {
         unsigned unit = (unsigned char)*p->read;
-        if(unit < 0x20 || ++scalars > 64) return false;
+        if(unit < 0x20 || ++scalars > SV_CTL1_JSON_STRING_MAX) return false;
         ++p->read;
         if(unit == '\\') {
             char escape = *p->read;
@@ -259,6 +259,18 @@ unsigned sv_ctl1_json_count(sv_ctl1_value_t object)
     unsigned count = 0;
     member(object, NULL, &count);
     return count;
+}
+
+bool sv_ctl1_json_bool(sv_ctl1_value_t value, bool *out)
+{
+    if (value.size == 4 && !memcmp(value.text, "true", 4)) {
+        *out = true;
+    } else if (value.size == 5 && !memcmp(value.text, "false", 5)) {
+        *out = false;
+    } else {
+        return false;
+    }
+    return true;
 }
 
 bool sv_ctl1_json_uint(sv_ctl1_value_t value, uint32_t *out)

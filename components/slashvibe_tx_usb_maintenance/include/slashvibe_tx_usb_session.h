@@ -16,6 +16,26 @@ extern "C" {
 #define SLASHVIBE_TX_USB_PING_MAGIC_1 0x5au
 #define SLASHVIBE_TX_USB_HANDSHAKE_REPLIES 2u
 
+typedef struct {
+    uint16_t sequence; /* Zero requests a P4-assigned wire sequence before transmission. */
+    uint16_t payload_length;
+    uint8_t payload[SLASHVIBE_AW_UART_CONTROL_MAX_PAYLOAD];
+} slashvibe_tx_usb_control_frame_t;
+
+/* Check only reserved channel 1 formats. TX firmware interprets other opcodes. */
+static inline bool slashvibe_tx_usb_control_valid(const slashvibe_tx_usb_control_frame_t *request)
+{
+    if (!request || !request->payload_length || request->payload_length > sizeof(request->payload)) {
+        return false;
+    }
+    const uint8_t *payload = request->payload;
+    return payload[0] != SLASHVIBE_TX_USB_PING_REPLY &&
+           (payload[0] != SLASHVIBE_TX_USB_PING_REQUEST ||
+            (request->payload_length == SLASHVIBE_AW_UART_PAYLOAD_SIZE &&
+             payload[2] == SLASHVIBE_TX_USB_PING_MAGIC_0 &&
+             payload[3] == SLASHVIBE_TX_USB_PING_MAGIC_1));
+}
+
 typedef enum {
     SLASHVIBE_TX_USB_SHIP_QUERY = 0,
     SLASHVIBE_TX_USB_SHIP_ARM = 1,
@@ -155,7 +175,21 @@ typedef struct {
     uint8_t log_rx_head;
     uint8_t log_rx_count;
     uint64_t shipping_deadline_us;
+    struct {
+        uint16_t sequence;
+        uint16_t last_extension_sequence;
+        slashvibe_tx_usb_control_frame_t reply;
+        uint8_t token;
+        bool ping;
+        bool guard_token;
+    } control;
 } slashvibe_tx_usb_session_t;
+
+/* Only the TX USB worker encodes channel 1 under the session lock. This never blocks.
+ * Success reserves a reply slot. Clear control.sequence on receipt, timeout or cancellation. */
+bool slashvibe_tx_usb_session_encode_control(slashvibe_tx_usb_session_t *session,
+    const slashvibe_tx_usb_control_frame_t *request, uint8_t *wire, size_t capacity,
+    size_t *length);
 
 /* One bounded request; no automatic replay after a timeout/disconnect.
  * Only an OK/NORMAL QUERY or CANCEL releases the maintenance guard. */

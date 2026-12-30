@@ -1,7 +1,7 @@
 set(ota_sources src/inspect.c src/partition_layout.c src/session/usb_ota_session_runtime.c src/journal/slashvibe_ota_attempt_record.c
                 src/health/slashvibe_boot_health_policy.c)
 set(ota_private_requires app_update nvs_flash mbedtls spi_flash freertos esp_system log)
-if(CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL)
+if(CONFIG_SLASHVIBE_BOARD_SCREEN_P4)
     list(APPEND ota_sources src/health/slashvibe_boot_health.c)
 endif()
 idf_component_register(SRCS ${ota_sources} INCLUDE_DIRS include PRIV_INCLUDE_DIRS private

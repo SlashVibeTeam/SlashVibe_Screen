@@ -17,6 +17,7 @@
 static const char *TAG = "usb_cdc";
 
 static TaskHandle_t s_cdc_rx_task;
+static uint32_t s_poll_wait_ms = USB_CDC_RX_WAIT_MS;
 static usb_cdc_runtime_ops_t s_ops;
 static void cdc_line_state(uint8_t itf, bool dtr, bool rts);
 static void cdc_received(uint8_t itf);
@@ -111,13 +112,22 @@ static bool batch_is_current(void *context)
     return *generation == usb_cdc_runtime_connection_generation();
 }
 
+void usb_cdc_runtime_limit_poll_wait(uint32_t delay_ms)
+{
+    if (delay_ms < s_poll_wait_ms) {
+        s_poll_wait_ms = delay_ms;
+    }
+}
+
 static void usb_cdc_rx_task(void *arg)
 {
     (void)arg;
 
     uint8_t buf[512];
     while(1) {
-        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(USB_CDC_RX_WAIT_MS));
+        TickType_t wait = pdMS_TO_TICKS(s_poll_wait_ms);
+        s_poll_wait_ms = USB_CDC_RX_WAIT_MS;
+        (void)ulTaskNotifyTake(pdTRUE, wait ? wait : 1);
         uint32_t events = usb_cdc_runtime_take_pending_events();
         if((events & USB_CDC_RUNTIME_EVENT_PHYSICAL_DISCONNECT) != 0U) {
             s_ops.disconnect();

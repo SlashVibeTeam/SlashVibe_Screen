@@ -15,7 +15,7 @@ extern "C" {
  * TinyUSB's DMA-capable placement. */
 #if defined(ESP_PLATFORM) && CONFIG_SLASHVIBE_USB_AUDIO_ENABLE
 #if !CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY
-#error "V6 UAC PCM buffers require external BSS"
+#error "Screen P4 UAC PCM buffers require external BSS"
 #endif
 #include "esp_attr.h"
 #define SV_UAC_PCM_STORAGE EXT_RAM_BSS_ATTR
@@ -81,14 +81,14 @@ extern "C" {
 
 /* Keep the playback batch size and feedback operating point independent of FIFO headroom. */
 #define UAC_SPK_SERVICE_WINDOW_BYTES (CFG_TUD_AUDIO_FUNC_1_FORMAT_1_EP_SZ_OUT * (SPK_INTERVAL_MS + 1))
-#if CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL && CONFIG_USB_DEVICE_UAC_AS_PART && \
+#if CONFIG_SLASHVIBE_BOARD_SCREEN_P4 && CONFIG_USB_DEVICE_UAC_AS_PART && \
     CONFIG_SLASHVIBE_USB_AUDIO_ENABLE && CONFIG_TINYUSB_MODE_DMA && SPEAK_CHANNEL_NUM
 /* TinyUSB's native FIFO accepts at most 32 KiB. Its Audio class still requires
  * one packet of software FIFO storage when RX is routed to our wider ring. */
 #define UAC_SPK_RING_BYTES                       (100u * 1024u)
 #define UAC_SPK_FEEDBACK_LEVEL_MAX               4096u
 #define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ     CFG_TUD_AUDIO_FUNC_1_FORMAT_1_EP_SZ_OUT
-#elif CONFIG_SLASHVIBE_BOARD_REAL_V6_BOE_3_97_NO_SMALL
+#elif CONFIG_SLASHVIBE_BOARD_SCREEN_P4
 #define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ     4096
 #else
 #define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ     UAC_SPK_SERVICE_WINDOW_BYTES

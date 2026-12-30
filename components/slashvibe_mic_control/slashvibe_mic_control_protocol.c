@@ -1,4 +1,5 @@
 #include "slashvibe_mic_control_protocol.h"
+#include "sv_ac710_aux.h"
 #include "slashvibe_wire.h"
 
 #include <string.h>
@@ -37,21 +38,45 @@ uint16_t slashvibe_mic_uart_sequence_next(uint16_t current)
     return current == 0u ? 1u : current;
 }
 
-
-
-static bool channel_valid(uint8_t channel, bool ac710)
+static bool channel_valid(uint8_t channel, slashvibe_mic_uart_mode_t mode)
 {
-    return channel == SLASHVIBE_MIC_UART_CHANNEL_CONTROL ||
-           (ac710 ? (channel == SLASHVIBE_MIC_UART_CHANNEL_OTA ||
-                     channel == SLASHVIBE_MIC_UART_CHANNEL_POWER ||
-                     channel == SLASHVIBE_MIC_UART_CHANNEL_WIRED_PAIR) :
-                    channel == SLASHVIBE_MIC_UART_CHANNEL_OTA);
+    if (channel < SLASHVIBE_MIC_UART_CHANNEL_CONTROL) {
+        return false;
+    }
+    switch (mode) {
+    case SLASHVIBE_MIC_UART_MODE_LEGACY:
+        return channel <= SLASHVIBE_MIC_UART_CHANNEL_OTA;
+    case SLASHVIBE_MIC_UART_MODE_AC710:
+        return channel <= SLASHVIBE_MIC_UART_CHANNEL_WIRED_PAIR;
+    case SLASHVIBE_MIC_UART_MODE_V7:
+        return channel <= SLASHVIBE_MIC_UART_CHANNEL_MAX;
+    default:
+        return false;
+    }
 }
 
-static bool payload_valid(uint8_t channel, uint16_t length, bool ac710)
+static bool payload_valid(uint8_t channel, uint16_t length, slashvibe_mic_uart_mode_t mode,
+                          const uint8_t *request)
 {
-    if (!ac710) return length <= SLASHVIBE_MIC_UART_MAX_PAYLOAD;
-    if (channel == SLASHVIBE_MIC_UART_CHANNEL_OTA) return length >= 1u && length <= 197u;
+    if (mode == SLASHVIBE_MIC_UART_MODE_LEGACY) {
+        return length <= SLASHVIBE_MIC_UART_MAX_PAYLOAD;
+    }
+    if (mode == SLASHVIBE_MIC_UART_MODE_V7 && channel == SLASHVIBE_MIC_UART_CHANNEL_HAPTIC) {
+        /* Only a downlink PLAY_CUSTOM has an extended body. Replies stay short. */
+        const bool custom = request && length && request[0] == SV_AC710_AUX_HAPTIC_PLAY_CUSTOM;
+        return length == (custom ? SV_AC710_AUX_HAPTIC_CUSTOM_SIZE : SV_AC710_AUX_CONTROL_SIZE);
+    }
+    if (mode == SLASHVIBE_MIC_UART_MODE_V7 && !request) {
+        if (channel == SLASHVIBE_MIC_UART_CHANNEL_OTA) {
+            return length == 13u;
+        }
+        if (channel == SLASHVIBE_MIC_UART_CHANNEL_IMU) {
+            return length == 4u || length == 13u;
+        }
+    }
+    if (channel == SLASHVIBE_MIC_UART_CHANNEL_OTA) {
+        return length >= 1u && length <= 197u;
+    }
     return length == (channel == SLASHVIBE_MIC_UART_CHANNEL_WIRED_PAIR ? 8u : 4u);
 }
 
@@ -63,12 +88,14 @@ static bool encode_frame(
     uint8_t *wire,
     size_t wire_capacity,
     size_t *wire_length,
-    bool ac710)
+    slashvibe_mic_uart_mode_t mode)
 {
-    if (!channel_valid(channel, ac710) ||
-        sequence == 0u || !payload_valid(channel, payload_length, ac710) ||
-        (payload_length != 0u && payload == NULL) || wire == NULL ||
-        wire_length == NULL || wire_capacity < 2u) return false;
+    if (!channel_valid(channel, mode) ||
+        sequence == 0u || (payload_length != 0u && payload == NULL) ||
+        !payload_valid(channel, payload_length, mode, payload) || wire == NULL ||
+        wire_length == NULL || wire_capacity < 2u) {
+        return false;
+    }
 
     uint8_t decoded[SLASHVIBE_MIC_UART_MAX_DECODED_RECORD];
     const size_t decoded_length = SLASHVIBE_MIC_UART_HEADER_SIZE +
@@ -98,7 +125,7 @@ bool slashvibe_mic_uart_encode_frame(
     size_t *wire_length)
 {
     return encode_frame(channel, sequence, payload, payload_length, wire,
-                        wire_capacity, wire_length, false);
+                        wire_capacity, wire_length, SLASHVIBE_MIC_UART_MODE_LEGACY);
 }
 
 bool slashvibe_mic_uart_encode_ac710_frame(
@@ -107,14 +134,23 @@ bool slashvibe_mic_uart_encode_ac710_frame(
     size_t *wire_length)
 {
     return encode_frame(channel, sequence, payload, payload_length, wire,
-                        wire_capacity, wire_length, true);
+                        wire_capacity, wire_length, SLASHVIBE_MIC_UART_MODE_AC710);
+}
+
+bool slashvibe_mic_uart_encode_v7_frame(
+    uint8_t channel, uint16_t sequence, const uint8_t *payload,
+    uint16_t payload_length, uint8_t *wire, size_t wire_capacity,
+    size_t *wire_length)
+{
+    return encode_frame(channel, sequence, payload, payload_length, wire,
+                        wire_capacity, wire_length, SLASHVIBE_MIC_UART_MODE_V7);
 }
 
 static slashvibe_mic_uart_frame_result_t validate_decoded(
     const uint8_t *decoded,
     size_t decoded_length,
     slashvibe_mic_uart_frame_t *frame,
-    bool ac710)
+    slashvibe_mic_uart_mode_t mode)
 {
     if (decoded == NULL || frame == NULL) {
         return SLASHVIBE_MIC_UART_FRAME_TOO_SHORT;
@@ -129,7 +165,7 @@ static slashvibe_mic_uart_frame_result_t validate_decoded(
     if (decoded[0] != SLASHVIBE_MIC_UART_VERSION) {
         return SLASHVIBE_MIC_UART_FRAME_VERSION_INVALID;
     }
-    if (!channel_valid(decoded[1], ac710)) {
+    if (!channel_valid(decoded[1], mode)) {
         return SLASHVIBE_MIC_UART_FRAME_CHANNEL_INVALID;
     }
     const uint16_t sequence = read_u16_le(decoded + 2u);
@@ -137,7 +173,7 @@ static slashvibe_mic_uart_frame_result_t validate_decoded(
     const uint16_t payload_length = read_u16_le(decoded + 4u);
     const size_t expected_length = SLASHVIBE_MIC_UART_HEADER_SIZE +
                                    payload_length + SLASHVIBE_MIC_UART_CRC_SIZE;
-    if (!payload_valid(decoded[1], payload_length, ac710) ||
+    if (!payload_valid(decoded[1], payload_length, mode, NULL) ||
         decoded_length != expected_length) {
         return SLASHVIBE_MIC_UART_FRAME_LENGTH_INVALID;
     }
@@ -167,13 +203,23 @@ slashvibe_mic_uart_frame_result_t slashvibe_mic_uart_validate_decoded(
     const uint8_t *decoded, size_t decoded_length,
     slashvibe_mic_uart_frame_t *frame)
 {
-    return validate_decoded(decoded, decoded_length, frame, false);
+    return validate_decoded(decoded, decoded_length, frame, SLASHVIBE_MIC_UART_MODE_LEGACY);
 }
 
 void slashvibe_mic_uart_protocol_init_ac710(slashvibe_mic_uart_protocol_t *protocol)
 {
     slashvibe_mic_uart_protocol_init(protocol);
-    if (protocol != NULL) protocol->ac710_compat = true;
+    if (protocol != NULL) {
+        protocol->mode = SLASHVIBE_MIC_UART_MODE_AC710;
+    }
+}
+
+void slashvibe_mic_uart_protocol_init_v7(slashvibe_mic_uart_protocol_t *protocol)
+{
+    slashvibe_mic_uart_protocol_init(protocol);
+    if (protocol != NULL) {
+        protocol->mode = SLASHVIBE_MIC_UART_MODE_V7;
+    }
 }
 
 static void count_result(slashvibe_mic_uart_protocol_t *protocol,
@@ -224,7 +270,7 @@ static void parse_record(slashvibe_mic_uart_protocol_t *protocol,
     slashvibe_mic_uart_frame_t frame;
     const slashvibe_mic_uart_frame_result_t result =
         validate_decoded(protocol->decoded_record, decoded_length, &frame,
-                         protocol->ac710_compat);
+                         protocol->mode);
     if (result != SLASHVIBE_MIC_UART_FRAME_OK) {
         count_result(protocol, result);
         return;

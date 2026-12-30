@@ -11,9 +11,8 @@
 #include "bsp/mic_tx_usb.h"
 #include "usb_ota_session_runtime.h"
 
-/* Payload/state ABI follows AC710TX bcbd882d5f20643cb7c28b6e1615c1a5f762cd57.
- * The single CDC reader calls this bounded stop-and-wait adapter. UART RX stays
- * in MicControl's task; no second reader and no blocking work in a critical section. */
+/* The single CDC reader calls this bounded stop-and-wait adapter. MicControl owns UART RX.
+ * Match each channel 2 status to the outstanding sequence outside critical sections. */
 enum { RUNNING, ENTERING, READY, RECEIVING, VERIFYING, BURNING, REBOOT_PENDING, ABORTING };
 enum { BEGIN = 1, DATA, END, ABORT, QUERY, STATUS = 0x80 };
 #define RX_IMAGE_MAX 0xFB000u
@@ -22,6 +21,10 @@ static bool s_end_sent;
 static uint32_t s_size;
 static uint32_t s_offset;
 static uint16_t s_sequence;
+/* Retain this across CDC reconnects so a new QUERY can reconcile an earlier END. */
+static uint32_t s_display_id;
+/* A disconnect during STATUS can leave the display waiting after END was reconciled. */
+static bool s_display_end_pending;
 
 bool slashvibe_rx_uart_ota_bridge_is_active(void)
 {
@@ -32,6 +35,7 @@ void slashvibe_rx_uart_ota_bridge_disconnect(void)
 {
     if(s_session) slashvibe_mic_ota_release();
     s_session = false;
+    sv_hostlink_maintenance_display_query(s_display_id, 0, false);
     /* A committed END can still reboot the RX after the host disconnects. */
 }
 
@@ -96,7 +100,8 @@ bool slashvibe_rx_uart_ota_bridge_process(const usb_ota_bin_frame_t *f, uint32_t
     }
     if (other_owner()) { sv_bridge_error(&origin, ESP_FAIL, "P4 OTA, TX OTA or pairing owns maintenance"); return true; }
     const bool temporary = !s_session;
-    if (temporary && !s_end_sent && sv_hostlink_maintenance_platform()->settings_command_active()) {
+    if (temporary && !s_end_sent &&
+        sv_hostlink_maintenance_platform()->controller_command_active()) {
         sv_bridge_error(&origin, ESP_FAIL, "Hall exchange owns maintenance"); return true;
     }
     if (temporary && !slashvibe_mic_ota_claim()) {
@@ -108,8 +113,17 @@ bool slashvibe_rx_uart_ota_bridge_process(const usb_ota_bin_frame_t *f, uint32_t
         if (temporary) slashvibe_mic_ota_release();
         sv_bridge_error(&origin, ESP_FAIL, "maintenance owner changed"); return true;
     }
-    if (op == BEGIN) { s_session = true; s_size = f->arg0; s_offset = 0; sv_hostlink_maintenance_display_begin(3, s_size); }
-    if (op == END) s_end_sent = true;
+    if (op == BEGIN) {
+        s_session = true;
+        s_size = f->arg0;
+        s_offset = 0;
+        s_display_end_pending = false;
+        s_display_id = sv_hostlink_maintenance_display_begin(3, s_size, read32(f->payload + 2));
+    }
+    if (op == END) {
+        s_end_sent = true;
+        s_display_end_pending = true;
+    }
     if (++s_sequence == 0) ++s_sequence;
     const uint16_t sequence = s_sequence;
     const uint64_t timeout_us = slashvibe_mic_ota_request_timeout_us(op);
@@ -152,8 +166,21 @@ bool slashvibe_rx_uart_ota_bridge_process(const usb_ota_bin_frame_t *f, uint32_t
             (op == END && state == REBOOT_PENDING && offset == s_size) ||
             (op == ABORT && (state == RUNNING || state == ABORTING));
         if (accepted) {
-            if (op == DATA) { s_offset = expected; sv_hostlink_maintenance_display_progress(3, s_offset); }
-            if (op == END) sv_hostlink_maintenance_display_verifying(3);
+            if (op == DATA) {
+                s_offset = expected;
+            }
+            if (s_display_id && sv_bridge_current(&origin)) {
+                if (op == DATA) {
+                    sv_hostlink_maintenance_display_progress(s_display_id, s_offset);
+                } else if (op == END) {
+                    sv_hostlink_maintenance_display_verifying(s_display_id);
+                } else if (op == QUERY) {
+                    const bool running = state == RUNNING && p[2] == 0 && offset == 0;
+                    sv_hostlink_maintenance_display_query(s_display_id,
+                        running ? read32(p + 9) : 0, s_end_sent || s_display_end_pending);
+                    s_display_end_pending = false;
+                }
+            }
             if (op == ABORT || (op == QUERY && state == RUNNING && offset == 0)) {
                 s_session = false; s_end_sent = false;
             }

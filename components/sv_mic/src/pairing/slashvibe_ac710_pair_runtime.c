@@ -7,10 +7,10 @@ static sv_mic_pair_platform_t s_pair_platform;
 esp_err_t sv_mic_pair_configure_platform(const sv_mic_pair_platform_t *platform)
 {
     if(platform == NULL || platform->system_update_active == NULL ||
-       platform->settings_command_active == NULL) return ESP_ERR_INVALID_ARG;
+       platform->controller_command_active == NULL) return ESP_ERR_INVALID_ARG;
     if(s_pair_platform.system_update_active != NULL) {
         return s_pair_platform.system_update_active == platform->system_update_active &&
-               s_pair_platform.settings_command_active == platform->settings_command_active
+               s_pair_platform.controller_command_active == platform->controller_command_active
                    ? ESP_OK : ESP_ERR_INVALID_STATE;
     }
     s_pair_platform = *platform;
@@ -142,7 +142,7 @@ static void pair_begin(const pair_request_t *request)
         pair_finish(SLASHVIBE_AC710_PAIR_FAILURE_SCREEN_OTA, ESP_ERR_INVALID_STATE);
         return;
     }
-    if (slashvibe_mic_control_hall_active()) {
+    if (slashvibe_mic_control_exchange_active()) {
         pair_finish(SLASHVIBE_AC710_PAIR_FAILURE_START, ESP_ERR_INVALID_STATE);
         return;
     }
@@ -304,7 +304,10 @@ esp_err_t slashvibe_ac710_pair_runtime_start(void)
 esp_err_t slashvibe_ac710_pair_runtime_start_with_hall_range(uint32_t hall_range_mv)
 {
     if (hall_range_mv > SLASHVIBE_AC710_PAIR_HALL_RANGE_MAX_MV) return ESP_ERR_INVALID_ARG;
-    if ((s_pair_platform.settings_command_active == NULL || s_pair_platform.settings_command_active()) || slashvibe_mic_control_hall_active()) return ESP_ERR_INVALID_STATE;
+    if (s_pair_platform.controller_command_active == NULL ||
+        s_pair_platform.controller_command_active() || slashvibe_mic_control_exchange_active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
     if (((s_pair_platform.system_update_active == NULL || s_pair_platform.system_update_active()) || slashvibe_mic_ota_active())) return ESP_ERR_INVALID_STATE;
     const esp_err_t result = slashvibe_ac710_pair_runtime_init();
     if (result != ESP_OK) return result;

@@ -112,6 +112,12 @@ bool sv_streaming_is_active(void)
     return atomic_load(&s_active);
 }
 
+uint32_t sv_streaming_session(void)
+{
+    return atomic_load(&s_active) && !atomic_load(&s_usb_session_reset)
+               ? atomic_load(&s_generation) : 0;
+}
+
 void sv_streaming_usb_session_reset(void)
 {
     atomic_store(&s_usb_session_reset, true);

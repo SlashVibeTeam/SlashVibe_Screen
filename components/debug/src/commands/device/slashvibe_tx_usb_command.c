@@ -284,15 +284,23 @@ esp_err_t slashvibe_tx_usb_command_run(
         slashvibe_ac710_pair_runtime_get_status(&status);
         char line[320];
         snprintf(line, sizeof(line),
-                 "SVDBG:TXUSB PAIR_STATUS state=%s active=%d rx_confirmed=%d tx_confirmed=%d failure=%s bridge_error=%u queue_drops=%" PRIu32 " elapsed_ms=%" PRIu32 " result=%s requested_hall_range_mv=%" PRIu32,
+                 "SVDBG:TXUSB PAIR_STATUS state=%s active=%d rx_confirmed=%d tx_confirmed=%d "
+                 "failure=%s bridge_error=%u queue_drops=%" PRIu32 " elapsed_ms=%" PRIu32
+                 " result=%s",
                  pair_state_name(status.state), status.active, status.rx_confirmed,
                  status.tx_confirmed, pair_failure_name(status.failure),
                  (unsigned int)status.bridge_error, status.queue_drops,
-                 status.elapsed_ms, esp_err_to_name(status.result), status.requested_hall_range_mv);
+                 status.elapsed_ms, esp_err_to_name(status.result));
+#if CONFIG_SLASHVIBE_TX_HALL
+        /* The Mac detects Hall range support by the presence of this field. */
+        const size_t used = strlen(line);
+        snprintf(line + used, sizeof(line) - used, " requested_hall_range_mv=%" PRIu32,
+                 status.requested_hall_range_mv);
+#endif
         emit(io, user_ctx, line);
         return ESP_OK;
     }
-    if (strcmp(arg, "SHIP_STATUS") == 0) {
+    if (SLASHVIBE_TX_USB_SHIPPING_SUPPORTED && strcmp(arg, "SHIP_STATUS") == 0) {
         slashvibe_tx_usb_runtime_status_t status;
         slashvibe_tx_usb_runtime_get_status(&status);
         const slashvibe_tx_usb_ship_status_t *ship = &status.session.shipping;
@@ -305,12 +313,25 @@ esp_err_t slashvibe_tx_usb_command_run(
         emit(io, user_ctx, line);
         return ESP_OK;
     }
-    const bool shipping = strcmp(arg, "SHIP_QUERY") == 0 ||
-        strcmp(arg, "SHIP_ARM") == 0 || strcmp(arg, "SHIP_CANCEL") == 0;
+    const bool shipping = SLASHVIBE_TX_USB_SHIPPING_SUPPORTED &&
+        (strcmp(arg, "SHIP_QUERY") == 0 ||
+         strcmp(arg, "SHIP_ARM") == 0 || strcmp(arg, "SHIP_CANCEL") == 0);
     if (!shipping && strcmp(arg, "STATUS") != 0 && strcmp(arg, "TEST") != 0 &&
         strcmp(arg, "PING") != 0 && strcmp(arg, "QUERY") != 0) {
-        emit(io, user_ctx,
-             "SVDBG:TXUSB usage=TXUSB STATUS|PING|QUERY|TEST|DIAG|LOG|PAIR [hall_range_mv=0..3290]|PAIR_STATUS|SHIP_QUERY|SHIP_ARM|SHIP_CANCEL|SHIP_STATUS");
+        /* Older Mac apps probe SHIP_STATUS before pairing. The usage reply signals no shipping mode. */
+        emit(io, user_ctx, "SVDBG:TXUSB usage=TXUSB STATUS|PING|QUERY|TEST|DIAG"
+#if CONFIG_SLASHVIBE_TX_HALL
+             "|LOG|PAIR [hall_range_mv=0..3290]|PAIR_STATUS"
+#else
+             "|PAIR|PAIR_STATUS"
+#if CONFIG_DEBUG_LOG_ENABLE || CONFIG_SLASHVIBE_TX_USB_LOG_READ
+             "|LOG"
+#endif
+#endif
+#if SLASHVIBE_TX_USB_SHIPPING_SUPPORTED
+             "|SHIP_QUERY|SHIP_ARM|SHIP_CANCEL|SHIP_STATUS"
+#endif
+        );
         return ESP_ERR_INVALID_ARG;
     }
 

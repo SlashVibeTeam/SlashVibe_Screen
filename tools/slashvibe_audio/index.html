@@ -1,0 +1,1104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; media-src blob:; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>SlashVibe Audio</title>
+<style>
+:root {
+  --ink:#222529; --sub:#646970; --orange:#ff6328; --paper:#f5f6f7;
+  --line:#d4d6d8; --glass:#181a1e; --led:#ff8039;
+  font:15px/1.5 "Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ink); background:#e4e6e8; font-synthesis:none;
+}
+* {box-sizing:border-box}
+body {
+  min-height:100vh; min-height:100svh; margin:0; padding:32px 20px; display:grid; place-items:center;
+  background:radial-gradient(ellipse at 48% 20%,#f7f8f9 0,#e9ebed 58%,#d9dcdf);
+}
+button,select,input {font:inherit; color:inherit; cursor:pointer; touch-action:manipulation}
+button {display:inline-flex; align-items:center; justify-content:center; gap:8px; border:0; background:none; padding:0}
+button:disabled,input:disabled {cursor:default; opacity:.41}
+button:focus-visible,select:focus-visible,input:focus-visible {outline:3px solid #3977da; outline-offset:4px}
+button:active:not(:disabled) {transform:translateY(1px)}
+svg {width:20px; height:20px; flex:none; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round}
+[hidden],.symbols {display:none!important}
+.deck {
+  width:min(900px,100%); min-width:0; padding:0 32px 30px; border-radius:30px;
+  background:linear-gradient(172deg,#fdfdfd,var(--paper) 60%,#eff0f2);
+  border:1px solid #fff;
+  box-shadow:0 1px 1px #a5abb2,0 4px 0 -1px #d6d9dd,0 5px 1px -1px #b8bdc3,
+    0 12px 18px -9px #20263230,0 38px 80px -26px #1f29384d;
+}
+header,.row,.track,.transport,.scrub,.settings,.controls,.brand,.level,.slot,.actions {
+  display:flex; align-items:center;
+}
+header,.row,.track,.transport {justify-content:space-between}
+header {height:82px; padding:0 4px}
+.brand {gap:11px; font-size:23px; letter-spacing:-.9px; font-weight:760; font-family:"Segoe UI",Arial,sans-serif}
+.brand svg {width:37px; height:30px; stroke:none; fill:var(--orange)}
+.brand span {font-weight:400; color:#6d7379; margin-left:-4px}
+.actions {gap:18px; min-width:0; margin-left:15px}
+#status {font-size:13px; color:var(--sub); min-width:0; gap:9px}
+.dot {display:inline-block; width:7px; height:7px; border-radius:50%; background:#9ea4aa; box-shadow:0 0 0 3px #91989e1a; flex:none}
+.dot.on {background:#1c9a70; box-shadow:0 0 0 3px #1c9a7017}
+.dot.off {background:#e84c20; box-shadow:0 0 0 3px #e84c2017}
+.icon {width:34px; height:34px; flex:none; border-radius:50%}
+.icon:hover:not(:disabled),.plain:hover:not(:disabled) {background:#15191d0d}
+#help {color:var(--sub)}
+.lcd {
+  color:#f9f9fb; border:2px solid #111316; border-radius:18px; padding:26px 28px 19px;
+  background:linear-gradient(164deg,#2a2d33 -24%,#191b20 52%,#14161a);
+  box-shadow:0 -2px 1px #a0a3a8,0 2px 1px white,inset 0 2px 8px #090b0f99;
+}
+.track {gap:17px}
+.disc {
+  position:relative; flex:none; width:68px; aspect-ratio:1; border-radius:50%; display:grid; place-items:center;
+  background:repeating-radial-gradient(circle,transparent 0 1px,#0005 1px 2px),
+    conic-gradient(from 28deg,#0c0d10,#46494e 10%,#0b0d10 23% 47%,#505258 61%,#0e0f12 78%);
+  border:1px solid #070809; box-shadow:0 0 0 1px #ffffff25,0 3px 9px #0009;
+}
+.disc::before,.disc::after {content:""; position:absolute; border-radius:50%}
+.disc::before {width:38%; height:38%; background:var(--orange); box-shadow:0 0 0 2px #111,0 0 0 3px #37393c}
+.disc::after {width:5px; height:5px; background:#252529; box-shadow:0 0 0 3px #ffffff28}
+.playing .disc {animation:spin 5s linear infinite}
+@keyframes spin {to {transform:rotate(360deg)}}
+.meta {min-width:0; flex:1}
+.clip {display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+h1,h2,p {margin:0}
+h1 {font-size:23px; font-weight:610; letter-spacing:.1px}
+#detail {font-size:13px; margin-top:4px; color:#b3b6be}
+#hz {color:#ff985c; font-variant-numeric:tabular-nums}
+#hz:not(:empty) {margin-right:10px}
+#browse {
+  height:41px; padding:0 16px; border-radius:9px; border:1px solid #ffffff38;
+  background:#ffffff09; font-size:14px; font-weight:500; flex:none;
+}
+#browse:hover {background:#ffffff19}
+#browse svg {width:18px}
+#scope {width:100%; height:140px; display:block; margin:23px 0 17px}
+.scrub {gap:15px; font:13px/1.5 Consolas,"SFMono-Regular",monospace; color:#c0c4cc}
+#elapsed {color:#fff}
+input[type=range] {
+  --fill:var(--orange); --rail:#d2d5d8; --pos:0%; background:transparent; padding:0; margin:0;
+  appearance:none; min-width:0; height:26px; width:100%; border-radius:4px;
+}
+input[type=range]::-webkit-slider-runnable-track {
+  background:linear-gradient(to right,var(--fill) var(--pos),var(--rail) var(--pos)); height:5px; border-radius:3px;
+}
+input[type=range]::-webkit-slider-thumb {
+  appearance:none; width:14px; height:14px; background:white; box-shadow:0 1px 4px #0004,0 0 0 1px #0001;
+  border-radius:50%; margin-top:-4.5px;
+}
+input[type=range]::-moz-range-track {height:5px; background:linear-gradient(to right,var(--fill) var(--pos),var(--rail) var(--pos)); border-radius:3px}
+input[type=range]::-moz-range-thumb {background:#fff; border-radius:50%; width:14px; height:14px; border:1px solid #0001}
+#seek {--rail:#505258}
+#seek:disabled {opacity:.75}
+#seek::-webkit-slider-thumb {width:12px; height:12px; background:var(--led); margin-top:-3.5px}
+.transport {display:grid; grid-template-columns:1fr auto 1fr; gap:10px; padding:28px 0 30px}
+.controls {gap:15px; justify-content:center}
+.controls svg,#stop svg {fill:currentColor; stroke:none}
+.controls .icon {width:44px; height:44px}
+.controls svg {width:24px; height:24px}
+#play {
+  width:70px; height:70px; color:white; border-radius:50%; border:1px solid #ec5718;
+  background:linear-gradient(#ff8042,#fa5217); box-shadow:inset 0 2px 1px #ffffff52,0 2px 0 #ca4212,0 5px 10px #be481f42;
+}
+#play svg {width:31px; height:31px}
+#play:hover {filter:brightness(1.05)}
+#play:active {box-shadow:inset 0 1px 4px #bd370f80,0 1px 1px #be481f66}
+.left {display:flex; gap:12px; align-items:center}
+.plain {font-size:14px; padding:7px 8px; border-radius:8px; white-space:nowrap}
+#count {color:var(--sub); font-size:12px; font-variant-numeric:tabular-nums}
+#stop svg {width:18px}
+.level {gap:7px; justify-self:end; width:min(100%,205px); min-width:0}
+#volume {--fill:#33383e}
+#percent {font-size:13px; min-width:40px; text-align:right; color:#4b5158; font-variant-numeric:tabular-nums}
+.settings {border-top:1px solid var(--line); gap:22px; padding:22px 5px 0}
+.field {min-width:0; flex:1.45}
+.field.rate {flex:1}
+.caption {font-size:13px; display:block; color:var(--sub); margin-bottom:7px}
+.slot,.key {
+  background:#fcfcfd; border:1px solid #d1d4d8; border-radius:10px;
+  box-shadow:0 1px 2px #1319200a; height:46px; font-size:14px; padding:0 14px; gap:10px; font-weight:500;
+}
+.slot {position:relative; width:100%; justify-content:flex-start; min-width:0}
+.slot svg,.key svg {width:18px}
+.slot .down {margin-left:auto; width:16px; color:var(--sub)}
+.slot select {
+  appearance:none; position:absolute; inset:0; width:100%; padding:0 34px 0 43px; border:0; background:transparent;
+}
+.key:hover:not(:disabled),.slot:hover {border-color:#aeb2b8; background:white}
+#tests {align-self:flex-end; color:#fafafa; background:#303338; border-color:#1e2024; padding:0 22px}
+#tests:hover {background:#222529}
+#dropMask {
+  display:grid; place-items:center; position:fixed; inset:12px; border:3px dashed var(--orange); border-radius:20px;
+  background:#ffffffef; font-size:24px; font-weight:600; z-index:3; pointer-events:none;
+}
+dialog {
+  color:var(--ink); width:min(445px,calc(100% - 32px)); border:1px solid #fff; border-radius:20px; background:var(--paper);
+  box-shadow:0 24px 80px #11182740; padding:22px 24px 25px; max-height:85svh;
+}
+dialog::backdrop {background:#161a2255; backdrop-filter:blur(5px)}
+dialog .row {margin-bottom:15px; gap:8px}
+dialog h2 {font-size:20px; margin-right:auto}
+dialog p {color:#535962; font-size:14px; margin:12px 0; line-height:1.7}
+dialog b {color:var(--ink)}
+dialog .key {height:42px}
+dialog .list {max-height:43svh; overflow:auto}
+.list button {display:flex; width:100%; justify-content:flex-start; padding:12px; gap:10px; border-radius:9px; text-align:left}
+.list button:hover {background:#e4e6e9}
+.list button[aria-pressed=true] {background:#ffebe1; color:#a2380b}
+.list .index {flex:none; font-size:13px; font-variant-numeric:tabular-nums; min-width:24px}
+#signals {width:min(548px,calc(100% - 24px)); max-height:94svh}
+#signals h3 {font-size:14px; margin:16px 0 8px}
+#signals p {font-size:13px; margin:14px 0 0}
+#classics,#sounds {display:grid; gap:9px; grid-template-columns:repeat(2,minmax(0,1fr))}
+#classics {grid-template-columns:repeat(3,minmax(0,1fr))}
+[data-demo] {
+  display:block; text-align:left; padding:9px 12px; border-radius:11px; font-size:14px; font-weight:600;
+  border:1px solid #dadcdf; background:white; box-shadow:0 1px 2px #17192108;
+}
+[data-demo] small {display:block; color:var(--sub); font-size:12px; font-weight:400}
+[data-demo]:hover,[data-demo][aria-pressed=true] {border-color:var(--orange); background:#fff8f4}
+[data-demo] svg {width:32px; height:22px; color:#d7551c; stroke-width:2}
+#sounds button {display:flex; justify-content:flex-start; gap:12px}
+.cover {
+  height:64px; display:flex; align-items:center; padding:0 13px; border-radius:7px; margin:-3px -6px 7px;
+  background:repeating-radial-gradient(circle at 85% 90%,transparent 0 3px,#ffefe04d 4px 5px),#b24b28;
+}
+[data-demo=canon] .cover {background:repeating-radial-gradient(ellipse at 90% 5%,transparent 0 5px,#eeffef52 6px 7px),#336465}
+[data-demo=joy] .cover {background:repeating-radial-gradient(circle at 79% 50%,transparent 0 4px,#fff6e055 5px 6px),#424564}
+.cover svg {width:26px; height:26px; border-radius:50%; padding:5px; fill:#23252a; background:#fff; stroke:none}
+#authorize {width:100%}
+#notice {color:#9c351a; font-size:14px; margin:14px 2px 0; line-height:1.6}
+#deviceInfo,#testDevice {overflow-wrap:anywhere}
+@media (max-width:515px) {
+  #signals {padding:12px}
+  #signals .row {margin-bottom:10px}
+  #signals h3 {margin:10px 0 6px}
+  #classics,#sounds {gap:6px}
+  [data-demo] {font-size:13px; padding:7px}
+  [data-demo] small {font-size:11px}
+  .cover {height:46px; margin:-3px -3px 6px; padding:0 6px}
+  #sounds button {gap:5px}
+  #sounds svg {width:23px}
+}
+@media (max-width:375px) {
+  #sounds svg {display:none}
+  [data-demo] {padding:6px; font-size:12px}
+}
+@media (min-width:516px) and (max-height:660px) {
+  #signals {padding-block:14px}
+  .cover {height:46px}
+  #signals h3,#signals p {margin-top:9px}
+  #sounds button {padding-block:6px}
+}
+@media (max-width:760px) {
+  body {padding:18px 12px}
+  .deck {padding:0 19px 24px; border-radius:22px}
+  header {height:68px; padding:0}
+  .brand {font-size:20px; gap:8px}
+  .brand svg {width:30px}
+  .actions {gap:6px}
+  .lcd {padding:22px 19px 14px}
+  .controls {gap:4px}
+  .transport {padding:21px 0}
+  .level {gap:2px}
+  .left {gap:3px}
+  .settings {gap:12px; padding:17px 0 0}
+  #tests {padding:0 13px}
+  .slot {padding:0 10px; gap:7px}
+  .slot select {padding-left:35px}
+}
+@media (max-width:610px) {
+  .deck {padding:0 15px 20px}
+  .actions {margin-left:6px}
+  #status {font-size:12px}
+  #state {max-width:106px}
+  .lcd {padding:18px 15px 12px; border-radius:14px}
+  .track {gap:11px}
+  .disc {width:47px}
+  h1 {font-size:17px}
+  #detail {font-size:11px}
+  #browse {width:39px; height:39px; padding:0}
+  #browse span {display:none}
+  #scope {height:107px; margin:20px 0 12px}
+  .scrub {font-size:12px; gap:10px}
+  .transport {grid-template-columns:auto 1fr; row-gap:15px; padding:18px 0 13px}
+  .controls {grid-area:1/1/2/-1; gap:17px}
+  #play {width:61px; height:61px}
+  .plain {font-size:13px; gap:5px; padding:6px}
+  .settings {flex-wrap:wrap; gap:13px}
+  .field:first-child {flex:1 0 100%}
+  .rate {display:flex; flex-direction:column}
+  .slot,.key {height:43px}
+  #tests {padding:0 12px}
+  .caption {margin-bottom:5px}
+}
+@media (max-width:390px) {
+  .brand span,#percent {display:none}
+  .disc {width:40px}
+  #tests {padding:0 8px; gap:5px}
+  .rate .slot svg:first-child {display:none}
+  .rate .slot select {padding-left:10px}
+}
+@media (max-width:350px) {
+  .disc,#tests svg {display:none}
+  .rate .slot select {padding-right:26px}
+}
+@media (min-width:611px) and (max-height:725px) {
+  body {padding-block:12px}
+  .deck {padding-bottom:17px}
+  header {height:60px}
+  .lcd {padding-block:16px 10px}
+  #scope {height:clamp(76px,calc(100svh - 480px),132px); margin:13px 0 9px}
+  .transport {padding:15px 0}
+  #play {width:60px; height:60px}
+  .settings {padding-top:14px}
+}
+@media (prefers-reduced-motion:reduce) {.playing .disc {animation:none}}
+</style>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9a2.75 2.75 0 1 1 4.1 2.4c-1 .6-1.4 1-1.4 2M12 16.8h.01"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M2 8v-3a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v3M2 8v10a2 2 0 0 0 2 2h15l3-10H5L2.6 19"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4.2Q6 2 8 3l13 8q1.5 1 0 2L8 21q-2 1-2-1.2Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="5" y="3" width="5" height="18" rx="1.4"/><rect x="14" y="3" width="5" height="18" rx="1.4"/></symbol>
+  <symbol id="i-skip" viewBox="0 0 24 24"><path d="M4 5q0-2 1.8-1L16 11q1.4 1 0 2L5.8 20Q4 21 4 19Z"/><rect x="17" y="4" width="3.4" height="16" rx="1.4"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h15M3 10h11M3 15h7M17 17V9l4-1"/><ellipse cx="14.4" cy="17.5" rx="2.7" ry="2.3"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q2.6 3 0 6M19 6q5.4 6 0 12"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><circle cx="12" cy="14.6" r="3.5"/><path d="M12 6.5h.01" stroke-width="3"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-10v12m4-8v4"/></symbol>
+  <symbol id="i-tone" viewBox="0 0 24 24"><path d="M1 12h3c3 0 2-8 5-8s3 16 6 16 2-8 5-8h3"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M20 10a8 8 0 0 0-15-2m-1 6a8 8 0 0 0 15 2"/></symbol>
+</svg>
+<main class="deck">
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 40 32" aria-hidden="true"><path d="M0 23 7 7h7L7 23zm9 7L21 2h7L16 30zm13-4L31 6h7l-9 20z"/></svg>
+      SlashVibe <span>Audio</span>
+    </div>
+    <div class="actions">
+      <button id="status"><i id="led" class="dot"></i><span class="clip" id="state">Default</span></button>
+      <button class="icon" id="help" aria-label="Help" title="Help"><svg><use href="#i-help"/></svg></button>
+    </div>
+  </header>
+  <section class="lcd" aria-label="Audio player">
+    <div class="track">
+      <div class="disc"></div>
+      <div class="meta">
+        <h1 class="clip" id="title" aria-live="polite">Drop audio here</h1>
+        <p class="clip" id="detail"><span id="hz"></span><span id="format">MP3 · WAV · FLAC · M4A</span></p>
+      </div>
+      <button id="browse" aria-label="Choose files" title="Choose files to replace the playlist">
+        <svg><use href="#i-folder"/></svg><span>Choose files</span>
+      </button>
+      <input hidden type="file" id="files" accept="audio/*,.mp3,.wav,.flac,.m4a,.aac,.ogg,.opus" multiple>
+    </div>
+    <canvas id="scope" aria-label="Audio spectrum"></canvas>
+    <div class="scrub">
+      <span id="elapsed">00:00</span>
+      <input type="range" id="seek" aria-label="Playback position" min="0" max="1" step="0.01" value="0" disabled>
+      <span id="duration">00:00</span>
+    </div>
+  </section>
+  <div class="transport">
+    <div class="left">
+      <button class="plain" id="queue"><svg><use href="#i-list"/></svg>Playlist <span id="count">0</span></button>
+      <button class="icon" id="stop" title="Stop" aria-label="Stop" disabled><svg><use href="#i-stop"/></svg></button>
+    </div>
+    <div class="controls">
+      <button class="icon" id="prev" title="Previous track" aria-label="Previous track" disabled><svg style="transform:rotate(180deg)"><use href="#i-skip"/></svg></button>
+      <button id="play" aria-label="Play" title="Play (Space)"><svg><use href="#i-play"/></svg></button>
+      <button class="icon" id="next" title="Next track" aria-label="Next track" disabled><svg><use href="#i-skip"/></svg></button>
+    </div>
+    <div class="level">
+      <button class="icon" id="mute" title="Mute" aria-label="Mute"><svg><use href="#i-volume"/></svg></button>
+      <input type="range" id="volume" min="0" max="100" value="25" aria-label="Volume">
+      <span id="percent">25%</span>
+    </div>
+  </div>
+  <section class="settings" aria-label="Audio settings">
+    <div class="field">
+      <span class="caption">Audio output</span>
+      <button class="slot" id="output" aria-haspopup="dialog">
+        <svg><use href="#i-speaker"/></svg>
+        <span class="clip" id="deviceName">System default</span>
+        <svg class="down"><use href="#i-down"/></svg>
+      </button>
+    </div>
+    <label class="field rate">
+      <span class="caption">Processing rate</span>
+      <span class="slot">
+        <svg><use href="#i-wave"/></svg>
+        <select id="rate" title="This rate applies to browser audio processing. Your system sets the USB sample rate.">
+          <option value="0">Auto</option><option value="44100">44.1 kHz</option><option value="48000">48 kHz</option>
+        </select>
+        <svg class="down"><use href="#i-down"/></svg>
+      </span>
+    </label>
+    <button class="key" id="tests" aria-haspopup="dialog"><svg><use href="#i-tone"/></svg>Test sounds</button>
+  </section>
+  <p role="alert" id="notice" hidden></p>
+</main>
+<div id="dropMask" hidden>Drop to play</div>
+<dialog id="devices" aria-labelledby="devicesTitle">
+  <div class="row">
+    <h2 id="devicesTitle">Choose audio output</h2>
+    <button id="refresh" class="icon" title="Refresh" aria-label="Refresh"><svg><use href="#i-refresh"/></svg></button>
+  </div>
+  <div class="list" id="outputs"></div>
+  <p id="deviceInfo" role="status"></p>
+  <button class="key" id="authorize">Allow device access</button>
+</dialog>
+<dialog id="playlist" aria-labelledby="queueTitle">
+  <div class="row"><h2 id="queueTitle">Playlist</h2></div>
+  <div class="list" id="songs"></div>
+  <button class="plain" id="localList" hidden>Back to local playlist</button>
+  <p>Drop files here or choose new files to replace the playlist. Playback stays on this device.</p>
+  <button class="key" id="replace">Choose files</button>
+</dialog>
+<dialog id="signals" aria-labelledby="signalTitle">
+  <div class="row"><h2 id="signalTitle">Test sounds</h2></div>
+  <h3>Classical excerpts</h3>
+  <div id="classics"></div>
+  <h3>Test signals</h3>
+  <div id="sounds"></div>
+  <p>Playing through <b id="testDevice"></b>. Turn down the volume before selecting a track.</p>
+</dialog>
+<dialog id="guide" aria-labelledby="guideTitle">
+  <div class="row"><h2 id="guideTitle">Connect SlashVibe</h2></div>
+  <p><b>Route all Windows audio to SlashVibe</b><br>Connect the device with a USB data cable. In Windows, go to Settings → System → Sound → Output and select SV Speaker or the speaker labeled SlashVibe. Leave this player on System default. No browser permission is needed. Windows may switch speakers if you unplug the cable.</p>
+  <p><b>Route only this player</b><br>In a recent version of Edge or Chrome, open Audio output, allow device access and choose your USB speaker. Playback stops if the selected speaker disconnects. Reloading the page restores System default. If the speaker is missing, check the USB cable and device firmware.</p>
+  <p><b>Playback and sound quality</b><br>Drop one or more tracks onto the player. Press Space to play or pause. Processing rate applies to browser audio. Your system and driver set the USB format. The V6 and V7 speakers play mono audio. Start with Auto.</p>
+  <p><b>Test sounds</b><br>The player synthesizes short classical excerpts locally. Each test signal plays once. Drag the seek bar to replay a section. The spectrum shows the player output and cannot measure speaker frequency response. Open Playlist to return to your local tracks.</p>
+  <p>The browser decodes files locally without uploading them. On Windows, double-click Start.cmd to open the player. Close the launcher window when you finish.</p>
+</dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const media = navigator.mediaDevices;
+const canRoute = !!(window.AudioContext?.prototype.setSinkId && media?.enumerateDevices);
+const defaultDevice = {deviceId:'', label:'System default'};
+let selected = defaultDevice;
+let disconnected = false;
+let graph, player;
+let songs = [], index = 0;
+let localSongs = [], localIndex = 0, localTime = 0;
+let action = 0;
+const seek = $('seek'), volume = $('volume');
+const nameOf = file => file.name.replace(/\.[^.]+$/, '') || file.name;
+const playing = () => player && !player.paused && !player.ended;
+
+function notice(message = '') {
+  $('notice').textContent = message;
+  $('notice').hidden = !message;
+}
+function icon(id, shape, label) {
+  $(id).querySelector('use').setAttribute('href', '#i-' + shape);
+  $(id).setAttribute('aria-label', label);
+  $(id).title = label + (id === 'play' ? ' (Space)' : '');
+}
+function option(label, active, choose) {
+  const button = document.createElement('button');
+  button.setAttribute('aria-pressed', active);
+  const text = document.createElement('span');
+  text.className = 'clip';
+  text.textContent = label;
+  button.title = label;
+  button.append(text);
+  button.onclick = choose;
+  return button;
+}
+for (const dialog of document.querySelectorAll('dialog')) {
+  const close = document.createElement('button');
+  close.className = 'icon';
+  close.setAttribute('aria-label', 'Close');
+  close.innerHTML = '<svg><use href="#i-x"/></svg>';
+  close.onclick = () => dialog.close();
+  dialog.querySelector('.row').append(close);
+}
+$('help').onclick = () => $('guide').showModal();
+
+// Request permission only on demand. Never fall back to the default output after a disconnect.
+function displayDevice() {
+  $('deviceName').textContent = $('output').title = selected.label;
+  $('state').textContent = disconnected ? 'Unavailable' : !selected.deviceId ? 'Default'
+    : graph?.ready ? 'Connected' : 'Selected';
+  $('led').className = 'dot' + (disconnected ? ' off' : selected.deviceId && graph?.ready ? ' on' : '');
+}
+function loseDevice() {
+  disconnected = true;
+  resetAudio();
+  displayDevice();
+  const text = 'Playback stopped because the selected output is unavailable. Check the connection and choose an output again.';
+  notice(text);
+}
+function chooseDevice(device) {
+  $('devices').close();
+  const resume = playing();
+  resetAudio();
+  selected = device;
+  disconnected = false;
+  displayDevice();
+  notice();
+  if (resume) startMusic();
+}
+function showOutputs(devices) {
+  const buttons = [defaultDevice, ...devices].map(d =>
+    option(d.label, d.deviceId === selected.deviceId, () => chooseDevice(d)));
+  $('outputs').replaceChildren(...buttons);
+}
+let scanId = 0;
+async function scan() {
+  if (!canRoute) {
+    $('deviceInfo').textContent = 'Select an output in Windows sound settings. To choose a speaker here, open the local address shown by Start.cmd in a recent version of Edge or Chrome.';
+    $('authorize').hidden = true;
+    return;
+  }
+  const request = ++scanId;
+  try {
+    const all = await media.enumerateDevices();
+    if (request !== scanId) return;
+    const priority = d => /SV Speaker|SlashVibe|303a:40a2/i.test(d.label) ? 1 : 0;
+    const devices = all.filter(d => d.kind === 'audiooutput' && d.label &&
+      d.deviceId && !['default','communications'].includes(d.deviceId))
+      .sort((a, b) => priority(b) - priority(a));
+    showOutputs(devices);
+    if (selected.deviceId && !disconnected && !devices.some(d => d.deviceId === selected.deviceId)) {
+      loseDevice();
+    }
+    $('authorize').hidden = devices.length > 0 && !media.selectAudioOutput;
+    $('deviceInfo').textContent = devices.length
+      ? 'Choose SV Speaker or the speaker labeled SlashVibe. System default follows your Windows output settings.'
+      : media.selectAudioOutput ? 'Choose a speaker in the browser prompt and allow access.'
+      : 'Edge or Chrome may request microphone access to list speakers. This page closes the input immediately without recording. You can also choose a speaker in Windows sound settings.';
+  } catch {
+    if (request === scanId) $('deviceInfo').textContent = 'Could not list devices. Check browser permissions and refresh.';
+  }
+}
+$('authorize').onclick = async () => {
+  $('authorize').disabled = true;
+  try {
+    if (media.selectAudioOutput) {
+      const device = await media.selectAudioOutput();
+      if ($('devices').open) chooseDevice(device);
+    } else {
+      const stream = await media.getUserMedia({audio:true});
+      stream.getTracks().forEach(track => track.stop());
+    }
+    await scan();
+    if ($('outputs').childElementCount < 2) {
+      $('deviceInfo').textContent = 'No speakers are available. Check the USB connection or set a default output in Windows sound settings.';
+    }
+  } catch {
+    $('deviceInfo').textContent = 'Device access was denied. Allow microphone access in the site settings and try again, or set SV Speaker as the Windows output and choose System default here.';
+  } finally {
+    $('authorize').disabled = false;
+  }
+};
+$('refresh').onclick = scan;
+$('output').onclick = $('status').onclick = () => {
+  $('devices').showModal();
+  scan();
+};
+showOutputs([]);
+media?.addEventListener('devicechange', scan);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) scan(); });
+scan();
+
+// Tracks and test tones share one context. Dispose of the old graph and media element on output or rate changes.
+function bounded(promise) {
+  let timer;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Audio startup timed out. Press Play to try again.')), 6000);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+function audioGraph() {
+  if (disconnected) throw new Error('Choose an audio output again first.');
+  if (!window.AudioContext) throw new Error('Use a recent version of Edge or Chrome to play audio.');
+  if (graph) return graph;
+  const rate = Number($('rate').value);
+  const ctx = new AudioContext(rate ? {sampleRate:rate} : {});
+  const gain = ctx.createGain(), analyser = ctx.createAnalyser();
+  analyser.fftSize = 4096;
+  analyser.smoothingTimeConstant = .78;
+  gain.gain.value = volume.valueAsNumber / 100;
+  gain.connect(analyser).connect(ctx.destination);
+  const current = {ctx, gain, analyser, ready:false};
+  graph = current;
+  ctx.addEventListener('error', () => {
+    if (current !== graph) return;
+    if (selected.deviceId) return loseDevice();
+    resetAudio();
+    notice('System audio is unavailable. Check sound settings and try again.');
+  });
+  // Connect sources only after routing succeeds to avoid a burst on the default output.
+  current.route = selected.deviceId ? ctx.setSinkId(selected.deviceId) : Promise.resolve();
+  return current;
+}
+async function startAudio(makeSound) {
+  const id = ++action;
+  notice();
+  try {
+    const g = audioGraph();
+    await bounded(Promise.all([g.route, g.ctx.resume()]));
+    if (id !== action) return;
+    if (selected.deviceId && g.ctx.sinkId !== selected.deviceId) {
+      loseDevice();
+      return;
+    }
+    g.ready = true;
+    if ($('rate').value === '0') $('rate').options[0].textContent = 'Auto (' + g.ctx.sampleRate / 1000 + ' kHz)';
+    displayDevice();
+    await makeSound(g);
+  } catch (error) {
+    if (id !== action) return;
+    if (selected.deviceId && !graph?.ready && graph?.ctx.sinkId !== selected.deviceId) return loseDevice();
+    resetAudio();
+    const message = error.name === 'NotAllowedError' ? 'Your browser blocked autoplay. Press Play to start.'
+      : error.name === 'NotSupportedError' ? 'Could not decode this track. Try another MP3, WAV or FLAC file.'
+      : 'Could not start playback. ' + error.message;
+    notice(message);
+  }
+}
+let savedTime = 0;
+function releasePlayer() {
+  if (!player) return;
+  const old = player;
+  player = null;
+  graph?.source?.disconnect();
+  old.pause();
+  URL.revokeObjectURL(old.src);
+  old.removeAttribute('src');
+  old.load();
+}
+function resetAudio() {
+  pauseMusic();
+  if (player) savedTime = player.currentTime;
+  releasePlayer();
+  if (graph) {
+    graph.ctx.close().catch(() => notice('Could not close the previous audio output. Reload this page.'));
+    graph = null;
+  }
+  $('rate').options[0].textContent = 'Auto';
+  displayDevice();
+}
+$('rate').onchange = () => {
+  const resume = playing();
+  resetAudio();
+  if (resume) startMusic();
+};
+let unmuteLevel = 25;
+function level() {
+  const value = volume.valueAsNumber;
+  if (value) unmuteLevel = value;
+  if (graph) graph.gain.gain.setTargetAtTime(value / 100, graph.ctx.currentTime, .012);
+  volume.style.setProperty('--pos', value + '%');
+  $('percent').textContent = value + '%';
+  icon('mute', value ? 'volume' : 'mute', value ? 'Mute' : 'Unmute');
+}
+volume.oninput = level;
+$('mute').onclick = () => {
+  volume.value = volume.valueAsNumber ? 0 : unmuteLevel;
+  level();
+};
+level();
+
+function time(seconds) {
+  const pad = value => String(Math.floor(value)).padStart(2, '0');
+  return pad(seconds / 60) + ':' + pad(seconds % 60);
+}
+function position(seconds, duration) {
+  const available = Number.isFinite(duration) && duration > 0;
+  seek.disabled = !available;
+  seek.max = available ? duration : 1;
+  seek.value = available ? seconds : 0;
+  seek.style.setProperty('--pos', (seek.valueAsNumber / seek.max * 100) + '%');
+  $('elapsed').textContent = time(seek.valueAsNumber);
+  $('duration').textContent = available ? time(duration) : '00:00';
+  showFrequency(available && seconds < duration ? seconds : 0);
+}
+function showFrequency(seconds) {
+  const track = songs[index];
+  const label = track?.frequency && seconds < track.seconds ? track.frequency(seconds) + ' Hz' : '';
+  if ($('hz').textContent !== label) $('hz').textContent = label;
+}
+seek.oninput = () => {
+  savedTime = seek.valueAsNumber;
+  if (player) player.currentTime = savedTime;
+  position(savedTime, Number(seek.max));
+};
+function transport() {
+  const active = !!playing();
+  document.body.classList.toggle('playing', active);
+  icon('play', active ? 'pause' : 'play', active ? 'Pause' : 'Play');
+  $('stop').disabled = !songs.length;
+  $('prev').disabled = $('next').disabled = songs.length < 2;
+  $('count').textContent = songs.length;
+  draw();
+}
+function pauseMusic() {
+  ++action;
+  player?.pause();
+  transport();
+}
+function openTrack(g) {
+  const audio = new Audio();
+  player = audio;
+  g.source = g.ctx.createMediaElementSource(audio);
+  g.source.connect(g.gain);
+  audio.onloadedmetadata = () => {
+    if (audio !== player) return;
+    if (savedTime && savedTime < audio.duration) audio.currentTime = savedTime;
+    position(audio.currentTime, audio.duration);
+  };
+  audio.ontimeupdate = () => { if (audio === player) position(audio.currentTime, audio.duration); };
+  audio.onplaying = audio.onpause = () => { if (audio === player) transport(); };
+  audio.onended = () => {
+    if (audio !== player) return;
+    if (songs !== sounds && index + 1 < songs.length) chooseTrack(index + 1);
+    else {
+      resetAudio();
+      savedTime = 0;
+    }
+  };
+  audio.onerror = () => {
+    if (audio !== player) return;
+    resetAudio();
+    notice('This file is damaged or uses an unsupported format. Choose another track.');
+  };
+  const track = songs[index];
+  audio.src = URL.createObjectURL(track.demo ? demoAudio(track) : track);
+}
+function startMusic() {
+  startAudio(g => {
+    if (!player) openTrack(g);
+    if (player.ended) player.currentTime = 0;
+    return bounded(player.play());
+  });
+}
+function chooseTrack(n, offset = 0) {
+  pauseMusic();
+  releasePlayer();
+  savedTime = offset;
+  index = n;
+  position(0, 0);
+  if (songs === localSongs) localIndex = n;
+  const file = songs[index];
+  $('title').textContent = $('title').title = nameOf(file);
+  $('format').textContent = file.detail || file.name.split('.').pop().toUpperCase() + ' · ' +
+    (file.size / 1048576).toFixed(2) + ' MB' + (songs.length > 1 ? ' · ' + (n + 1) + ' / ' + songs.length : '');
+  startMusic();
+}
+$('play').onclick = () => {
+  if (!songs.length) $('files').click();
+  else if (playing()) {
+    pauseMusic();
+    graph.ctx.suspend().catch(() => notice('Could not pause audio. Press Stop.'));
+  } else startMusic();
+};
+$('stop').onclick = () => {
+  resetAudio();
+  savedTime = 0;
+  position(0, seek.disabled ? 0 : Number(seek.max));
+};
+$('prev').onclick = () => chooseTrack((index + songs.length - 1) % songs.length);
+$('next').onclick = () => chooseTrack((index + 1) % songs.length);
+$('queue').onclick = () => {
+  $('localList').hidden = !localSongs.length || songs === localSongs;
+  $('songs').replaceChildren(...songs.map((song, n) => {
+    const button = option(nameOf(song), n === index, () => {
+      $('playlist').close();
+      chooseTrack(n);
+    });
+    const order = document.createElement('span');
+    order.className = 'index';
+    order.textContent = n + 1;
+    button.prepend(order);
+    return button;
+  }));
+  $('playlist').showModal();
+  $('songs').querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'});
+};
+$('localList').onclick = () => {
+  $('playlist').close();
+  songs = localSongs;
+  chooseTrack(localIndex, localTime);
+};
+$('browse').onclick = $('replace').onclick = () => {
+  $('playlist').close();
+  $('files').click();
+};
+function loadFiles(files) {
+  const list = Array.from(files).filter(f => f.type.startsWith('audio/') || /\.(mp3|wav|flac|m4a|aac|ogg|opus)$/i.test(f.name));
+  if (!list.length) return notice('Choose audio files such as MP3, WAV or FLAC.');
+  if (list.length > 200) return notice('Select up to 200 tracks at a time.');
+  songs = localSongs = list;
+  chooseTrack(0);
+  if (list.length < files.length) notice('Skipped non-audio files.');
+}
+$('files').onchange = event => {
+  loadFiles(event.target.files);
+  event.target.value = '';
+};
+document.addEventListener('dragover', event => {
+  event.preventDefault();
+  if (event.dataTransfer.types.includes('Files') && !document.querySelector('dialog[open]')) {
+    $('dropMask').hidden = false;
+  }
+});
+document.addEventListener('dragleave', event => { if (!event.relatedTarget) $('dropMask').hidden = true; });
+document.addEventListener('drop', event => {
+  event.preventDefault();
+  $('dropMask').hidden = true;
+  if (!document.querySelector('dialog[open]')) loadFiles(event.dataTransfer.files);
+});
+document.addEventListener('keydown', event => {
+  if (event.code === 'Space' && !event.repeat && !document.querySelector('dialog[open]') &&
+      !event.target.closest('select,button,input')) {
+    event.preventDefault();
+    $('play').click();
+  }
+});
+
+// Test sounds and local files share the player and output. Render mono WAV data on demand.
+const classics = [
+  {demo:'elise', name:'Für Elise', label:'Piano', author:'Beethoven'},
+  {demo:'canon', name:'Canon in D', label:'Harp and strings', author:'Pachelbel'},
+  {demo:'joy', name:'Ode to Joy', label:'Music box', author:'Beethoven'}
+];
+const steps = [63,125,250,500,1000,2000,4000,8000];
+const sounds = [
+  {demo:'sweep', name:'Log sweep', label:'60 Hz – 16 kHz', seconds:10, range:[60,16000],
+    path:'M2 23C20 23 29 21 36 3'},
+  {demo:'low', name:'Bass sweep', label:'40 – 250 Hz', seconds:6, range:[40,250],
+    path:'M2 22Q11 21 18 5M23 22H36'},
+  {demo:'steps', name:'Stepped tones', label:'63 Hz – 8 kHz', seconds:steps.length,
+    path:'M2 22h8v-5h9v-6h8V5h9'},
+  {demo:'chord', name:'Three tones', label:'250 Hz / 1k / 4k', seconds:6,
+    path:'M2 23h4L9 4l3 19h4l3-19 3 19h4l3-19 3 19h4'},
+  {demo:'white', name:'White noise', label:'Equal power per Hz', seconds:6,
+    path:'M2 14l3-5 3 8 3-10 3 8 3-4 3 9 3-14 3 11 3-7 3 8 3-7'},
+  {demo:'pink', name:'Pink noise', label:'Equal power per octave', seconds:6,
+    path:'M2 10l3-6 3 10 3-8 3 11 3-9 3 8 3-3 3 8 3-6 3 7 3-3'},
+  {demo:'440', name:'440 Hz', label:'Concert A4', seconds:3,
+    path:'M1 14C5-3 14-3 19 14S33 31 37 14'},
+  {demo:'1000', name:'1 kHz', label:'Reference tone', seconds:3,
+    path:'M1 14Q5-8 10 14T19 14T28 14T37 14'}
+];
+function buildLibrary(tracks, container) {
+  for (const [n, track] of tracks.entries()) {
+    const button = document.createElement('button');
+    button.dataset.demo = track.demo;
+    if (track.author) {
+      track.detail = track.author + ' · ' + track.label + ' · Synthesized excerpt';
+      button.innerHTML = '<span class="cover"><svg><use href="#i-play"/></svg></span>';
+    } else {
+      if (track.range) {
+        const [from, to] = track.range;
+        track.frequency = t => Math.round(from * (to / from) ** (t / track.seconds));
+      } else if (track.demo === 'steps') {
+        track.frequency = t => steps[Math.floor(t)];
+      }
+      track.detail = track.label + ' · ' + track.seconds + '\u00a0s';
+      button.innerHTML = '<svg viewBox="0 0 38 28"><path d="' + track.path + '"/></svg>';
+    }
+    const text = document.createElement('span');
+    text.textContent = track.name;
+    const caption = document.createElement('small');
+    caption.textContent = track.label + (track.seconds ? ' · ' + track.seconds + '\u00a0s' : '');
+    text.append(caption);
+    button.append(text);
+    button.onclick = () => {
+      $('signals').close();
+      if (songs === localSongs) localTime = player?.currentTime ?? savedTime;
+      songs = tracks;
+      chooseTrack(n);
+    };
+    container.append(button);
+  }
+}
+buildLibrary(classics, $('classics'));
+buildLibrary(sounds, $('sounds'));
+$('tests').onclick = () => {
+  $('testDevice').textContent = selected.label;
+  for (const button of $('signals').querySelectorAll('[data-demo]')) {
+    button.setAttribute('aria-pressed', songs[index]?.demo === button.dataset.demo);
+  }
+  $('signals').showModal();
+};
+
+const sampleRate = 48000;
+const tau = Math.PI * 2;
+function demoAudio(track) {
+  if (track.audio) return track.audio;
+  const samples = track.author ? renderMusic(score(track.demo)) : renderSignal(track);
+  const bytes = new ArrayBuffer(44 + samples.length * 2);
+  const wav = new DataView(bytes);
+  function tag(at, text) {
+    for (let i = 0; i < text.length; i++) wav.setUint8(at+i, text.charCodeAt(i));
+  }
+  tag(0,'RIFF');
+  wav.setUint32(4, bytes.byteLength - 8, true);
+  tag(8,'WAVEfmt ');
+  wav.setUint32(16, 16, true);
+  wav.setUint16(20, 1, true);
+  wav.setUint16(22, 1, true);
+  wav.setUint32(24, sampleRate, true);
+  wav.setUint32(28, sampleRate * 2, true);
+  wav.setUint16(32, 2, true);
+  wav.setUint16(34, 16, true);
+  tag(36,'data');
+  wav.setUint32(40, bytes.byteLength - 44, true);
+  for (let i = 0; i < samples.length; i++) wav.setInt16(44+i*2, Math.round(samples[i]*32767), true);
+  track.audio = new Blob([bytes], {type:'audio/wav'});
+  return track.audio;
+}
+
+// Calculate sweep phase directly to avoid rounding steps. Use repeatable noise for output comparisons.
+function renderSignal({demo, range, seconds}) {
+  const data = new Float32Array(seconds * sampleRate);
+  const slope = range && Math.log(range[1] / range[0]) / seconds;
+  const octaves = new Float32Array(12);
+  let seed = 12345;
+  function noise() {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 2147483648 - 1;
+  }
+  for (let i = 0; i < data.length; i++) {
+    const t = i / sampleRate;
+    let level = 0;
+    if (range) level = .1 * Math.sin(tau * range[0] * Math.expm1(slope*t) / slope);
+    else if (demo === 'steps') level = .1 * Math.sin(tau * steps[Math.floor(t)] * t);
+    else if (demo === 'chord') {
+      level = .05 * (Math.sin(tau*250*t) + Math.sin(tau*1000*t) + Math.sin(tau*4000*t));
+    } else if (demo === 'pink') {
+      // Stagger octave updates and add independent white noise for the highest band.
+      const k = 31 - Math.clz32(i & -i);
+      if (k >= 0 && k < octaves.length) octaves[k] = noise();
+      let sum = noise();
+      for (let j = 0; j < octaves.length; j++) sum += octaves[j];
+      level = sum * .026;
+    } else if (demo === 'white') level = noise() * .09;
+    else level = .1 * Math.sin(tau * Number(demo) * t);
+    const offset = demo === 'steps' ? t % 1 : t;
+    const remain = demo === 'steps' ? 1 - offset : seconds - t;
+    data[i] = level * Math.min(1, offset / .025, remain / .045);
+  }
+  return data;
+}
+
+// Classical arrangements use [start in seconds, duration in seconds, MIDI pitch, velocity, instrument].
+function score(id) {
+  const events = [];
+  const tick = {elise:.18, canon:.25, joy:30/136}[id];
+  function note(at, length, pitch, level, voice = 'piano') {
+    events.push([at * tick, length * tick, pitch, level, voice]);
+  }
+  // One note per slot. Zero sustains the previous note.
+  function line(at, pitches, level, voice = 'piano', step = 1) {
+    for (let i = 0; i < pitches.length;) {
+      let end = i + 1;
+      while (pitches[end] === 0) end++;
+      note(at + i * step, (end - i - .08) * step, pitches[i], level * (i % 2 ? .92 : 1), voice);
+      i = end;
+    }
+  }
+  if (id === 'elise') {
+    // Für Elise uses sixteenth-note piano slots for the pickup, theme, contrasting phrase and reprise.
+    line(0, [76,75], .72);
+    for (const start of [2,80]) {
+      for (const bar of [start,start + 24]) {
+        line(bar, [76,75,76,71,74,72], bar === start ? .86 : .76);
+        line(bar+6, [69,0,0,60,64,69,71,0,0,64], .8);
+        line(bar+16, bar === start ? [68,71] : [72,71], .74);
+        line(bar+6, [45,52,57], .49);
+        line(bar+12, [40,52,56], .46);
+        line(bar+18, [45,52,57], .52);
+      }
+      line(start+18, [72,0,0,64,76,75], .83);
+      note(start+42, start === 2 ? 2.9 : 6, 69, .81);
+    }
+    line(47, [71,72,74], .8);
+    line(50, [76,0,0,67,77,76,74,0,0,65,76,74,72,0,0,64,74,72], .9);
+    [[48,55,60],[43,50,59],[45,52,57],[40,52,64]].forEach((chord, i) => {
+      line(50 + 6*i, chord, .54 - i*.03);
+    });
+    line(68, [71,0,0,64,76,64,76,88,76,88,76,75], .72);
+  } else if (id === 'canon') {
+    // Canon in D brings the strings in eight chords apart over harp arpeggios.
+    const chords = [[38,57,62,66],[33,52,57,61],[35,54,59,62],[30,49,57,61],
+                    [31,50,59,62],[26,50,57,66],[31,50,55,59],[33,52,57,61]];
+    const theme = [78,76,74,73,71,69,71,73,74,73,71,69,67,66,67,64];
+    line(0, theme, .73, 'strings', 4);
+    line(32, theme, .49, 'strings', 4);
+    line(64, [62,66,69,67,66,62,66,64,62,59,62,69,67,71,69,67], .84, 'harp', 2);
+    for (let i = 0; i < 24; i++) {
+      const [root,a,b,c] = chords[i % 8];
+      note(i*4, 3.85, root, .55, 'bass');
+      line(i*4, i % 2 ? [b,a,c,a] : [a,b,c,b], i < 16 ? .48 : .32, 'harp');
+    }
+    note(96, 6, 38, .58, 'bass');
+    line(96, [50,57,62,66,69,74], .62, 'harp', .45);
+    for (const pitch of [66,74]) note(96, 6, pitch, .64, 'strings');
+  } else if (id === 'joy') {
+    // Ode to Joy uses eighth-note music box slots. Piano joins an octave lower in the last phrase.
+    const head = [76,76,77,79,79,77,76,74,72,72,74,76];
+    for (const start of [0,32,96]) {
+      line(start, head, .8, 'bell', 2);
+      line(start+24, start ? [74,0,0,72,72,0,0,0] : [76,0,0,74,74,0,0,0], .76, 'bell');
+    }
+    line(64, [74,0,74,0,76,0,72,0,74,0,76,77,76,0,72,0,
+              74,0,76,77,76,0,74,0,72,0,74,0,67,0,0,0], .83, 'bell');
+    line(96, head.map(pitch => pitch-12), .52, 'piano', 2);
+    line(120, [62,0,0,60,60,0,0,0], .52);
+    const harmony = {C:[48,55,64], G:[43,53,59], F:[41,57,60], E:[40,55,59]};
+    const changes = ['CGCGCCCG','CGCGCCGC','GCGCGEFG','CGCGCCGC'].join('');
+    [...changes].forEach((key, i) => {
+      const [root,a,b] = harmony[key];
+      note(i*4, 3.25, root, .49, 'bass');
+      note(i*4+2, 1.6, a, .35);
+      note(i*4+2, 1.6, b, .37);
+    });
+  }
+  return events.sort((a,b) => a[0] - b[0]);
+}
+
+// Mix harmonics per voice. Higher piano and harp partials decay faster. Strings use two slightly detuned sets.
+function renderMusic(events) {
+  const end = Math.max(...events.map(([at, length]) => at + length));
+  const data = new Float32Array(Math.ceil((end + 1.3) * sampleRate));
+  const voices = {
+    piano:   [[1,.44,.20,.12,.08,.045,.024,.017], .004, 1.9, .32],
+    strings: [[.66,.32,.23,.12,.09,.05,.06,.04,.03], .115, .3, .24],
+    harp:    [[.94,.50,.13,.23,.04,.09,.05], .003, 3.5, .45],
+    bell:    [[1,.18,.28,.12,.09], .002, 2.7, .68],
+    bass:    [[.8,.57,.23,.14,.14], .026, 1.15, .26]
+  };
+  for (const [at, duration, pitch, velocity, instrument] of events) {
+    const [weights, attack, damping, release] = voices[instrument];
+    const start = Math.round(at * sampleRate);
+    const frequency = 440 * 2 ** ((pitch-69)/12);
+    const voice = new Float32Array(Math.ceil((duration + release)*sampleRate));
+    // A recursive sine oscillator needs trigonometry only once per partial.
+    function partial(ratio, level, decay) {
+      const angle = tau * ratio * frequency / sampleRate;
+      const fall = Math.exp(-decay / sampleRate);
+      const gain = 2 * Math.cos(angle) * fall, squared = fall * fall;
+      let prev = -level * Math.sin(angle) / fall, current = 0;
+      for (let i = 0; i < voice.length; i++) {
+        voice[i] += current;
+        const next = current * gain - prev * squared;
+        prev = current;
+        current = next;
+      }
+    }
+    weights.forEach((weight, i) => {
+      const ratio = i + 1;
+      const decay = damping * (1 + i * (instrument === 'strings' ? .12 : .46));
+      if (instrument === 'strings') {
+        partial(ratio * .997, weight * .35, decay);
+        partial(ratio, weight * .58, decay);
+        partial(ratio * 1.004, weight * .29, decay);
+      } else if (instrument === 'bell') {
+        partial([1,2.01,2.76,5.4,8.93][i], weight, decay);
+      } else {
+        partial(ratio * (1 + .00008 * i*i), weight, decay);
+        if (instrument === 'piano') partial(ratio * 1.0018, weight * .27, decay * .9);
+      }
+    });
+    for (let i = 0; i < voice.length; i++) {
+      const t = i / sampleRate;
+      const envelope = Math.min(1, t / attack) * Math.min(1, (duration + release - t) / release) ** 2;
+      data[start+i] += velocity * envelope * voice[i];
+    }
+  }
+  // Apply short reverb and peak headroom only to music to preserve test signal spectra.
+  let power = 0, peak = 0;
+  for (let i = 0; i < data.length; i++) {
+    if (i >= 1543) data[i] += .23 * data[i-1543];
+    if (i >= 2371) data[i] += .18 * data[i-2371];
+    if (i >= 3251) data[i] += .13 * data[i-3251];
+    peak = Math.max(peak, Math.abs(data[i]));
+    power += data[i] * data[i];
+  }
+  const scale = Math.min(.52 / peak, .10 / Math.sqrt(power / data.length));
+  for (let i = 0; i < data.length; i++) data[i] *= scale;
+  return data;
+}
+
+// Draw a static pattern while idle and a live logarithmic spectrum after gain during playback.
+const canvas = $('scope'), pen = canvas.getContext('2d');
+const bins = new Uint8Array(2048);
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+let frame, lastDraw = 0;
+function draw(now = 0) {
+  cancelAnimationFrame(frame);
+  const live = !!playing() && !!graph;
+  if (live) frame = requestAnimationFrame(draw);
+  if (live && now && now - lastDraw < (motion.matches ? 180 : 33)) return;
+  lastDraw = now;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  const scale = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(w * scale) || canvas.height !== Math.round(h * scale)) {
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    pen.setTransform(scale, 0, 0, scale, 0, 0);
+  }
+  pen.clearRect(0, 0, w, h);
+  const rows = Math.floor((h - 23) / 5);
+  const cols = Math.max(30, Math.floor(w / 8));
+  const step = w / cols;
+  const limit = rows * 5;
+  const ink = pen.createLinearGradient(0, 0, 0, limit);
+  ink.addColorStop(0, '#ffcb75');
+  ink.addColorStop(.48, '#ff893e');
+  ink.addColorStop(1, '#fc5725');
+  const markers = ['32','64','125','250','500','1k','2k','4k','8k','16k'];
+  if (live) {
+    graph.analyser.getByteFrequencyData(bins);
+    if (songs[index]?.frequency) showFrequency(player.currentTime);
+  }
+  for (let i = 0; i < cols; i++) {
+    let n = 0;
+    if (live) {
+      const start = 32 * Math.pow(500, i / cols) * 4096 / graph.ctx.sampleRate;
+      const end = start * Math.pow(500, 1 / cols);
+      for (let k = Math.floor(start); k < Math.ceil(end) && k < bins.length; k++) n = Math.max(n, bins[k]);
+      n = Math.round(n / 255 * rows);
+    } else if (!songs.length) {
+      const x = i / (cols - 1);
+      const bell = (mid, width) => Math.exp(-Math.pow((x - mid) / width, 2));
+      const envelope = .07 + .49 * bell(.16,.077) + .86 * bell(.408,.114)
+        + .4 * bell(.59,.045) + .66 * bell(.772,.091) + .13 * bell(.92,.057);
+      n = Math.round(rows * envelope * (.87 + .16 * Math.cos(i * 1.56) + .11 * Math.sin(i * 3.6)));
+    }
+    for (let j = 0; j < rows; j++) {
+      pen.fillStyle = j < n ? ink : '#ffffff0b';
+      pen.fillRect(i * step + 1, limit - 4 - j * 5, step - 2, 3);
+    }
+  }
+  pen.font = '11px Consolas, monospace';
+  pen.fillStyle = '#989da5';
+  markers.forEach((label, i) => {
+    if (w < 400 && (i % 2 || i === 8) && i !== 9) return;
+    pen.textAlign = !i ? 'left' : i === 9 ? 'right' : 'center';
+    pen.fillText(label, w * i / 9, h - 2);
+  });
+}
+new ResizeObserver(() => draw()).observe(canvas);
+window.addEventListener('pagehide', resetAudio);
+draw();
+</script>
+</body>
+</html>

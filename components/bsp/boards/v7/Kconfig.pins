@@ -1,0 +1,83 @@
+# Fixed SCH_screen_v7 wiring. Hidden pins prevent overrides from a stale sdkconfig.
+
+# Onboard LED
+config SLASHVIBE_BOARD_LED_GPIO
+    int
+    default 1
+
+# Main display backlight and reset
+config SLASHVIBE_MAIN_LCD_BL_GPIO
+    int
+    default 23
+    range 0 54
+
+config SLASHVIBE_MAIN_LCD_BL_EN_GPIO
+    int
+    default -1
+    range -1 54
+
+config SLASHVIBE_MAIN_LCD_RST_GPIO
+    int
+    default 24
+    range 0 54
+
+# POGO power
+config SLASHVIBE_POGO_EN_GPIO
+    int
+    depends on SLASHVIBE_POGO_POWER_ENABLE
+    default 32
+    range 0 54
+
+config SLASHVIBE_POGO_FAULT_GPIO
+    int
+    depends on SLASHVIBE_POGO_POWER_ENABLE
+    default 33
+    range 0 54
+
+# Speaker and amplifier
+config SLASHVIBE_SPEAKER_I2S_SDATA_GPIO
+    int
+    default 25
+    range 0 54
+
+config SLASHVIBE_SPEAKER_I2S_BCLK_GPIO
+    int
+    default 28
+    range 0 54
+
+config SLASHVIBE_SPEAKER_I2S_LRCLK_GPIO
+    int
+    default 29
+    range 0 54
+
+config SLASHVIBE_POWER_AMP_EN_GPIO
+    int
+    default 30
+    range 0 54
+
+# P4 TX connects to AW_UART_RX and P4 RX to AW_UART_TX.
+config SLASHVIBE_AW_UART_TX_GPIO
+    int
+    default 39
+    range 0 54
+
+config SLASHVIBE_AW_UART_RX_GPIO
+    int
+    default 40
+    range 0 54
+
+# Receiver I2S input
+config SLASHVIBE_AW_I2S_DATA_GPIO
+    int
+    default 41
+    range 0 54
+
+config SLASHVIBE_AW_I2S_LRCK_GPIO
+    int
+    default 42
+    range 0 54
+
+config SLASHVIBE_AW_I2S_SCLK_GPIO
+    int
+    default 43
+    range 0 54

@@ -2,7 +2,6 @@
 
 #include <inttypes.h>
 #include <stdio.h>
-#include <string.h>
 #include "sv_settings.h"
 
 static const char *speaker_volume_state_name(sv_settings_speaker_volume_state_t state)
@@ -80,9 +79,9 @@ static bool bool_field(sv_ctl1_value_t changes, const char *name, bool *out,
 {
     sv_ctl1_value_t member = sv_ctl1_json_member(changes, name);
     if(!member.size) return true;
-    if(member.size == 4 && memcmp(member.text, "true", 4) == 0) *out = true;
-    else if(member.size == 5 && memcmp(member.text, "false", 5) == 0) *out = false;
-    else return false;
+    if (!sv_ctl1_json_bool(member, out)) {
+        return false;
+    }
     *mask |= bit;
     ++*count;
     return true;

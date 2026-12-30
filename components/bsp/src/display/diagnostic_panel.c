@@ -152,8 +152,11 @@ static esp_err_t create_raw(const bsp_display_config_t *config, bsp_display_diag
     vTaskDelay(pdMS_TO_TICKS(150));
     ESP_RETURN_ON_ERROR(bsp_display_port_power(), "bsp_display", "DSI PHY power failed");
     const esp_lcd_dsi_bus_config_t bus = {
-        .bus_id=0, .num_data_lanes=lane_num, .phy_clk_src=MIPI_DSI_PHY_CLK_SRC_DEFAULT,
-        .lane_bit_rate_mbps=lane_bit_rate_mbps,
+        .bus_id = 0,
+        .num_data_lanes = lane_num,
+        /* Let ESP-IDF select the PLL reference for the P4 revision, as in normal display mode. */
+        .phy_clk_src = 0,
+        .lane_bit_rate_mbps = lane_bit_rate_mbps,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_dsi_bus(&bus, &handles->mipi_dsi_bus), "bsp_display", "DSI bus failed");
     bsp_diag_log("MAIN: command DSI bus ok");

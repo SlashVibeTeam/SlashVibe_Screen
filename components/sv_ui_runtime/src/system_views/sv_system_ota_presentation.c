@@ -44,6 +44,11 @@ bool sv_system_ota_present(
     }
 
     switch(presentation->phase) {
+    case SV_SYSTEM_OTA_UNCONFIRMED:
+        out->visible = true;
+        out->progress_visible = false;
+        snprintf(out->status, sizeof(out->status), "Update needs attention. Check Mac.");
+        break;
     case SV_SYSTEM_OTA_INSTALLING:
         out->visible = true;
         out->percent = percent_for(presentation->written,

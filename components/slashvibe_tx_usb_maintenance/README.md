@@ -12,14 +12,13 @@ For a complete list of dependencies between components, see the [RX adaptation n
 
 ## Configure and connect
 
-- `SLASHVIBE_TX_USB_AC710_COMPAT` can be independently selected for TX USB protocols, without reusing RX
-  `SLASHVIBE_MIC_AC710_COMPAT`. If V6 is set to default, both are explicitly enabled; if TX is disabled, the old AW branch will be used.
-- P4 High-speed TinyUSB Device for use with computers; TX Utilizing full-speed Host controller
-  `peripheral_map = BIT1`, the internal PHY is GPIO26 D- / GPIO27 D+.
-- Enable TX maintenance requires `SLASHVIBE_TX_USB_MAINTENANCE_ENABLE` and
-  `SLASHVIBE_TX_USB_GPIO26_27_CONFIRMED`. Kconfig is disabled by default. Currently, V6 is set to defaults.
-  According to the confirmed wiring configuration, the entry is set to `sdkconfig.defaults`.
-  The old `usb_connect_tx` overlay configuration has been removed as it is no longer supported.
+- Both profiles enable `SLASHVIBE_TX_USB_AC710_COMPAT` and the independent
+  RX setting `SLASHVIBE_MIC_AC710_COMPAT`. The default board is V7.
+- The P4 connects to the Mac over high-speed USB. Its full-speed host controller
+  uses GPIO26 (D−) and GPIO27 (D+) for TX.
+- TX maintenance requires `SLASHVIBE_TX_USB_MAINTENANCE_ENABLE` and
+  `SLASHVIBE_TX_USB_GPIO26_27_CONFIRMED`. Both are enabled in
+  [sdkconfig.defaults](../../sdkconfig.defaults).
 - POGO 5 V power supply and charging are independent of USB sessions. Enumeration, heartbeat timeout, and reconnection do not affect VBUS.
   Activity or locked power failures will terminate the maintenance session.
 
@@ -28,6 +27,18 @@ The response indicates readiness to proceed. When no devices are found, bounded 
 After a physical disconnection, it is reconnected with CDC. If the heartbeat timeout occurs, the handle of CDC is retained and a rehandshake is performed, without triggering a power loss or re-enumeration.
 
 ## Diagnostics and OTA
+
+Look up `TX/usb.control.capabilities` and `TX/usb.control.exchange` in
+`sys.protocol.list`. Read the bridge limits and handshake state before sending
+a channel 1 request over CTL1. Payloads can be 1–32 bytes. The optional
+`timeout_ms` covers queueing, transmission and the reply. [Wire formats and deadlines](../../docs/development/cross_device_protocol.md#docked-tx-usb-control-exchange)
+
+When migrating C callers, set `slashvibe_tx_usb_control_frame_t.payload_length`
+explicitly, including for four-byte PING requests. Read only `payload_length`
+bytes from each reply. A custom `sv_ctl1_worker_t.start` callback now receives
+a pointer to the ticket. Validate any timeout override before queueing, then
+copy the ticket and arguments. Use the copied `started_ms` and `timeout_ms` to
+enforce the original deadline. [Control frames](include/slashvibe_tx_usb_session.h) · [Worker interface](../sv_hostlink/include/sv_ctl1_session.h)
 
 Maintain the status through `SVDBG:TXUSB STATUS`, `TEST`, `PING`, and `QUERY`.
 `QUERY` queries the OTA status, not the battery level. `PASS_ENUM` only demonstrates USB standard enumeration.
@@ -42,10 +53,11 @@ For steps on packaging, sending, and version verification after restart, see
 
 The TX session uses the shared codecs and can build independently of RX headers and objects. Check TX and RX upgrade behavior on the target hardware. [Firmware update guide](../../docs/development/ota.md)
 
-## TX Software Transport Mode
+## V6 TX shipping mode
 
-Screen`0.3.141` Add the following entry, using the existing unique CDC reader and TXUSB worker;
-Both `main` and `DIY_Mode` contain this compatibility capability. Each branch still needs to be built and verified separately:
+V6 sends shipping commands on TX USB channel 6. V7 returns a usage reply for
+these commands. V7 haptic commands use channel 6 on the separate RX UART link.
+[V7 controller commands](../../docs/development/cross_device_protocol.md#v7-controller-commands)
 
 ```text
 SVDBG:TXUSB SHIP_QUERY

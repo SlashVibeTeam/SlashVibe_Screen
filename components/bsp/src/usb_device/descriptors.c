@@ -25,6 +25,12 @@
 #if CFG_TUD_AUDIO
 #define USB_CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_AUDIO_DEVICE_DESC_LEN + TUD_CDC_DESC_LEN + USB_STREAMING_DESC_LEN)
 #define USB_AUDIO_CONTROL_STRING_INDEX 5
+/* At high speed, bInterval=4 is 1 ms. Up to 49 mono samples fit in the 98-byte V7 buffer. */
+#if CONFIG_SLASHVIBE_BOARD_REAL_V7_BOE_3_97_NO_SMALL
+#define BSP_UAC_HS_OUT_INTERVAL 4
+#else
+#define BSP_UAC_HS_OUT_INTERVAL 1
+#endif
 #else
 #define USB_CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + USB_STREAMING_DESC_LEN)
 #endif
@@ -87,10 +93,9 @@ const uint8_t usb_hs_configuration_descriptor[] = {
                        EPNUM_CDC_OUT, EPNUM_CDC_IN, 512),
 #if CFG_TUD_AUDIO
 #if SPEAK_CHANNEL_NUM
-    /* HS PCM OUT every microframe, explicit feedback and mic IN every millisecond. */
     TUD_AUDIO_MIC_SPEAK_DESCRIPTOR_INTERVAL(ITF_NUM_AUDIO_CONTROL, USB_AUDIO_CONTROL_STRING_INDEX,
                                             EPNUM_AUDIO_OUT, EPNUM_AUDIO_IN, EPNUM_AUDIO_FEEDBACK,
-                                            4, 1, 4, 4),
+                                            4, BSP_UAC_HS_OUT_INTERVAL, 4, 4),
 #else
     TUD_AUDIO_MIC_DESCRIPTOR_INTERVAL(ITF_NUM_AUDIO_CONTROL, USB_AUDIO_CONTROL_STRING_INDEX,
                                       EPNUM_AUDIO_IN, 4),
