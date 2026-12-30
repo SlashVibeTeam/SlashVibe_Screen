@@ -135,6 +135,8 @@ static void render_waiting_header(sv_dashboard_lvgl_detail_page_t *page,
 {
     bool waiting = task->state == SV_HOST_TASK_INPUT || task->state == SV_HOST_TASK_APPROVE;
     if(page->waiting_header_fixed != waiting) {
+        /* Restore the colors dimmed for this layout before leaving it. */
+        sv_dashboard_lvgl_detail_main_apply_host_dim(page, 0U);
         page->waiting_header_fixed = waiting;
         /* Waiting keeps the section header outside the scrolling document. */
         lv_obj_set_y(page->main_content_transition,

@@ -1709,6 +1709,18 @@ static bool host_focus_exit_case(simulator_t *simulator, const char *directory,
            simulator->scenario.state.detail_task_id == task_id;
 }
 
+static bool host_focus_waiting_undimmed(const sv_dashboard_lvgl_detail_page_t *detail)
+{
+    lv_obj_update_layout(detail->root);
+    return detail->waiting_header_fixed &&
+           lv_obj_get_width(detail->waiting_option_container[0]) ==
+               SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_W &&
+           lv_color_eq(lv_obj_get_style_text_color(detail->waiting_question, 0),
+                       lv_color_hex(SV_DASHBOARD_LVGL_COLOR_TEXT)) &&
+           lv_color_eq(lv_obj_get_style_bg_color(detail->waiting_option_container[0], 0),
+                       lv_color_hex(SV_DASHBOARD_LVGL_COLOR_ROW));
+}
+
 static bool host_focus_direct_exit(simulator_t *simulator, bool remove_tasks)
 {
     /* Reach a multi-select Waiting page so its retained checkbox styles are exercised. */
@@ -1764,14 +1776,38 @@ static bool host_focus_direct_exit(simulator_t *simulator, bool remove_tasks)
             return false;
         }
     }
-    lv_obj_update_layout(detail->root);
-    return detail->waiting_header_fixed &&
-           lv_obj_get_width(detail->waiting_option_container[0]) ==
-               SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_W &&
-           lv_color_eq(lv_obj_get_style_text_color(detail->waiting_question, 0),
-                       lv_color_hex(SV_DASHBOARD_LVGL_COLOR_TEXT)) &&
-           lv_color_eq(lv_obj_get_style_bg_color(detail->waiting_option_container[0], 0),
-                       lv_color_hex(SV_DASHBOARD_LVGL_COLOR_ROW));
+    return host_focus_waiting_undimmed(detail);
+}
+
+/* The Mac answers the question and animations stop before the hint has left,
+ * as on display wake. The next Waiting page must not stay dimmed. */
+static bool host_focus_answered_then_stopped(simulator_t *simulator)
+{
+    uint32_t confirm = 0U;
+    if(!settle_detail(simulator, SV_SIM_SCENARIO_WAITING) ||
+       !host_focus_enter(simulator, &confirm)) {
+        return false;
+    }
+    pump_at(simulator, confirm + SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS + 40U);
+    const sv_dashboard_lvgl_detail_page_t *detail = &simulator->renderer->detail;
+    if(detail->host_dim_q16 != UINT16_MAX) return false;
+
+    const sv_dashboard_state_t *state = &simulator->scenario.state;
+    static sv_app_workspace_t workspace;
+    workspace = state->workspace;
+    sv_host_task_t *task = &workspace.tasks[sv_dashboard_state_detail_index(state)];
+    const sv_host_task_t question = *task;
+    memset(&task->waiting, 0, sizeof(task->waiting));
+    task->state = SV_HOST_TASK_RUN;
+    if(!publish_waiting_refresh(simulator, &workspace) || host_session_active(simulator)) {
+        return false;
+    }
+    sv_dashboard_lvgl_stop_animations(simulator->renderer);
+    if(detail->waiting_header_fixed || detail->host_dim_q16) return false;
+    *task = question;
+    if(!publish_waiting_refresh(simulator, &workspace)) return false;
+    for(unsigned i = 0U; i < 10U; ++i) pump_at(simulator, simulator->now_ms + 100U);
+    return host_focus_waiting_undimmed(detail);
 }
 
 static bool run_host_focus_capture(simulator_t *simulator, const char *directory)
@@ -1971,6 +2007,8 @@ static bool run_host_focus_capture(simulator_t *simulator, const char *directory
                             host_focus_direct_exit(simulator, false));
     ok &= host_focus_report("17 lost workspace clears the overlay and Waiting dim",
                             host_focus_direct_exit(simulator, true));
+    ok &= host_focus_report("18 answer then stop leaves no Waiting dim",
+                            host_focus_answered_then_stopped(simulator));
     printf("HOST_FOCUS overall %s\n", ok ? "PASS" : "FAIL");
     return ok;
 }
