@@ -1,5 +1,7 @@
 #pragma once
 
+#include "slashvibe_hostlink_plugins.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -16,9 +18,9 @@ extern "C" {
  * rows. Pure state and geometry: no LVGL, no I/O, any task. */
 
 #define SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID 0U
-#define SV_PLUGIN_SWITCHER_PLUGIN_MAX 24U
+#define SV_PLUGIN_SWITCHER_PLUGIN_MAX SLASHVIBE_HOSTLINK_PLUGIN_MAX
 #define SV_PLUGIN_SWITCHER_ITEM_MAX (SV_PLUGIN_SWITCHER_PLUGIN_MAX + 1U)
-#define SV_PLUGIN_SWITCHER_NAME_MAX 48U
+#define SV_PLUGIN_SWITCHER_NAME_MAX SLASHVIBE_HOSTLINK_PLUGIN_NAME_MAX
 #define SV_PLUGIN_SWITCHER_GRID_COLUMNS 5U
 #define SV_PLUGIN_SWITCHER_GRID_ROWS 3U
 
@@ -32,14 +34,6 @@ extern "C" {
 #define SV_PLUGIN_SWITCHER_GRID_PITCH_Y 142
 #define SV_PLUGIN_SWITCHER_GRID_X 82
 #define SV_PLUGIN_SWITCHER_GRID_Y 58
-
-/* plugin-switcher-v1 event codes reported to the host (address 1, 0x2E). */
-typedef enum {
-    SV_PLUGIN_SWITCHER_EVENT_CATALOG_ACCEPTED = 0,
-    SV_PLUGIN_SWITCHER_EVENT_OPENED = 1,
-    SV_PLUGIN_SWITCHER_EVENT_CLOSED = 2,
-    SV_PLUGIN_SWITCHER_EVENT_SELECTED = 3,
-} sv_plugin_switcher_event_t;
 
 typedef enum {
     SV_PLUGIN_SWITCHER_HIDDEN = 0,
@@ -86,8 +80,6 @@ typedef struct {
     uint8_t first_row;
     /* Page that was showing when the switcher opened. */
     uint32_t origin_id;
-    /* Changes whenever anything a view draws changes. */
-    uint32_t revision;
 } sv_plugin_switcher_t;
 
 typedef struct {

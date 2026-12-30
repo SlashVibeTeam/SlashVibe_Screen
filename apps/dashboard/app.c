@@ -31,7 +31,7 @@ static bool handle_input(const sv_input_sample_t *sample)
     const uint32_t sample_ms = sample->sample_ms;
     uint32_t key = 0U;
 #if UI_USES_LARGE_DASHBOARD
-    /* While open, the plugin switcher takes the joystick and KEY2-KEY4. */
+    /* KEY4 opens the switcher, which then owns local input. */
     if(sv_plugin_switcher_runtime_handle_input(input, lv_tick_get())) {
         demo_auto_mode_stop();
         return true;
@@ -42,19 +42,6 @@ static bool handle_input(const sv_input_sample_t *sample)
     case SLASHVIBE_ACTION_INPUT_NAVIGATE_RIGHT: key = LV_KEY_RIGHT; break;
     case SLASHVIBE_ACTION_INPUT_NAVIGATE_UP: key = LV_KEY_UP; break;
     case SLASHVIBE_ACTION_INPUT_NAVIGATE_DOWN: key = LV_KEY_DOWN; break;
-    case SLASHVIBE_ACTION_INPUT_KEY4_DOWN:
-        /* KEY4 never confirms a Waiting answer. It ends a Mac session through
-         * RETURN, then opens the plugin switcher when the host listed plugins;
-         * without a catalog the host keeps its own KEY4 route. */
-#if UI_USES_LARGE_DASHBOARD
-        (void)large_dashboard_handle_source_switch();
-        if(sv_plugin_switcher_runtime_available(lv_tick_get())) {
-            demo_auto_mode_stop();
-            large_dashboard_cancel_held_inputs();
-            return sv_plugin_switcher_runtime_open(lv_tick_get());
-        }
-#endif
-        return false;
     case SLASHVIBE_ACTION_INPUT_KEY3_DOWN:
 #if UI_USES_LARGE_DASHBOARD
         return large_dashboard_handle_skip();

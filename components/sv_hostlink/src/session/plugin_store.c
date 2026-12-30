@@ -89,6 +89,7 @@ bool sv_plugin_store_receive_catalog(const uint8_t *frame, size_t size,
     s_valid = true;
     s_key = key;
     s_catalog = catalog;
+    s_catalog.session_generation = key.generation;
     s_catalog_received_ms = now_ms;
     drop_unlisted_locked();
     (void)xSemaphoreGive(s_lock);

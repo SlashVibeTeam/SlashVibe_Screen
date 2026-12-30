@@ -115,10 +115,15 @@ static slashvibe_host_display_state_snapshot_t s_host_display_state = {
     .state = SLASHVIBE_HOST_DISPLAY_UNKNOWN,
 };
 static slashvibe_host_platform_t s_host_platform;
+static bool s_plugin_switcher_open;
 /* 0x2E events waiting for the HostLink worker, oldest first. */
 #define HOSTLINK_PLUGIN_EVENT_CAPACITY 4U
 typedef struct {
-    uint8_t bytes[SLASHVIBE_PLUGIN_SWITCHER_EVENT_SIZE];
+    uint8_t event;
+    bool cancelled;
+    uint8_t reports_ahead;
+    uint32_t revision;
+    uint32_t id;
     uint32_t generation;
 } hostlink_plugin_event_t;
 static hostlink_plugin_event_t s_plugin_events[HOSTLINK_PLUGIN_EVENT_CAPACITY];
@@ -160,6 +165,7 @@ static bool complete_pending_protocol_reset_locked(bool terminal_reset_applied);
 static void advance_session_generation_locked(void)
 {
     s_recording = (sv_recording_state_t){0};
+    s_plugin_switcher_open = false;
     if(++s_session_generation == 0U) s_session_generation = 1U;
     ++s_local_navigation.revision;
     s_local_navigation.changed_ms = (uint32_t)((uint64_t)esp_timer_get_time() / 1000U);
@@ -246,12 +252,19 @@ static bool host_display_asleep_locked(void)
         s_host_display_state.session_generation == s_session_generation;
 }
 
+/* USB suspend pauses writes but preserves the current binding. */
+static bool session_bound_locked(void)
+{
+    return s_protocol_ready && !s_protocol_reset_pending &&
+           !(s_pending_cdc_transitions & (HOSTLINK_PENDING_CDC_DISCONNECTED |
+                                          HOSTLINK_PENDING_CDC_TIMED_OUT));
+}
+
 static bool port_available_locked(void)
 {
     const bool suspended = (s_pending_cdc_transitions & HOSTLINK_PENDING_CDC_POWER_CHANGED)
         ? s_pending_usb_suspended : s_freshness.usb_suspended;
-    return s_protocol_ready && !s_protocol_reset_pending && !suspended &&
-           !(s_pending_cdc_transitions & (HOSTLINK_PENDING_CDC_DISCONNECTED | HOSTLINK_PENDING_CDC_TIMED_OUT));
+    return session_bound_locked() && !suspended;
 }
 
 static bool host_business_admission_ready_locked(void)
@@ -300,7 +313,8 @@ bool slashvibe_hostlink_observe_input(const sv_input_physical_state_t *sample)
     taskENTER_CRITICAL(&s_session_mux);
     bool known = s_page_presented && !s_navigation.exhausted;
     sv_input_target_t key = {0}, scroll = {0};
-    if (!streaming && known && s_navigation.current.page == SV_HOST_NAVIGATION_DETAIL_PAGE) {
+    if(!streaming && !s_plugin_switcher_open && known &&
+       s_navigation.current.page == SV_HOST_NAVIGATION_DETAIL_PAGE) {
         key.task = s_navigation.current.task_id;
         key.snapshot = s_navigation.current.snapshot_sequence;
         if (s_interactions.open.taken && s_interactions.open.task == key.task) {
@@ -315,11 +329,32 @@ bool slashvibe_hostlink_observe_input(const sv_input_physical_state_t *sample)
     /* Physical key transitions also reach the host before its wake notification. */
     if(host_display_asleep_locked()) mapped = 0;
     bool kept = sv_input_reports_observe(&s_reports, sample, known, key, mapped, scroll);
-    bool host_owns_buttons = streaming || s_recording.active || scroll.task != 0;
+    if(!kept || sample->kind == SV_INPUT_SOURCE_LOST) {
+        /* A fresh baseline or source loss replaces the entire report queue. */
+        for(unsigned i = 0U; i < s_plugin_event_count; ++i) {
+            s_plugin_events[i].reports_ahead = 0U;
+        }
+    }
+    bool host_owns_buttons = streaming || scroll.task != 0 ||
+                             (s_recording.active && !s_plugin_switcher_open);
     taskEXIT_CRITICAL(&s_session_mux);
     if(!kept) note_physical_input_admission_failure();
     if(s_maintenance_task) xTaskNotifyGive(s_maintenance_task);
     return host_owns_buttons;
+}
+
+/* Once the reports through KEY4 have drained, deliver OPENED before later
+ * keys, including when the first write failed or USB was suspended. */
+static bool plugin_open_precedes_reports_locked(void)
+{
+    for(unsigned i = 0U; i < s_plugin_event_count; ++i) {
+        const hostlink_plugin_event_t *item = &s_plugin_events[i];
+        if(item->event == SV_PLUGIN_SWITCHER_EVENT_OPENED &&
+           !item->cancelled && !item->reports_ahead) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void send_physical_reports(void)
@@ -328,11 +363,20 @@ static void send_physical_reports(void)
         uint32_t generation = usb_cdc_runtime_connection_generation();
         sv_input_report_t report;
         taskENTER_CRITICAL(&s_session_mux);
-        bool pending = port_available_locked() && s_reports.count;
+        bool pending = port_available_locked() && s_reports.count &&
+                       !plugin_open_precedes_reports_locked();
         taskEXIT_CRITICAL(&s_session_mux);
         if(!pending || !take_snapshot_transaction_mutex(HOSTLINK_SNAPSHOT_TRANSACTION_TIMEOUT_MS)) return;
         taskENTER_CRITICAL(&s_session_mux);
-        bool send = port_available_locked() && sv_input_reports_pop(&s_reports, &report);
+        bool send = port_available_locked() && !plugin_open_precedes_reports_locked() &&
+                    sv_input_reports_pop(&s_reports, &report);
+        if(send) {
+            for(unsigned j = 0U; j < s_plugin_event_count; ++j) {
+                if(s_plugin_events[j].reports_ahead > 0U) {
+                    --s_plugin_events[j].reports_ahead;
+                }
+            }
+        }
         taskEXIT_CRITICAL(&s_session_mux);
         if (send) {
             esp_err_t result = sv_usb_frame_write(SV_USB_DEVICE, report.bytes, report.length,
@@ -992,7 +1036,9 @@ slashvibe_host_platform_t slashvibe_hostlink_get_host_platform(void)
 /* Locked. Key of the bound session, false when none is bound. */
 static bool plugin_store_key_locked(sv_plugin_store_key_t *out)
 {
-    if(!port_available_locked()) return false;
+    if(!session_bound_locked()) {
+        return false;
+    }
     *out = (sv_plugin_store_key_t){.session_id = s_session_id,
                                    .generation = s_session_generation};
     return true;
@@ -1016,18 +1062,28 @@ static void receive_plugin_frame(const uint8_t *body, size_t size)
         /* Acknowledge at once, also while a stream holds the UI: from now on
          * the host leaves KEY4 to the Screen. */
         if(sv_plugin_store_receive_catalog(body, size, key, hostlink_now_ms(), &revision)) {
-            (void)slashvibe_hostlink_plugin_switcher_event(0U, revision, 0U);
+            (void)slashvibe_hostlink_plugin_switcher_event(
+                SV_PLUGIN_SWITCHER_EVENT_CATALOG_ACCEPTED, revision, 0U, key.generation);
         }
     } else {
         sv_plugin_store_receive_thumbnail(body, size, key);
     }
 }
 
+bool slashvibe_hostlink_plugin_session_current(uint32_t session_generation)
+{
+    taskENTER_CRITICAL(&s_session_mux);
+    const bool current = session_bound_locked() && session_generation == s_session_generation;
+    taskEXIT_CRITICAL(&s_session_mux);
+    return current;
+}
+
 bool slashvibe_hostlink_plugin_catalog_read(slashvibe_hostlink_plugin_catalog_t *out)
 {
     sv_plugin_store_key_t key;
     return out != NULL && plugin_store_key(&key) &&
-           sv_plugin_store_read_catalog(out, key, hostlink_now_ms());
+           sv_plugin_store_read_catalog(out, key, hostlink_now_ms()) &&
+           slashvibe_hostlink_plugin_session_current(key.generation);
 }
 
 bool slashvibe_hostlink_plugin_thumbnail_copy(uint32_t id, uint32_t *inout_serial,
@@ -1038,49 +1094,122 @@ bool slashvibe_hostlink_plugin_thumbnail_copy(uint32_t id, uint32_t *inout_seria
            sv_plugin_store_copy_thumbnail(id, inout_serial, dst, stride, key);
 }
 
-bool slashvibe_hostlink_plugin_switcher_event(uint8_t event, uint32_t catalog_revision,
-                                              uint32_t id)
+void slashvibe_hostlink_plugin_switcher_dismiss(void)
+{
+    taskENTER_CRITICAL(&s_session_mux);
+    s_plugin_switcher_open = false;
+    /* Leave the head in place while a write may be in progress. */
+    for(unsigned i = 0U; i < s_plugin_event_count; ++i) {
+        if(s_plugin_events[i].event == SV_PLUGIN_SWITCHER_EVENT_OPENED) {
+            s_plugin_events[i].cancelled = true;
+        }
+    }
+    taskEXIT_CRITICAL(&s_session_mux);
+}
+
+static void remove_plugin_event_locked(unsigned index)
+{
+    --s_plugin_event_count;
+    memmove(s_plugin_events + index, s_plugin_events + index + 1U,
+            (s_plugin_event_count - index) * sizeof(s_plugin_events[0]));
+}
+
+bool slashvibe_hostlink_plugin_switcher_event(sv_plugin_switcher_event_t event,
+                                              uint32_t catalog_revision, uint32_t id,
+                                              uint32_t session_generation)
 {
     const uint32_t generation = usb_cdc_runtime_connection_generation();
     taskENTER_CRITICAL(&s_session_mux);
-    const bool queued = port_available_locked() &&
-        s_plugin_event_count < HOSTLINK_PLUGIN_EVENT_CAPACITY;
+    const bool queued = session_bound_locked() && session_generation == s_session_generation;
+    const bool full = queued && s_plugin_event_count == HOSTLINK_PLUGIN_EVENT_CAPACITY;
+    if(full) {
+        /* Never replace the in-flight head. Prefer a redundant catalog
+         * confirmation to dropping a switcher transition. */
+        bool have_catalog = event == SV_PLUGIN_SWITCHER_EVENT_CATALOG_ACCEPTED;
+        unsigned discard = 1U;
+        for(unsigned i = s_plugin_event_count - 1U; i > 0U; --i) {
+            const bool catalog =
+                s_plugin_events[i].event == SV_PLUGIN_SWITCHER_EVENT_CATALOG_ACCEPTED;
+            if(s_plugin_events[i].cancelled || (catalog && have_catalog)) {
+                discard = i;
+                break;
+            }
+            if(catalog) {
+                have_catalog = true;
+            } else {
+                discard = i;
+            }
+        }
+        remove_plugin_event_locked(discard);
+    }
     if(queued) {
-        hostlink_plugin_event_t *item = &s_plugin_events[s_plugin_event_count++];
-        slashvibe_plugin_switcher_event_encode(item->bytes, event, catalog_revision, id);
-        item->generation = generation;
+        if(event != SV_PLUGIN_SWITCHER_EVENT_CATALOG_ACCEPTED) {
+            s_plugin_switcher_open = event == SV_PLUGIN_SWITCHER_EVENT_OPENED;
+            if(s_plugin_switcher_open) {
+                sv_input_reports_cancel_scroll(&s_reports);
+            }
+        }
+        s_plugin_events[s_plugin_event_count++] = (hostlink_plugin_event_t){
+            .event = event, .revision = catalog_revision, .id = id, .generation = generation,
+            .reports_ahead = (uint8_t)s_reports.count,
+        };
     }
     taskEXIT_CRITICAL(&s_session_mux);
-    if(queued && s_maintenance_task) xTaskNotifyGive(s_maintenance_task);
+    if(full) {
+        ESP_LOGW(TAG, "Coalesced pending plugin events");
+    }
+    if(queued && s_maintenance_task) {
+        xTaskNotifyGive(s_maintenance_task);
+    }
     return queued;
 }
 
-/* HostLink worker. Each event is sent once; a failed write drops it. */
+static bool plugin_event_ready_locked(void)
+{
+    /* The host must see the triggering 0x19 before a 0x2E clears its input gate. */
+    return port_available_locked() && s_plugin_event_count > 0U &&
+           (s_reports.count == 0U || plugin_open_precedes_reports_locked());
+}
+
+/* Only the worker dequeues the head. The transaction mutex serializes
+ * session resets with writes. Retry a failed write on the next pass. */
 static void send_pending_plugin_events(void)
 {
     for(unsigned i = 0U; i < HOSTLINK_PLUGIN_EVENT_CAPACITY; ++i) {
         taskENTER_CRITICAL(&s_session_mux);
-        const bool pending = port_available_locked() && s_plugin_event_count > 0U;
+        const bool pending = plugin_event_ready_locked();
         taskEXIT_CRITICAL(&s_session_mux);
         if(!pending || !take_snapshot_transaction_mutex(HOSTLINK_SNAPSHOT_TRANSACTION_TIMEOUT_MS)) {
             return;
         }
-        hostlink_plugin_event_t item;
         taskENTER_CRITICAL(&s_session_mux);
-        const bool send = port_available_locked() && s_plugin_event_count > 0U;
-        if(send) {
-            item = s_plugin_events[0];
-            --s_plugin_event_count;
-            memmove(&s_plugin_events[0], &s_plugin_events[1],
-                    s_plugin_event_count * sizeof(s_plugin_events[0]));
+        if(!plugin_event_ready_locked()) {
+            taskEXIT_CRITICAL(&s_session_mux);
+            (void)xSemaphoreGive(s_snapshot_transaction_mutex);
+            return;
+        }
+        const hostlink_plugin_event_t item = s_plugin_events[0];
+        if(item.cancelled) {
+            remove_plugin_event_locked(0U);
+            taskEXIT_CRITICAL(&s_session_mux);
+            (void)xSemaphoreGive(s_snapshot_transaction_mutex);
+            continue;
         }
         taskEXIT_CRITICAL(&s_session_mux);
-        if(send) {
-            note_tx_result(sv_usb_frame_write(SV_USB_DEVICE, item.bytes, sizeof(item.bytes),
-                                              item.generation, HOSTLINK_TX_TIMEOUT_MS));
+        uint8_t bytes[SLASHVIBE_PLUGIN_SWITCHER_EVENT_SIZE];
+        slashvibe_plugin_switcher_event_encode(bytes, item.event, item.revision, item.id);
+        const esp_err_t result = sv_usb_frame_write(SV_USB_DEVICE, bytes, sizeof(bytes),
+                                                    item.generation, HOSTLINK_TX_TIMEOUT_MS);
+        note_tx_result(result);
+        if(result == ESP_OK || item.generation != usb_cdc_runtime_connection_generation()) {
+            taskENTER_CRITICAL(&s_session_mux);
+            remove_plugin_event_locked(0U);
+            taskEXIT_CRITICAL(&s_session_mux);
         }
         (void)xSemaphoreGive(s_snapshot_transaction_mutex);
-        if(!send) return;
+        if(result != ESP_OK) {
+            return;
+        }
     }
 }
 

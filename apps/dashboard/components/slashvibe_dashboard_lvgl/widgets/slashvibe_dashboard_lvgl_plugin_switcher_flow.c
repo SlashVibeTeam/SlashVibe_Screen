@@ -15,7 +15,7 @@ static void hide_all(sv_dashboard_lvgl_plugin_switcher_flow_t *flow)
     sv_plugin_switcher_close(&flow->model);
     sv_dashboard_lvgl_plugin_switcher_hide(&flow->view);
     flow->page_id = SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID;
-    flow->waiting_for_stream = false;
+    flow->waiting_id = 0U;
 }
 
 bool sv_dashboard_lvgl_plugin_switcher_flow_create(
@@ -49,17 +49,17 @@ void sv_dashboard_lvgl_plugin_switcher_flow_set_catalog(
         flow->catalog_revision = 0U;
         flow->shown_id = SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID;
         (void)sv_plugin_switcher_set_plugins(&flow->model, NULL, 0U);
+        /* A new host can reuse every plugin ID and thumbnail serial. */
+        for(size_t i = 1U; i < SV_PLUGIN_SWITCHER_ITEM_MAX; ++i) {
+            flow->view.cards[i].id = 0U;
+            flow->view.cards[i].serial = 0U;
+            flow->view.cards[i].name_face = false;
+        }
         return;
     }
     flow->catalog_valid = true;
     flow->catalog_revision = revision;
     flow->shown_id = shown_id;
-    uint32_t waited_id = SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID;
-    if(flow->waiting_for_stream) {
-        /* The card on hold is the focused one. */
-        const sv_plugin_switcher_item_t *item = sv_plugin_switcher_focused(&flow->view.view);
-        if(item != NULL) waited_id = item->id;
-    }
     if(sv_plugin_switcher_set_plugins(&flow->model, plugins, count) &&
        sv_plugin_switcher_is_open(&flow->model)) {
         sv_dashboard_lvgl_plugin_switcher_present(&flow->view, &flow->model, now_ms);
@@ -72,7 +72,7 @@ void sv_dashboard_lvgl_plugin_switcher_flow_set_catalog(
             flow->page_id = SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID;
         }
     }
-    if(flow->waiting_for_stream && sv_plugin_switcher_find(&flow->model, waited_id) < 0) {
+    if(flow->waiting_id != 0U && sv_plugin_switcher_find(&flow->model, flow->waiting_id) < 0) {
         hide_all(flow);
     }
 }
@@ -101,7 +101,7 @@ uint32_t sv_dashboard_lvgl_plugin_switcher_flow_current_page(
 {
     if(flow == NULL) return SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID;
     if(streaming) return flow->shown_id;
-    return flow->page_id;
+    return flow->waiting_id != 0U ? flow->waiting_id : flow->page_id;
 }
 
 bool sv_dashboard_lvgl_plugin_switcher_flow_open(
@@ -111,18 +111,37 @@ bool sv_dashboard_lvgl_plugin_switcher_flow_open(
 {
     if(!sv_dashboard_lvgl_plugin_switcher_flow_available(flow)) return false;
     if(sv_plugin_switcher_is_open(&flow->model)) return true;
-    flow->waiting_for_stream = false;
+    /* The model now owns the origin. Expiry of the old page must not hide the row. */
+    flow->page_id = SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID;
+    flow->waiting_id = 0U;
     sv_plugin_switcher_open(&flow->model, origin_id);
     sv_dashboard_lvgl_plugin_switcher_present(&flow->view, &flow->model, now_ms);
     send(flow, SV_PLUGIN_SWITCHER_EVENT_OPENED, flow->model.origin_id);
     return true;
 }
 
+bool sv_dashboard_lvgl_plugin_switcher_flow_route(
+    sv_dashboard_lvgl_plugin_switcher_flow_t *flow,
+    sv_plugin_switcher_input_t input,
+    bool streaming,
+    uint32_t now_ms)
+{
+    if(sv_dashboard_lvgl_plugin_switcher_flow_is_open(flow)) {
+        return sv_dashboard_lvgl_plugin_switcher_flow_handle(flow, input, now_ms);
+    }
+    if(input != SV_PLUGIN_SWITCHER_INPUT_KEY4) {
+        return streaming || sv_dashboard_lvgl_plugin_switcher_flow_covers_screen(flow);
+    }
+    const uint32_t origin = sv_dashboard_lvgl_plugin_switcher_flow_current_page(flow, streaming);
+    return sv_dashboard_lvgl_plugin_switcher_flow_open(flow, origin, now_ms);
+}
+
 /* Keep the closed switcher on screen until the host streams id. */
-static void wait_for_stream(sv_dashboard_lvgl_plugin_switcher_flow_t *flow, uint32_t now_ms)
+static void wait_for_stream(sv_dashboard_lvgl_plugin_switcher_flow_t *flow,
+                            uint32_t id, uint32_t now_ms)
 {
     sv_dashboard_lvgl_plugin_switcher_hold(&flow->view);
-    flow->waiting_for_stream = true;
+    flow->waiting_id = id;
     flow->stream_deadline_ms = now_ms + SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_STREAM_WAIT_MS;
 }
 
@@ -131,22 +150,19 @@ static void show_page(sv_dashboard_lvgl_plugin_switcher_flow_t *flow,
 {
     sv_dashboard_lvgl_plugin_switcher_show_page(&flow->view, item->name);
     flow->page_id = item->id;
-    flow->waiting_for_stream = false;
 }
 
 static void enter(sv_dashboard_lvgl_plugin_switcher_flow_t *flow,
                   const sv_plugin_switcher_item_t *item, uint32_t now_ms)
 {
     const uint32_t id = item->id;
-    flow->page_id = SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID;
     if(id == SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID) {
         sv_dashboard_lvgl_plugin_switcher_hide(&flow->view);
-        flow->waiting_for_stream = false;
         if(flow->ops.show_session_list != NULL) flow->ops.show_session_list(flow->ops.context);
     } else if(item->cannot_start) {
         show_page(flow, item);
     } else {
-        wait_for_stream(flow, now_ms);
+        wait_for_stream(flow, id, now_ms);
     }
     send(flow, SV_PLUGIN_SWITCHER_EVENT_SELECTED, id);
 }
@@ -157,11 +173,10 @@ static void close_to_origin(sv_dashboard_lvgl_plugin_switcher_flow_t *flow, uint
     const int index = sv_plugin_switcher_find(&flow->model, origin);
     if(origin == SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID || index < 0) {
         hide_all(flow);
-    } else if(flow->page_id == origin || flow->model.items[index].cannot_start) {
+    } else if(flow->model.items[index].cannot_start) {
         show_page(flow, &flow->model.items[index]);
     } else {
-        flow->page_id = SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID;
-        wait_for_stream(flow, now_ms);
+        wait_for_stream(flow, origin, now_ms);
     }
     send(flow, SV_PLUGIN_SWITCHER_EVENT_CLOSED,
          index < 0 ? SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID : origin);
@@ -208,7 +223,7 @@ bool sv_dashboard_lvgl_plugin_switcher_flow_tick(
     uint32_t now_ms)
 {
     if(flow == NULL) return false;
-    if(flow->waiting_for_stream && (int32_t)(now_ms - flow->stream_deadline_ms) >= 0) {
+    if(flow->waiting_id != 0U && (int32_t)(now_ms - flow->stream_deadline_ms) >= 0) {
         /* The host did not stream in time: fall back to Agent Monitor. */
         hide_all(flow);
         return true;

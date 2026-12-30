@@ -43,7 +43,8 @@ typedef struct {
     uint32_t shown_id;
     /* Plugin whose Can't start page is up, or 0. */
     uint32_t page_id;
-    bool waiting_for_stream;
+    /* Plugin being selected or restored while waiting for its stream, or 0. */
+    uint32_t waiting_id;
     uint32_t stream_deadline_ms;
 } sv_dashboard_lvgl_plugin_switcher_flow_t;
 
@@ -71,7 +72,7 @@ bool sv_dashboard_lvgl_plugin_switcher_flow_is_open(
 /* True while the flow covers the Dashboard: open, holding or on a page. */
 bool sv_dashboard_lvgl_plugin_switcher_flow_covers_screen(
     const sv_dashboard_lvgl_plugin_switcher_flow_t *flow);
-/* The page KEY4 opens from: the streamed plugin, the Can't start page, or
+/* KEY4 opens on the streamed or pending plugin, the Can't start page, or
  * Agent Monitor. */
 uint32_t sv_dashboard_lvgl_plugin_switcher_flow_current_page(
     const sv_dashboard_lvgl_plugin_switcher_flow_t *flow,
@@ -85,6 +86,13 @@ bool sv_dashboard_lvgl_plugin_switcher_flow_open(
 bool sv_dashboard_lvgl_plugin_switcher_flow_handle(
     sv_dashboard_lvgl_plugin_switcher_flow_t *flow,
     sv_plugin_switcher_input_t input,
+    uint32_t now_ms);
+/* Route a key over Dashboard, a plugin page, a pending stream or a live stream.
+ * The caller owns the transport and exits a live stream after opening the row. */
+bool sv_dashboard_lvgl_plugin_switcher_flow_route(
+    sv_dashboard_lvgl_plugin_switcher_flow_t *flow,
+    sv_plugin_switcher_input_t input,
+    bool streaming,
     uint32_t now_ms);
 /* Streaming took the screen: drop the hold, the page and any open switcher
  * without events. */

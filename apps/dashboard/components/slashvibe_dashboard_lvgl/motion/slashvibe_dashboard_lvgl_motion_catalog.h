@@ -49,7 +49,6 @@ enum {
             SV_DASHBOARD_MOTION_PAGE_DETAIL_BODY_STAGGER_MS +
         SV_DASHBOARD_MOTION_PAGE_CONTENT_MS,
     SV_DASHBOARD_MOTION_PAGE_LIST_TRANSLATION_PX = 80,
-    SV_DASHBOARD_MOTION_ERROR_HOLD_MS = 600,
     /* Host focus hint: the scrollbar shrinks to the frame position, then
      * grows left into the focus frame. Exit plays the reverse. */
     SV_DASHBOARD_MOTION_HOST_FOCUS_ENTER_MS = 360,

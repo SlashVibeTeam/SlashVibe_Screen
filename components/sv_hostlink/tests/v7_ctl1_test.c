@@ -40,6 +40,7 @@ static char s_last[SV_CTL1_JSON_MAX + 1];
 static esp_err_t s_writer;
 static sv_mic_tx_battery_t s_battery;
 static bool s_legacy_busy, s_pairing, s_updating;
+static bool s_tx_owned, s_tx_recent, s_dock_ota_active;
 #if SV_CTL1_TX_CONTROL_ENABLED || TEST_USB_CONTROL_ENABLED
 static esp_err_t s_transport;
 static bool s_issued, s_disconnect;
@@ -74,12 +75,13 @@ void usb_cdc_runtime_limit_poll_wait(uint32_t delay_ms)
 uint32_t usb_cdc_runtime_connection_generation(void) { return s_generation; }
 bool usb_ota_session_runtime_is_active(void) { return s_updating; }
 bool slashvibe_rx_uart_ota_bridge_is_active(void) { return false; }
-bool slashvibe_tx_usb_ota_bridge_is_active(void) { return false; }
+bool slashvibe_tx_usb_ota_bridge_is_active(void) { return s_tx_owned; }
+bool slashvibe_tx_usb_ota_bridge_has_recent_activity(void) { return s_tx_recent; }
 /* tests/host/controller_dock covers dock events. Pause them here to keep frame counts exact. */
 bool sv_ctl1_update_tx_dock_pause(sv_ctl1_dock_events_t *events, bool ota_active, uint32_t now_ms)
 {
     (void)events;
-    (void)ota_active;
+    s_dock_ota_active = ota_active;
     (void)now_ms;
     return true;
 }
@@ -1219,6 +1221,23 @@ static void expect_battery_fields(void)
 #endif
 }
 
+static void test_dock_pause_source(void)
+{
+    fresh_binding();
+    s_tx_owned = true;
+    s_tx_recent = true;
+    assert(!usb_ctl1_poll() && s_dock_ota_active);
+    /* A pending QUERY or stale maintenance owner alone cannot extend the pause. */
+    s_tx_recent = false;
+    assert(!usb_ctl1_poll() && !s_dock_ota_active);
+    s_tx_owned = false;
+    s_updating = true;
+    assert(!usb_ctl1_poll() && s_dock_ota_active);
+    s_updating = false;
+    assert(!usb_ctl1_poll() && !s_dock_ota_active);
+    puts("PASS dock pause follows Screen updates and recent TX update activity");
+}
+
 static void test_battery(void)
 {
     fresh_binding();
@@ -1882,6 +1901,7 @@ int main(void)
     };
     assert(usb_ctl1_configure_platform(&platform) == ESP_OK);
     test_tx_discovery();
+    test_dock_pause_source();
     test_battery();
     test_usb_capabilities();
     test_usb_control();

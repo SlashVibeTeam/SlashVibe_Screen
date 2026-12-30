@@ -10,11 +10,6 @@ enum {
     SCROLL_TRACK_H = 400,
 };
 
-static void bump(sv_plugin_switcher_t *switcher)
-{
-    if(!++switcher->revision) ++switcher->revision;
-}
-
 static uint8_t row_count(const sv_plugin_switcher_t *switcher)
 {
     return (uint8_t)((switcher->count + SV_PLUGIN_SWITCHER_GRID_COLUMNS - 1U) /
@@ -33,13 +28,10 @@ static void keep_focus_visible(sv_plugin_switcher_t *switcher)
 void sv_plugin_switcher_init(sv_plugin_switcher_t *switcher)
 {
     if(switcher == NULL) return;
-    const uint32_t revision = switcher->revision;
     memset(switcher, 0, sizeof(*switcher));
-    switcher->revision = revision;
     switcher->count = 1U;
     switcher->items[0].id = SV_PLUGIN_SWITCHER_AGENT_MONITOR_ID;
     memcpy(switcher->items[0].name, "Agent Monitor", sizeof("Agent Monitor"));
-    bump(switcher);
 }
 
 int sv_plugin_switcher_find(const sv_plugin_switcher_t *switcher, uint32_t id)
@@ -58,7 +50,7 @@ bool sv_plugin_switcher_set_plugins(sv_plugin_switcher_t *switcher,
     if(switcher == NULL || (count > 0U && plugins == NULL)) return false;
     if(count > SV_PLUGIN_SWITCHER_PLUGIN_MAX) count = SV_PLUGIN_SWITCHER_PLUGIN_MAX;
     const bool same = switcher->count == count + 1U &&
-        memcmp(&switcher->items[1], plugins, count * sizeof(*plugins)) == 0;
+        (count == 0U || memcmp(&switcher->items[1], plugins, count * sizeof(*plugins)) == 0);
     if(same) return false;
     const uint32_t focus_id = switcher->items[switcher->focus].id;
     for(size_t i = 0U; i < count; ++i) {
@@ -78,7 +70,6 @@ bool sv_plugin_switcher_set_plugins(sv_plugin_switcher_t *switcher,
         switcher->first_row = (uint8_t)(rows - SV_PLUGIN_SWITCHER_GRID_ROWS);
     }
     if(switcher->mode == SV_PLUGIN_SWITCHER_GRID) keep_focus_visible(switcher);
-    bump(switcher);
     return true;
 }
 
@@ -90,7 +81,6 @@ void sv_plugin_switcher_open(sv_plugin_switcher_t *switcher, uint32_t origin_id)
     switcher->focus = origin < 0 ? 0U : (uint8_t)origin;
     switcher->first_row = 0U;
     switcher->mode = SV_PLUGIN_SWITCHER_ROW;
-    bump(switcher);
 }
 
 void sv_plugin_switcher_close(sv_plugin_switcher_t *switcher)
@@ -98,7 +88,6 @@ void sv_plugin_switcher_close(sv_plugin_switcher_t *switcher)
     if(switcher == NULL || switcher->mode == SV_PLUGIN_SWITCHER_HIDDEN) return;
     switcher->mode = SV_PLUGIN_SWITCHER_HIDDEN;
     switcher->first_row = 0U;
-    bump(switcher);
 }
 
 bool sv_plugin_switcher_is_open(const sv_plugin_switcher_t *switcher)
@@ -123,7 +112,6 @@ static sv_plugin_switcher_result_t move_row(sv_plugin_switcher_t *switcher, int 
         return SV_PLUGIN_SWITCHER_RESULT_AT_EDGE;
     }
     switcher->focus = (uint8_t)focus;
-    bump(switcher);
     return SV_PLUGIN_SWITCHER_RESULT_MOVED;
 }
 
@@ -157,7 +145,6 @@ static sv_plugin_switcher_result_t move_grid(sv_plugin_switcher_t *switcher,
     if(focus == switcher->focus) return SV_PLUGIN_SWITCHER_RESULT_AT_EDGE;
     switcher->focus = focus;
     keep_focus_visible(switcher);
-    bump(switcher);
     return SV_PLUGIN_SWITCHER_RESULT_MOVED;
 }
 
@@ -176,7 +163,6 @@ sv_plugin_switcher_result_t sv_plugin_switcher_handle(sv_plugin_switcher_t *swit
         if(switcher->mode == SV_PLUGIN_SWITCHER_ROW) {
             switcher->mode = SV_PLUGIN_SWITCHER_GRID;
             keep_focus_visible(switcher);
-            bump(switcher);
             return SV_PLUGIN_SWITCHER_RESULT_TO_GRID;
         }
         sv_plugin_switcher_close(switcher);

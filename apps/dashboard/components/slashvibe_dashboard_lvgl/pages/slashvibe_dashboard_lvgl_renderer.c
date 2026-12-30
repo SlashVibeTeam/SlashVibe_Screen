@@ -883,6 +883,10 @@ void sv_dashboard_lvgl_render(sv_dashboard_lvgl_t *renderer,
     bool leaving_detail_for_list =
         renderer->page == SV_DASHBOARD_CORE_PAGE_DETAIL &&
         page == SV_DASHBOARD_CORE_PAGE_LIST;
+    if(leaving_detail_for_list) {
+        /* The overlay is outside the groups that fade out before deactivation. */
+        sv_dashboard_lvgl_detail_page_reset_host_focus(&renderer->detail);
+    }
     /* For shared page animations, transition_root should not be used. The details that have not yet been dismissed must also be preserved during host refresh. */
     bool detail_transition_visible = page_transition_active(renderer) &&
         (renderer->transition_root == renderer->detail_cover ||

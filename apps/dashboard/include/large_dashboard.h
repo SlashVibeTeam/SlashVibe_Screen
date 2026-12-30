@@ -63,10 +63,10 @@ void large_dashboard_focus_set(uint8_t index);
 uint8_t large_dashboard_get_focus(void);
 uint8_t large_dashboard_get_count(void);
 const sv_host_task_t *large_dashboard_get_task(uint8_t index);
-/* UI task only. The task list and its focused task, or false before the
- * Dashboard is ready. The pointer is valid until the next Dashboard call. */
-bool large_dashboard_get_workspace(const sv_app_workspace_t **out_workspace,
-                                   uint64_t *out_focus_task_id);
+/* UI task only. The workspace is valid until the next Dashboard call. */
+const sv_app_workspace_t *large_dashboard_get_workspace(void);
+/* UI task only. Uses the same orientation as Dashboard navigation. */
+uint32_t large_dashboard_map_joystick_key(uint32_t physical_key);
 void large_dashboard_open_detail(void);
 void large_dashboard_scroll_by(int32_t delta_y);
 void large_dashboard_scroll_to_top(void);

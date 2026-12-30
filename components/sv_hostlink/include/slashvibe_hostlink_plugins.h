@@ -20,6 +20,13 @@ extern "C" {
 #define SLASHVIBE_HOSTLINK_PLUGIN_THUMBNAIL_BYTES \
     (SLASHVIBE_HOSTLINK_PLUGIN_THUMBNAIL_SIDE * SLASHVIBE_HOSTLINK_PLUGIN_THUMBNAIL_SIDE * 2U)
 
+typedef enum {
+    SV_PLUGIN_SWITCHER_EVENT_CATALOG_ACCEPTED = 0,
+    SV_PLUGIN_SWITCHER_EVENT_OPENED = 1,
+    SV_PLUGIN_SWITCHER_EVENT_CLOSED = 2,
+    SV_PLUGIN_SWITCHER_EVENT_SELECTED = 3,
+} sv_plugin_switcher_event_t;
+
 typedef struct {
     uint32_t id;
     uint8_t flags;
@@ -27,6 +34,8 @@ typedef struct {
 } slashvibe_hostlink_plugin_t;
 
 typedef struct {
+    /* Local binding identity. Wire revisions and thumbnail serials can repeat after a bind. */
+    uint32_t session_generation;
     uint32_t revision;
     /* Source the host has on screen: 0 for Agent Monitor or a plugin ID. */
     uint32_t shown_id;
@@ -36,9 +45,13 @@ typedef struct {
     slashvibe_hostlink_plugin_t plugins[SLASHVIBE_HOSTLINK_PLUGIN_MAX];
 } slashvibe_hostlink_plugin_catalog_t;
 
-/* Any task. Copies the catalog of the bound session, with the clock advanced
- * to now. Returns false when the session has not sent one. */
+/* Any task. Copy the bound catalog with the clock advanced to now. Returns
+ * false if unavailable or the store lock times out after 20 ms. */
 bool slashvibe_hostlink_plugin_catalog_read(slashvibe_hostlink_plugin_catalog_t *out);
+
+/* Any task. A cached catalog remains usable during store contention if its
+ * session is still bound, including during USB suspend. Does not wait for I/O. */
+bool slashvibe_hostlink_plugin_session_current(uint32_t session_generation);
 
 /* Any task; waits at most 20 ms for the store. When the newest complete
  * thumbnail of id differs from *inout_serial, copies its 224 rows of 448
@@ -47,11 +60,17 @@ bool slashvibe_hostlink_plugin_catalog_read(slashvibe_hostlink_plugin_catalog_t 
 bool slashvibe_hostlink_plugin_thumbnail_copy(uint32_t id, uint32_t *inout_serial,
                                               uint8_t *dst, size_t stride);
 
-/* Any task. Queues a 0x2E event for the bound session; the HostLink worker
- * sends it once, without ACK. Returns false when no session is bound or the
- * small queue is full. */
-bool slashvibe_hostlink_plugin_switcher_event(uint8_t event, uint32_t catalog_revision,
-                                              uint32_t id);
+/* UI task. A stream takeover or lost catalog dismisses the switcher without
+ * a close event. Cancel pending opens without waiting for a CDC write. */
+void slashvibe_hostlink_plugin_switcher_dismiss(void);
+
+/* Any task. Queue a 0x2E event and publish KEY2/KEY3 ownership without
+ * waiting, even during suspend. The worker retries failed writes without
+ * an ACK. A full queue coalesces older events. Returns false for a stale
+ * or unbound session. */
+bool slashvibe_hostlink_plugin_switcher_event(sv_plugin_switcher_event_t event,
+                                              uint32_t catalog_revision, uint32_t id,
+                                              uint32_t session_generation);
 
 #ifdef __cplusplus
 }

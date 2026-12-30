@@ -73,7 +73,7 @@ sh tools/simulator/run_markdown_demo.sh
 | Detail | Short Up/Down presses navigate sections. Holding for more than 250 ms scrolls continuously until release. Left or Escape returns. |
 | Waiting Detail | Use Up/Down to focus a row. Enter confirms a single choice, toggles a multiple-choice answer, or activates Done or Back. Press `X` to skip when permitted. Right requests a Mac session when available. |
 | Mac session | After Right, the Simulator confirms the takeover after 250 ms and shows the Host focus hint. Up/Down move the focus frame on the Screen only; the frame slides while a key is held, and past the top Up scrolls the outline. Left returns to the same Detail. `K` (KEY4), `C` (question changed or answered on the Mac), and `N` (disconnect) also end the session; `K` then opens the plugin switcher. |
-| Plugin switcher | `K` or `4` (KEY4) opens the row on the page that is showing, and toggles the row and the 5 x 3 overview. Arrows pick, Enter (KEY2) enters the card and `3` (KEY3) closes. A plugin "streams" after a 120 ms simulated host round trip; KEY4 over it opens on its card. `O` cycles the simulated host's plugins: none, one, four (the default), eight and twenty. Lyrics cannot start; Meeting, Music Player, Pomodoro and To-do show their real screens. |
+| Plugin switcher | Press `K` or `4` (KEY4) to open the row on the current page. Press again for the 5 × 3 overview and a third time to close. In either view, arrows move focus, Return (KEY2) confirms the highlighted card and `3` (KEY3) cancels. Streaming starts after a simulated 120 ms round trip. KEY4 over a stream reopens on its card. `O` cycles through no catalog, one, four (default), eight and twenty plugins. Lyrics cannot start. Meeting, Music Player, Pomodoro and To-do have preview frames. |
 | `W` | Simulate a host that reports Windows (`2B`), or switch back to Mac. Screen copy that names the computer follows it. |
 | `S` | Open Diagnostics. Left, Right, or Escape returns to Mission Board. |
 | `P` and `.` | Pause or resume the simulation clock. While paused, step forward 30 ms with `.`. |
@@ -140,7 +140,8 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   recording that keeps the session, the 260 ms exit for Left, KEY4, answered
   on the Mac, and disconnect, the frame color for Waiting, Working, Ready, and
   Idle with the status word keeping its color outside Waiting, and Left
-  returning to the same Detail.
+  returning to the same Detail. A direct exit to Agent Monitor or loss of the
+  workspace clears the hint and restores Waiting styles on the first frame.
   It prints one `HOST_FOCUS` line per check. The outline is a static demo
   fixture and does not reflect the Mac window.
 - The plugin switcher capture (`--capture-plugin-switcher-dir PATH`)
@@ -154,7 +155,10 @@ sh tools/simulator/run_lvgl_simulator.sh --build-dir .build/lvgl-simulator --mot
   the Can't start page; KEY2 on Agent Monitor to the session list; KEY4
   during Mac control; one plugin; twenty plugins with the scrollbar and the
   one-row scroll; the 1500 ms stream wait; a page whose plugin leaves; and a
-  withdrawn catalog. It prints one `PLUGIN_SWITCHER` line per check. Add
+  withdrawn catalog. It also tests Return in both views, KEY4 during the
+  stream wait, thumbnail reuse after a rebind, long names, the recording beam
+  and firmware input routing with rotated and mirrored joystick settings.
+  It prints one `PLUGIN_SWITCHER` line per check. Add
   `--reduced-motion` for the same flow without motion. The simulated host
   streams the real device screens of Meeting, Music Player, Pomodoro and
   To-do ([plugin previews](assets/plugin_previews/README.md)) and builds each

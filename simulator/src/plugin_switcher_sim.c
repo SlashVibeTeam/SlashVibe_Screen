@@ -197,9 +197,25 @@ static bool render_frame(sv_sim_plugin_switcher_t *sim, const char *name)
 /* As the host does: the left 480 x 480 of the frame, box-scaled to 224. */
 static void make_thumbnail(const sv_sim_plugin_switcher_t *sim, uint8_t *thumbnail)
 {
-    sv_dashboard_lvgl_plugin_switcher_scale_face(sim->stream_pixels,
-                                                 sim->stream_buffer.header.stride,
-                                                 thumbnail, THUMB * 2U);
+    const size_t stride = sim->stream_buffer.header.stride;
+    for(uint32_t y = 0U; y < THUMB; ++y) {
+        const uint32_t y0 = y * FRAME_H / THUMB, y1 = (y + 1U) * FRAME_H / THUMB;
+        uint16_t *out = (uint16_t *)thumbnail + y * THUMB;
+        for(uint32_t x = 0U; x < THUMB; ++x) {
+            const uint32_t x0 = x * FRAME_H / THUMB, x1 = (x + 1U) * FRAME_H / THUMB;
+            uint32_t r = 0U, g = 0U, b = 0U, n = 0U;
+            for(uint32_t sy = y0; sy < y1; ++sy) {
+                const uint16_t *row = (const uint16_t *)(sim->stream_pixels + sy * stride);
+                for(uint32_t sx = x0; sx < x1; ++sx) {
+                    r += (uint32_t)(row[sx] >> 11);
+                    g += (uint32_t)(row[sx] >> 5) & 0x3FU;
+                    b += (uint32_t)row[sx] & 0x1FU;
+                    ++n;
+                }
+            }
+            out[x] = (uint16_t)(((r / n) << 11) | ((g / n) << 5) | (b / n));
+        }
+    }
 }
 
 static bool face_source(uint32_t id, uint32_t *inout_serial, uint8_t *dst, size_t stride,
@@ -356,20 +372,13 @@ bool sv_sim_plugin_switcher_input(sv_sim_plugin_switcher_t *sim,
     if(sim == NULL) return false;
     sim->now_ms = now_ms;
     sv_dashboard_lvgl_plugin_switcher_flow_t *flow = &sim->flow;
-    if(sv_dashboard_lvgl_plugin_switcher_flow_is_open(flow)) {
-        return sv_dashboard_lvgl_plugin_switcher_flow_handle(flow, input, now_ms);
+    const bool was_open = sv_dashboard_lvgl_plugin_switcher_flow_is_open(flow);
+    const bool consumed = sv_dashboard_lvgl_plugin_switcher_flow_route(
+        flow, input, sim->streaming, now_ms);
+    if(!was_open && sv_dashboard_lvgl_plugin_switcher_flow_is_open(flow)) {
+        sv_dashboard_lvgl_plugin_switcher_flow_refresh_faces(flow, face_source, sim);
     }
-    if(input != SV_PLUGIN_SWITCHER_INPUT_KEY4) {
-        /* A streamed plugin or a Can't start page keeps the keys. */
-        return sim->streaming || sv_dashboard_lvgl_plugin_switcher_flow_covers_screen(flow);
-    }
-    const uint32_t origin =
-        sv_dashboard_lvgl_plugin_switcher_flow_current_page(flow, sim->streaming);
-    if(!sv_dashboard_lvgl_plugin_switcher_flow_open(flow, origin, now_ms)) return false;
-    /* On a device the Screen leaves streaming locally here. */
-    if(sim->streaming && sim->stream != NULL) lv_obj_add_flag(sim->stream, LV_OBJ_FLAG_HIDDEN);
-    sv_dashboard_lvgl_plugin_switcher_flow_refresh_faces(flow, face_source, sim);
-    return true;
+    return consumed;
 }
 
 void sv_sim_plugin_switcher_tick(sv_sim_plugin_switcher_t *sim,

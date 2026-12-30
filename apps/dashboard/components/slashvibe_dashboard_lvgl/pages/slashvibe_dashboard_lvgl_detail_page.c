@@ -1391,6 +1391,21 @@ static void sync_scrollbar_with_host_focus(sv_dashboard_lvgl_detail_page_t *page
     }
 }
 
+void sv_dashboard_lvgl_detail_page_reset_host_focus(sv_dashboard_lvgl_detail_page_t *page)
+{
+    if(page == NULL) {
+        return;
+    }
+    if(sv_dashboard_lvgl_host_focus_is_visible(&page->host_focus)) {
+        sv_dashboard_lvgl_host_focus_reset(&page->host_focus);
+    }
+    page->host_session_active = false;
+    if(page->scrollbar.root != NULL) {
+        sv_dashboard_lvgl_detail_main_apply_host_dim(page, 0U);
+        sync_scrollbar_with_host_focus(page);
+    }
+}
+
 _Static_assert((int)SV_DETAIL_HOST_FOCUS_TRAVEL_PX ==
                (int)SV_DASHBOARD_LVGL_HOST_FOCUS_FRAME_TRAVEL,
                "Host focus travel differs between the interaction and the widget");
@@ -1862,6 +1877,7 @@ void sv_dashboard_lvgl_detail_page_reset(
     sv_dashboard_lvgl_detail_page_t *page)
 {
     if(page == NULL) return;
+    sv_dashboard_lvgl_detail_page_reset_host_focus(page);
     sv_dashboard_lvgl_text_roll_stop(&page->header_title_roll, 0U);
     sv_dashboard_lvgl_detail_section_header_set_activity(
         &page->working_section_header, false, false, false, 0U);
@@ -1890,12 +1906,6 @@ void sv_dashboard_lvgl_detail_page_reset(
     page->periodic_controller_count = 0U;
     page->animated_node_count = 0U;
     sv_dashboard_lvgl_detail_page_settle_transition(page, false);
-    sv_dashboard_lvgl_host_focus_reset(&page->host_focus);
-    page->host_session_active = false;
-    if(page->scrollbar.root != NULL) {
-        sv_dashboard_lvgl_detail_main_apply_host_dim(page, 0U);
-        sync_scrollbar_with_host_focus(page);
-    }
 }
 
 void sv_dashboard_lvgl_detail_page_prepare_enter(
@@ -2011,6 +2021,7 @@ void sv_dashboard_lvgl_detail_page_deactivate(
     sv_dashboard_lvgl_detail_page_t *page)
 {
     if(page == NULL) return;
+    sv_dashboard_lvgl_detail_page_reset_host_focus(page);
     sv_dashboard_lvgl_text_roll_stop(&page->header_title_roll, 0U);
     sv_dashboard_lvgl_detail_page_settle_transition(page, false);
     settle_waiting_content_transition(page);

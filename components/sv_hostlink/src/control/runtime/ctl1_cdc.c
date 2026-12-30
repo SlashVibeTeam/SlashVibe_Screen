@@ -149,7 +149,7 @@ bool usb_ctl1_poll(void)
     }
 #endif
     /* A TX OTA reboots the controller; its USB drop is not an undock. */
-    const bool ota_active = screen_ota || slashvibe_tx_usb_ota_bridge_is_active();
+    const bool ota_active = screen_ota || slashvibe_tx_usb_ota_bridge_has_recent_activity();
     if(!sv_ctl1_update_tx_dock_pause(&dock_events, ota_active, usb_ctl1_now_ms())) {
         slashvibe_tx_usb_dock_t dock;
         slashvibe_tx_usb_runtime_get_dock(&dock);

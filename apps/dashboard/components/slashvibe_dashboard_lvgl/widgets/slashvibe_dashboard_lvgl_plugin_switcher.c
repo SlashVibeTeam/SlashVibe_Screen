@@ -47,8 +47,6 @@ enum {
     FACE_DOT = 12,
     FACE_LINE_X = 48,
     FACE_LINE_H = 8,
-    /* A plugin face is the left square of an 800 x 480 frame. */
-    SOURCE_SIDE = 480,
 };
 
 #define COLOR_LABEL 0x8E8E8E
@@ -222,8 +220,6 @@ bool sv_dashboard_lvgl_plugin_switcher_create(
     memset(switcher, 0, sizeof(*switcher));
     switcher->config = *config;
     switcher->raised_card = -1;
-    sv_plugin_switcher_init(&switcher->view);
-    switcher->view.mode = SV_PLUGIN_SWITCHER_HIDDEN;
     switcher->root = plain_object(parent);
     if(switcher->root == NULL) return false;
     lv_obj_set_size(switcher->root, SCREEN_W, SCREEN_H);
@@ -355,43 +351,21 @@ static void dim_pixels(sv_dashboard_lvgl_plugin_switcher_card_t *card)
     }
 }
 
-static void sync_cards(sv_dashboard_lvgl_plugin_switcher_t *switcher)
+static void sync_cards(sv_dashboard_lvgl_plugin_switcher_t *switcher,
+                       const sv_plugin_switcher_t *model)
 {
-    const sv_plugin_switcher_t *view = &switcher->view;
-    for(size_t i = 0U; i < view->count; ++i) {
+    const sv_plugin_switcher_t *before = &switcher->view;
+    for(size_t i = 0U; i < model->count; ++i) {
         sv_dashboard_lvgl_plugin_switcher_card_t *card = &switcher->cards[i];
-        const sv_plugin_switcher_item_t *item = &view->items[i];
-        if(card->id != item->id || card->dimmed != item->cannot_start ||
-           strcmp(lv_label_get_text(card->label), item->name) != 0) {
+        const sv_plugin_switcher_item_t *item = &model->items[i];
+        /* LV_LABEL_LONG_MODE_DOTS can replace part of the label text in place. */
+        if(i >= before->count || card->id != item->id || card->dimmed != item->cannot_start ||
+           strcmp(before->items[i].name, item->name) != 0) {
             card->id = item->id;
             card->dimmed = item->cannot_start;
             card->serial = 0U;
             card->name_face = false;
-            set_text(card->label, item->name);
-        }
-    }
-}
-
-void sv_dashboard_lvgl_plugin_switcher_scale_face(const uint8_t *source, size_t source_stride,
-                                                  uint8_t *face, size_t face_stride)
-{
-    if(source == NULL || face == NULL) return;
-    for(uint32_t y = 0U; y < SIDE; ++y) {
-        const uint32_t y0 = y * SOURCE_SIDE / SIDE, y1 = (y + 1U) * SOURCE_SIDE / SIDE;
-        uint16_t *out = (uint16_t *)(face + y * face_stride);
-        for(uint32_t x = 0U; x < SIDE; ++x) {
-            const uint32_t x0 = x * SOURCE_SIDE / SIDE, x1 = (x + 1U) * SOURCE_SIDE / SIDE;
-            uint32_t r = 0U, g = 0U, b = 0U, n = 0U;
-            for(uint32_t sy = y0; sy < y1; ++sy) {
-                const uint16_t *row = (const uint16_t *)(source + sy * source_stride);
-                for(uint32_t sx = x0; sx < x1; ++sx) {
-                    r += (uint32_t)(row[sx] >> 11);
-                    g += (uint32_t)(row[sx] >> 5) & 0x3FU;
-                    b += (uint32_t)row[sx] & 0x1FU;
-                    ++n;
-                }
-            }
-            out[x] = (uint16_t)(((r / n) << 11) | ((g / n) << 5) | (b / n));
+            lv_label_set_text(card->label, item->name);
         }
     }
 }
@@ -599,12 +573,6 @@ static void layout(sv_dashboard_lvgl_plugin_switcher_t *switcher)
 
 /* ---- state ------------------------------------------------------------- */
 
-static void show_root(sv_dashboard_lvgl_plugin_switcher_t *switcher)
-{
-    set_hidden(switcher->root, false);
-    lv_obj_move_foreground(switcher->root);
-}
-
 static int32_t row_step(const sv_plugin_switcher_t *before, const sv_plugin_switcher_t *after)
 {
     if(before->count != after->count || before->focus == after->focus) return 0;
@@ -638,8 +606,7 @@ void sv_dashboard_lvgl_plugin_switcher_present(
     const bool was_open = phase == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW ||
                           phase == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_GRID ||
                           phase == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH;
-    const sv_plugin_switcher_t before = switcher->view;
-    switcher->view = *model;
+    const sv_plugin_switcher_t *before = &switcher->view;
     const bool grid = model->mode == SV_PLUGIN_SWITCHER_GRID;
     if(!was_open) {
         set_hidden(switcher->page, true);
@@ -647,8 +614,9 @@ void sv_dashboard_lvgl_plugin_switcher_present(
         switcher->slide_px = 0;
         switcher->phase = grid ? SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_GRID :
                                  SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW;
-        show_root(switcher);
-    } else if(before.mode != model->mode) {
+        /* Already above the Dashboard. Keep the global recording beam on top. */
+        set_hidden(switcher->root, false);
+    } else if(before->mode != model->mode) {
         /* An open switcher only goes from the row to the overview. */
         switcher->slide_px = 0;
         if(switcher->config.reduced_motion) {
@@ -659,7 +627,7 @@ void sv_dashboard_lvgl_plugin_switcher_present(
             switcher->phase = SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH;
         }
     } else if(!grid && switcher->phase == SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_ROW) {
-        const int32_t step = row_step(&before, model);
+        const int32_t step = row_step(before, model);
         if(step != 0 && !switcher->config.reduced_motion) {
             /* The row slides: cards start where they were before the move. */
             switcher->slide_from_px = switcher->slide_px + step * SV_PLUGIN_SWITCHER_ROW_PITCH;
@@ -667,7 +635,8 @@ void sv_dashboard_lvgl_plugin_switcher_present(
             switcher->slide_started_ms = now_ms;
         }
     }
-    sync_cards(switcher);
+    sync_cards(switcher, model);
+    switcher->view = *model;
     layout(switcher);
 }
 
@@ -712,7 +681,7 @@ void sv_dashboard_lvgl_plugin_switcher_show_page(
     set_text(switcher->page_title, name != NULL ? name : "");
     set_hidden(switcher->page, false);
     lv_obj_move_foreground(switcher->page);
-    show_root(switcher);
+    set_hidden(switcher->root, false);
     switcher->phase = SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_PAGE;
 }
 

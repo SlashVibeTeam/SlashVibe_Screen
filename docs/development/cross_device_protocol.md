@@ -1,6 +1,6 @@
 # Screen V6 and V7 cross-device protocol
 
-This reference covers the normal Screen application at SDK revision `bcf73e0d4e3481b47be8876511bc42c2bb92b69b` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
+This reference covers the normal Screen application in firmware `0.3.203` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
 
 ## Transport topology
 
@@ -80,7 +80,9 @@ Example for Windows: `2B 01 02 00 00`.
 
 ### Plugin switcher
 
-plugin-switcher-v1 lets Screen show the plugin switcher: single-click KEY4 on any page opens a row of cards, KEY4 again enlarges it to a 3 × 5 overview, the joystick picks, KEY2 enters the focused card, and KEY3 in either view or KEY4 in the overview closes back to the page that was showing. The first card is Agent Monitor; the others are the enabled plugins the Mac lists. Screen owns the selection and reports it. The Mac owns plugin processes, frames and streaming. Status: Screen implementation on `fw/plugin-switcher`; Mac support pending.
+With plugin-switcher-v1, KEY4 opens a row of cards on the current page, opens a five-column, three-row overview on the next press and closes it on the third. KEY3 closes either view. The joystick uses the Dashboard orientation setting. KEY2 confirms the focused card in either view, including during a recording. Agent Monitor is always first. The host lists the enabled plugins and manages their processes, frames and streams.
+
+Screen and compatible Mac hosts implement this exchange. Check the catalog handshake on each binding. [Earlier Mac hosts](https://github.com/SlashVibeTeam/SlashVibe_APP/blob/dc57f708021a5166b78aff04ca5adcf9c5d34567/Sources/SlashVibeDeviceProtocols/DevicePlugins/DeviceInputDispatch.swift) handle source rotation themselves. See the [Screen codec](../../components/sv_hostlink/src/session/plugin_switcher_frame.c) and [protocol tests](../../tests/host/plugin_switcher/).
 
 **`2C` plugin catalog (Mac → P4).** One frame, at most 1310 B.
 
@@ -97,7 +99,8 @@ plugin-switcher-v1 lets Screen show the plugin switcher: single-click KEY4 on an
 
 - Send it after Screen replies `02` to each new bind, whenever the enabled plugins, their order, `cannot_start` or `shown` change, and after each `2E` opened event so the clock is fresh. List the plugins in the order to show; the default is by display name. Repeating an identical catalog is harmless.
 - Screen keeps the catalog for the bound session only and drops it on a new bind, a session reset or a disconnect. Screen ignores the whole frame for another version, a zero revision, a clock outside 0–1439 other than `FFFF`, a nonzero reserved byte, more than 24 entries, a zero or duplicate ID, reserved flag bits, a name length outside 1–48, invalid UTF-8, trailing bytes, or a `shown` that is neither 0 nor listed.
-- HostLink answers each accepted catalog with `2E` event 0 at once, also while a plugin streams. Screen fonts cover Latin text; other characters in names do not render.
+- HostLink queues `2E` event 0 on acceptance, including while a plugin streams. Revisions, IDs and thumbnail serials are scoped to this binding. A new binding invalidates cached names and pictures even when the new host reuses those values.
+- Plugin labels, name cards and the failure page support Latin text and Chinese characters covered by the [CJK font assets](../../assets/ui_pack/). Send the UTF-8 display name and truncate only at a character boundary within 48 bytes. Hosts that substitute an ASCII plugin ID for a non-ASCII name will display that ID.
 - Example, revision 3, plugin 7 shown at 14:30, `Focus timer` (7) and `Lyrics` (9, cannot start): `2C 01 03 00 00 00 07 00 00 00 66 03 02 00`, then `07 00 00 00 00 0B` and the 11 name bytes, then `09 00 00 00 01 06` and the 6 name bytes.
 
 **`2D` plugin thumbnail (Mac → P4).** A thumbnail is 224 × 224 RGB565 little-endian pixels, row-major, 100352 B. It is the plugin's latest frame: the left 480 × 480 square of the 800 × 480 logical frame (x 0–479, full height), scaled to 224 × 224. Screen shows the whole thumbnail scaled to the card, 220 px in the row and 108 px in the overview, without further cropping. Send it in 49 fragments of exactly 2048 B.
@@ -115,7 +118,7 @@ plugin-switcher-v1 lets Screen show the plugin switcher: single-click KEY4 on an
 - Screen assembles one thumbnail at a time. Index 0 starts a new image and abandons any partial one. A gap, a different plugin or serial, an unknown ID, a wrong count or a wrong data length abandons the partial image. The image becomes visible after index 48. There is no ACK.
 - Send thumbnails for every plugin with a frame after the catalog, and again after each `2E` opened event. While the switcher is open, refresh a changed plugin at most twice per second. Until a plugin has a thumbnail, its card shows its name.
 
-**`2E` plugin switcher event (P4 → Mac).** Exactly 11 B, sent once, no ACK.
+**`2E` plugin switcher event (P4 → Mac).** Each event is 11 B and requires no ACK.
 
 | Offset | Field | Value |
 | --- | --- | --- |
@@ -128,11 +131,14 @@ plugin-switcher-v1 lets Screen show the plugin switcher: single-click KEY4 on an
 | Event | ID | What Screen did | What the Mac does |
 | --- | --- | --- | --- |
 | 0 catalog accepted | 0 | Stored the catalog | From now on in this session, KEY4 in `0x19` no longer rotates sources |
-| 1 opened | Page shown before KEY4 | If it was streaming, Screen left streaming as a display exit (`display.mode.read` then reports `agent_monitor`) and now shows the switcher | Stop sending Vendor JPEG and treat the display mode as `agent_monitor`. Until event 2 or 3, ignore KEY1–KEY3 and the joystick in `0x19`: forward nothing to plugins and apply no key mapping. Send `2C` and fresh thumbnails |
+| 1 opened | Page shown before KEY4 | If it was streaming, Screen left streaming as a display exit (`display.mode.read` then reports `agent_monitor`) and now shows the switcher | Stop sending Vendor JPEG and treat the display mode as `agent_monitor`. Ignore KEY1–KEY3 and the joystick in `0x19` until event 2, event 3, confirmed entry into streaming or a new binding. Suppress both host mappings and plugin input. Send `2C` and fresh thumbnails |
 | 2 closed (KEY3, or KEY4 in the overview) | Page to return to | Closed the switcher. For Agent Monitor it shows the page that was open. For a plugin it keeps the switcher on screen until streaming resumes | For a plugin, set `display.mode.set` `streaming` and send a full frame within 1 s. For 0, nothing |
-| 3 selected (KEY2) | Chosen card | Agent Monitor: shows the session list. A startable plugin: waits for streaming as above. A plugin with `cannot_start`: shows its name and `Can’t start` | For a plugin, switch the source to it, set `streaming`, send a full frame within 1 s and update `shown`. For 0, set `agent_monitor`, stop the plugin stream and set `shown` to 0 |
+| 3 selected (KEY2) | Chosen card | Agent Monitor: shows the session list. A startable plugin: waits for streaming as above. A plugin with `cannot_start`: shows its name and `Can’t start` | For a startable plugin, select it, set `streaming`, send a full frame within 1 s and update `shown`. Leave a `cannot_start` page on Screen. For 0, set `agent_monitor`, stop the plugin stream and set `shown` to 0 |
 
-- Screen waits up to 1500 ms for streaming to start after events 2 and 3. If it does not, Screen shows Agent Monitor. Screen never enters streaming on its own; only `display.mode.set` does.
+- Screen holds a startable plugin selection or return for up to 1500 ms. KEY4 during that wait reopens on the pending plugin. If the stream does not start, Screen shows Agent Monitor.
+- A stream taking the panel dismisses an open switcher without sending event 2 or 3. On confirmed entry into `streaming`, clear the open flag and reset input tracking, even if the mode request crossed an opened event.
+- Suspend preserves the catalog and queued events for the same binding. HostLink defers writes until resume and retries a failed event on a later worker pass. Hosts must tolerate duplicate events. Screen discards pending events on rebind and cancels unsent opens on stream takeover.
+- The worker sends the triggering physical report (`0x19`) before reporting a close or selection. The four-entry queue can coalesce older confirmations or switcher states under sustained backpressure. The host should reset its input baseline on open, close and selection.
 - When the selected or shown plugin leaves the catalog, Screen returns to Agent Monitor.
 - Example, plugin 7 selected under catalog revision 3: `2E 01 03 03 00 00 00 07 00 00 00`.
 
@@ -430,7 +436,9 @@ Target `TX`. Both the read and the event carry the same object:
 
 `docked` is `null` while POGO power is off, faulted, in its fault cooldown or settling, and for 1500 ms after power becomes ready while the bus is still empty. Builds without the TX USB runtime always report `null`. A controller that sits on the dock but fails to enumerate reads as `false`. Screen never reports `false` because of a power problem.
 
-After each hello, read `TX/status.dock.read` for the initial value. Screen also sends `status.dock.changed` once on every new binding with the current value, including `null`, then only when `docked` changes. It checks every 100 ms, so a pickup reaches the host within about 200 ms. Events are best effort. A busy link retries on later checks, and `at_ms` still names the change time. Events pause during a Screen or TX OTA and for 10 s after it ends, because TX reboots then. After the pause, Screen sends the current value if it differs from the last one sent. A pickup inside that window reaches the host when the pause ends.
+After each hello, read `TX/status.dock.read` for the initial value. Screen also sends `status.dock.changed` once on every new binding with the current value, including `null`, then only when `docked` changes. It checks every 100 ms, so a pickup reaches the host within about 200 ms. Events are best effort. A busy link retries on later checks, and `at_ms` still names the change time. During Screen or TX OTA, events pause through a 10 s reboot guard. A read-only TX version query alone does not start a pause.
+
+For dock reporting, each queued TX BEGIN, DATA, END or ABORT and each fresh active or BUSY status refreshes an 11 s activity window. A matching QUERY or ABORT reply with RUNNING and offset zero ends that window early. If an update goes silent, the window expires and the 10 s guard runs even when maintenance still requires reconciliation. Cached status cannot extend the pause. This timeout affects dock reporting only. After the pause, Screen reports the current state if it changed. Intermediate changes may be coalesced. `TX/status.dock.read` remains available.
 
 The source is the passive device count the USB host worker already keeps. It does not activate the TX maintenance runtime or send TX heartbeats. Older firmware lists neither name in `sys.protocol.list`. Treat the state as unknown there. [Dock tracker](../../components/bsp/private/mic_tx_usb_dock.h) · [CTL1 handler](../../components/sv_hostlink/src/control/runtime/ctl1_dock.c) · [Host test](../../tests/host/controller_dock/dock_test.c)
 

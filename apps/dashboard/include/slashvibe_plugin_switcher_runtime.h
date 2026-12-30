@@ -19,13 +19,9 @@ extern "C" {
 
 /* Creates the hidden overlay as the last child of parent. */
 bool sv_plugin_switcher_runtime_create(lv_obj_t *parent);
-/* True when the bound host sent a catalog. Reads it first. */
-bool sv_plugin_switcher_runtime_available(uint32_t now_ms);
-/* Input for the switcher while it is open or covers the Dashboard. Returns
- * true when it consumed the input. */
+/* KEY4 ends a Dashboard handoff and opens the row when a catalog exists.
+ * While the switcher covers Dashboard, consume all local input. */
 bool sv_plugin_switcher_runtime_handle_input(slashvibe_action_input_t input, uint32_t now_ms);
-/* KEY4 over the Dashboard. Returns false when the switcher is unavailable. */
-bool sv_plugin_switcher_runtime_open(uint32_t now_ms);
 /* KEY4 while a plugin streams: open on the streamed plugin and leave the
  * stream. If leaving fails, the switcher closes back to the plugin. */
 bool sv_plugin_switcher_runtime_open_over_stream(uint32_t now_ms,
@@ -34,7 +30,6 @@ bool sv_plugin_switcher_runtime_open_over_stream(uint32_t now_ms,
 void sv_plugin_switcher_runtime_stream_started(void);
 /* Catalog, top bar, faces and motion. Call every UI tick. */
 void sv_plugin_switcher_runtime_tick(uint32_t now_ms);
-bool sv_plugin_switcher_runtime_is_animating(void);
 
 #ifdef __cplusplus
 }

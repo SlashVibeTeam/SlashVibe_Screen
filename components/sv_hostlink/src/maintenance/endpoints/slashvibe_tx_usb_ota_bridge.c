@@ -30,12 +30,33 @@ static tx_ota_pending_t s_pending;
 static bool s_end_uncertain;
 static bool s_reconcile_only;
 static bool s_maintenance_uncertain;
+/* Dock notifications can resume after a silent transfer. The maintenance
+ * interlocks above must still wait for an explicit reconciliation. */
+static uint64_t s_dock_activity_until_us;
+#define TX_DOCK_ACTIVITY_US \
+    ((uint64_t)(SV_MIC_OTA_END_TIMEOUT_MS + SV_MIC_OTA_HOST_MARGIN_MS) * 1000U)
 /* Only the CDC reader updates this state. The USB callback uses the queued copy
  * so a late reply cannot overwrite the next operation. */
 static uint32_t s_display_id;
 /* STATUS can race a CDC disconnect after the transport has reconciled END.
  * Keep the display notification pending under s_lock for this update only. */
 static uint32_t s_display_end_id;
+
+static bool ota_status_is_active(const slashvibe_tx_usb_ota_status_t *status)
+{
+    return status->valid &&
+        ((status->state >= SLASHVIBE_TX_USB_OTA_STATE_ENTERING &&
+          status->state <= SLASHVIBE_TX_USB_OTA_STATE_ABORTING) ||
+         status->state == SLASHVIBE_TX_USB_OTA_STATE_BUSY);
+}
+
+bool slashvibe_tx_usb_ota_bridge_has_recent_activity(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    const uint64_t until_us = s_dock_activity_until_us;
+    portEXIT_CRITICAL(&s_lock);
+    return (uint64_t)esp_timer_get_time() < until_us;
+}
 
 bool slashvibe_tx_usb_ota_bridge_is_active(void)
 {
@@ -45,13 +66,9 @@ bool slashvibe_tx_usb_ota_bridge_is_active(void)
     portEXIT_CRITICAL(&s_lock);
     slashvibe_tx_usb_runtime_status_t status = {0};
     slashvibe_tx_usb_runtime_get_status(&status);
-    const uint8_t state = status.session.ota.state;
     /* BEGIN can be in flight before the first ENTERING status, and BUSY can
      * describe an outstanding asynchronous flash write. Both retain ownership. */
-    return pending || (status.session.ota.valid &&
-        ((state >= SLASHVIBE_TX_USB_OTA_STATE_ENTERING &&
-          state <= SLASHVIBE_TX_USB_OTA_STATE_ABORTING) ||
-         state == SLASHVIBE_TX_USB_OTA_STATE_BUSY));
+    return pending || ota_status_is_active(&status.session.ota);
 }
 
 static void write_u16_le(uint8_t *bytes, uint16_t value)
@@ -139,6 +156,9 @@ static void ota_status_received(const slashvibe_tx_usb_ota_status_t *status,
     bool failed = false;
     bool completed = false;
     portENTER_CRITICAL(&s_lock);
+    if (ota_status_is_active(status)) {
+        s_dock_activity_until_us = (uint64_t)esp_timer_get_time() + TX_DOCK_ACTIVITY_US;
+    }
     if (s_pending.active &&
         request_id == s_pending.request_id &&
         status->generation != s_pending.status_generation) {
@@ -153,7 +173,10 @@ static void ota_status_received(const slashvibe_tx_usb_ota_status_t *status,
         if ((pending.origin.type == USB_OTA_BIN_TYPE_TX_OTA_QUERY ||
              pending.origin.type == USB_OTA_BIN_TYPE_TX_OTA_ABORT) &&
             status->state == SLASHVIBE_TX_USB_OTA_STATE_RUNNING &&
-            status->next_offset == 0u) s_maintenance_uncertain = false;
+            status->next_offset == 0u) {
+            s_maintenance_uncertain = false;
+            s_dock_activity_until_us = 0;
+        }
         if (failed || completed) memset(&s_pending, 0, sizeof(s_pending));
     }
     portEXIT_CRITICAL(&s_lock);
@@ -204,6 +227,7 @@ void slashvibe_tx_usb_ota_bridge_init(void)
     s_end_uncertain = false;
     s_reconcile_only = false;
     s_maintenance_uncertain = false;
+    s_dock_activity_until_us = 0;
     s_display_id = 0;
     s_display_end_id = 0;
     portEXIT_CRITICAL(&s_lock);
@@ -343,8 +367,10 @@ bool slashvibe_tx_usb_ota_bridge_process(const usb_ota_bin_frame_t *frame, uint3
             s_end_uncertain = true;
             s_display_end_id = pending.display_id;
         }
-        if (result == ESP_OK && frame->type != USB_OTA_BIN_TYPE_TX_OTA_QUERY)
+        if (result == ESP_OK && frame->type != USB_OTA_BIN_TYPE_TX_OTA_QUERY) {
             s_maintenance_uncertain = true;
+            s_dock_activity_until_us = now_us + TX_DOCK_ACTIVITY_US;
+        }
         if(result != ESP_OK) memset(&s_pending, 0, sizeof(s_pending));
     }
     portEXIT_CRITICAL(&s_lock);

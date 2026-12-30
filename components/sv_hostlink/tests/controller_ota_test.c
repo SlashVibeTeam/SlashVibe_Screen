@@ -5,6 +5,7 @@
 #include "slashvibe_ac710_pair_runtime.h"
 #include "slashvibe_hostlink_protocol.h"
 #include "slashvibe_mic_ota_channel.h"
+#include "slashvibe_mic_ota_timeouts.h"
 #include "slashvibe_rx_uart_ota_bridge.h"
 #include "slashvibe_tx_usb_ota_bridge.h"
 #include "sv_hostlink_maintenance.h"
@@ -25,7 +26,7 @@ static bool s_claimed, s_stale, s_timeout, s_disconnect;
 static uint16_t s_chunk = 192;
 static slashvibe_tx_usb_ota_status_cb_t s_callback;
 static uint32_t s_request, s_status_generation;
-static slashvibe_tx_usb_ota_status_t s_status;
+static slashvibe_tx_usb_ota_status_t s_status, s_cached_tx_status;
 static unsigned s_writes, s_acks, s_errors, s_progress, s_verifying;
 static uint32_t s_id;
 static struct {
@@ -133,7 +134,7 @@ esp_err_t slashvibe_tx_usb_runtime_init(void)
 void slashvibe_tx_usb_runtime_get_status(slashvibe_tx_usb_runtime_status_t *out)
 {
     *out = (slashvibe_tx_usb_runtime_status_t){0};
-    out->session.ota.generation = s_status_generation;
+    out->session.ota = s_cached_tx_status;
 }
 
 void slashvibe_tx_usb_runtime_set_ota_status_callback(slashvibe_tx_usb_ota_status_cb_t cb, void *ctx)
@@ -214,6 +215,7 @@ static void deliver_tx(void)
     s_callback(&stale, s_request - 1, NULL);
     assert(!s_query.count && !s_acks);
     s_status.generation = ++s_status_generation;
+    s_cached_tx_status = s_status;
     s_callback(&s_status, s_request, NULL);
 }
 
@@ -236,6 +238,13 @@ static void command(uint8_t op, uint8_t state, uint32_t offset, uint32_t revisio
     assert(slashvibe_rx_uart_ota_bridge_process(&frame, s_generation) == (s_target == RX));
     assert(slashvibe_tx_usb_ota_bridge_process(&frame, s_generation) == (s_target == TX));
     if (s_target == TX) {
+        if (op == QUERY && !s_id) {
+            /* A version probe owns the bridge while pending, but not dock events. */
+            assert(slashvibe_tx_usb_ota_bridge_is_active());
+            assert(!slashvibe_tx_usb_ota_bridge_has_recent_activity());
+        } else if (op != QUERY) {
+            assert(slashvibe_tx_usb_ota_bridge_has_recent_activity());
+        }
         deliver_tx();
     }
     /* TX returns STATUS + ERR for BUSY. RX returns STATUS + ACK for a valid QUERY. */
@@ -336,10 +345,45 @@ static void check_target(uint8_t target, uint32_t revision)
     assert(!slashvibe_tx_usb_ota_bridge_is_active() && !slashvibe_rx_uart_ota_bridge_is_active());
 }
 
+static void check_tx_dock_activity(void)
+{
+    const int64_t silence_us =
+        (int64_t)(SV_MIC_OTA_END_TIMEOUT_MS + SV_MIC_OTA_HOST_MARGIN_MS) * 1000;
+    command(BEGIN, READY, 0, s_revision - 1, 0);
+    command(DATA, RECEIVING, sizeof(s_image), s_revision - 1, 0);
+    s_now += silence_us - 1;
+    assert(slashvibe_tx_usb_ota_bridge_has_recent_activity());
+    /* A fresh status extends the pause, even when it came from a QUERY. */
+    command(QUERY, RECEIVING, sizeof(s_image), s_revision - 1, 0);
+    s_now += silence_us - 1;
+    assert(slashvibe_tx_usb_ota_bridge_has_recent_activity());
+    /* An interrupted transfer leaves a cached RECEIVING status indefinitely. */
+    ++s_now;
+    assert(slashvibe_tx_usb_ota_bridge_is_active());
+    assert(!slashvibe_tx_usb_ota_bridge_has_recent_activity());
+    command(QUERY, SLASHVIBE_TX_USB_OTA_STATE_BUSY, 0, s_revision - 1, 0);
+    assert(slashvibe_tx_usb_ota_bridge_has_recent_activity());
+    command(ABORT, RUNNING, 0, s_revision - 1, 0);
+    assert(!slashvibe_tx_usb_ota_bridge_has_recent_activity());
+
+    /* Expiring the dock pause must not allow a second END after disconnect. */
+    transfer(true);
+    s_now += silence_us;
+    assert(!slashvibe_tx_usb_ota_bridge_has_recent_activity());
+    const usb_ota_bin_frame_t end = {.type = request_type(), .seq = ++s_seq};
+    const unsigned writes = s_writes, errors = s_errors;
+    assert(slashvibe_tx_usb_ota_bridge_process(&end, s_generation));
+    assert(s_writes == writes && s_errors == errors + 1);
+    command(QUERY, RUNNING, 0, s_revision, 0);
+    assert(s_query.end_sent && !slashvibe_tx_usb_ota_bridge_is_active());
+    puts("PASS TX dock: version probe, interrupted update, fresh status and END interlock");
+}
+
 int main(void)
 {
     slashvibe_tx_usb_ota_bridge_init();
     check_target(TX, 0x01010083);
+    check_tx_dock_activity();
     check_target(RX, 0x0100002e);
     puts("PASS controller OTA: TX/RX replies, display IDs, timeout, reconnect and abort");
     return 0;

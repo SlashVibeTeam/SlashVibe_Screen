@@ -59,6 +59,8 @@ typedef struct {
 /* Host round trip before a requested stream shows. */
 #define SV_SIM_PLUGIN_STREAM_DELAY_MS 120U
 
+/* Run the firmware input adapter checks on a temporary view during capture. */
+bool sv_sim_plugin_switcher_check_runtime(lv_obj_t *parent);
 bool sv_sim_plugin_switcher_create(sv_sim_plugin_switcher_t *sim,
                                    lv_obj_t *parent,
                                    bool reduced_motion);

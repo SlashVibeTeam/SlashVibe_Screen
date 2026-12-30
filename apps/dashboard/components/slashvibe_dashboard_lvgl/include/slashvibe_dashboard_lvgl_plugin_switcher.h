@@ -21,7 +21,7 @@ extern "C" {
  * arrives. The view also shows the full-screen Can't start page for a
  * plugin that cannot run. UI task only. */
 
-#define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE 224U
+#define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE SLASHVIBE_HOSTLINK_PLUGIN_THUMBNAIL_SIDE
 /* Default timings; both wait for tuning on hardware. */
 #define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_MORPH_MS 280U
 #define SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_SLIDE_MS 200U
@@ -126,9 +126,6 @@ typedef struct {
 void sv_dashboard_lvgl_plugin_switcher_describe_workspace(
     const sv_app_workspace_t *workspace,
     sv_dashboard_lvgl_plugin_switcher_status_t *status);
-/* Box-scales the left 480 x 480 of an RGB565 source to a 224 x 224 face. */
-void sv_dashboard_lvgl_plugin_switcher_scale_face(const uint8_t *source, size_t source_stride,
-                                                  uint8_t *face, size_t face_stride);
 
 /* Creates the hidden overlay as the last child of parent. Returns false
  * when an LVGL object cannot be created; destroy then frees what exists. */

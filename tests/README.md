@@ -14,7 +14,8 @@ with AddressSanitizer and UndefinedBehaviorSanitizer.
   capabilities, wired requests, IMU event delivery and cleanup after a lost
   stream-open reply.
 - `python3 components/sv_hostlink/tests/run_controller_ota.py` checks the TX
-  and RX bridges, including timeout, reconnect and abort.
+  and RX bridges, including timeout, reconnect, abort and the separate TX
+  activity window for dock notifications.
 - `python3 components/sv_ui_runtime/tests/run_ota_display.py` checks the
   verification screen, revision matching, stale progress and boot health.
 
@@ -65,7 +66,11 @@ the five standard checks. Use `all_pogo` for all six. [Smoke test runner](run.py
   `TX/status.dock.*` read and event bodies.
 - Run `sh tests/host/plugin_switcher/run.sh` to verify plugin-switcher-v1:
   the 0x2C catalog and its rejections, 0x2D thumbnail assembly and
-  abandonment, the 0x2E event bytes, and the row and overview model.
+  abandonment, the 0x2E event bytes, and the row and overview model. The
+  session fixture checks recording key ownership, suspend, rebind, retry,
+  queue pressure and ordering against physical input reports. Run the
+  [Simulator captures](../simulator/README.md#deterministic-captures-and-motion-demo)
+  for keyboard confirmation in both views and the firmware input adapter.
 
 ## Maintainer checks
 

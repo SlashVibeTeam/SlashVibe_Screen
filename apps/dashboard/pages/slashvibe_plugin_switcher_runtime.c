@@ -18,13 +18,9 @@
 static const char *TAG = "plugin_switcher";
 static sv_dashboard_lvgl_plugin_switcher_flow_t s_flow;
 static bool s_ready;
-static bool s_catalog_valid;
-static uint32_t s_catalog_revision;
+static uint32_t s_catalog_generation;
 static uint32_t s_status_ms;
 static uint32_t s_faces_ms;
-static bool s_animating;
-/* Joystick direction held since its edge; repeats while held are refreshes. */
-static slashvibe_action_input_t s_held_direction = SLASHVIBE_ACTION_INPUT_NAVIGATE_STOP;
 /* Scratch for one catalog read; too large for the UI task stack. */
 static slashvibe_hostlink_plugin_catalog_t s_catalog;
 static sv_plugin_switcher_item_t s_items[SV_PLUGIN_SWITCHER_PLUGIN_MAX];
@@ -43,7 +39,8 @@ static void send_event(sv_plugin_switcher_event_t event, uint32_t catalog_revisi
                        void *context)
 {
     (void)context;
-    if(!slashvibe_hostlink_plugin_switcher_event((uint8_t)event, catalog_revision, id)) {
+    if(!slashvibe_hostlink_plugin_switcher_event(event, catalog_revision, id,
+                                                 s_catalog_generation)) {
         ESP_LOGW(TAG, "Switcher event %u for %u not queued", (unsigned)event, (unsigned)id);
     }
 }
@@ -67,10 +64,20 @@ static bool face_source(uint32_t id, uint32_t *inout_serial, uint8_t *dst, size_
 static void sync_catalog(uint32_t now_ms)
 {
     const bool valid = slashvibe_hostlink_plugin_catalog_read(&s_catalog);
-    if(valid == s_catalog_valid && (!valid || s_catalog.revision == s_catalog_revision)) return;
-    s_catalog_valid = valid;
-    s_catalog_revision = valid ? s_catalog.revision : 0U;
-    const size_t count = valid ? s_catalog.count : 0U;
+    if(s_flow.catalog_valid && (!valid || s_catalog.session_generation != s_catalog_generation)) {
+        /* A busy store cannot revoke the catalog of a still-bound session. */
+        if(!valid && slashvibe_hostlink_plugin_session_current(s_catalog_generation)) {
+            return;
+        }
+        slashvibe_hostlink_plugin_switcher_dismiss();
+        sv_dashboard_lvgl_plugin_switcher_flow_set_catalog(
+            &s_flow, false, 0U, 0U, NULL, 0U, now_ms);
+    }
+    if(!valid || (s_flow.catalog_valid && s_catalog.revision == s_flow.catalog_revision)) {
+        return;
+    }
+    s_catalog_generation = s_catalog.session_generation;
+    const size_t count = s_catalog.count;
     memset(s_items, 0, sizeof(s_items));
     for(size_t i = 0U; i < count; ++i) {
         s_items[i].id = s_catalog.plugins[i].id;
@@ -78,9 +85,8 @@ static void sync_catalog(uint32_t now_ms)
             (s_catalog.plugins[i].flags & SLASHVIBE_HOSTLINK_PLUGIN_FLAG_CANNOT_START) != 0U;
         memcpy(s_items[i].name, s_catalog.plugins[i].name, sizeof(s_items[i].name));
     }
-    sv_dashboard_lvgl_plugin_switcher_flow_set_catalog(&s_flow, valid, s_catalog_revision,
-                                                       valid ? s_catalog.shown_id : 0U,
-                                                       s_items, count, now_ms);
+    sv_dashboard_lvgl_plugin_switcher_flow_set_catalog(
+        &s_flow, true, s_catalog.revision, s_catalog.shown_id, s_items, count, now_ms);
 }
 
 static void sync_status(uint32_t now_ms, bool force)
@@ -88,9 +94,8 @@ static void sync_status(uint32_t now_ms, bool force)
     if(!force && (uint32_t)(now_ms - s_status_ms) < STATUS_PERIOD_MS) return;
     s_status_ms = now_ms;
     sv_dashboard_lvgl_plugin_switcher_status_t status = {0};
-    const sv_app_workspace_t *workspace = NULL;
-    uint64_t focus_task_id = 0U;
-    if(large_dashboard_get_workspace(&workspace, &focus_task_id)) {
+    const sv_app_workspace_t *workspace = large_dashboard_get_workspace();
+    if(workspace != NULL) {
         sv_dashboard_lvgl_plugin_switcher_describe_workspace(workspace, &status);
     }
     sv_mic_tx_battery_t battery;
@@ -98,7 +103,7 @@ static void sync_status(uint32_t now_ms, bool force)
         status.battery_valid = true;
         status.battery_percent = battery.percent;
     }
-    if(s_catalog_valid && s_catalog.clock_minutes != SLASHVIBE_HOSTLINK_PLUGIN_CLOCK_UNKNOWN) {
+    if(s_flow.catalog_valid && s_catalog.clock_minutes != SLASHVIBE_HOSTLINK_PLUGIN_CLOCK_UNKNOWN) {
         status.clock_valid = true;
         status.clock_minutes = s_catalog.clock_minutes;
     }
@@ -141,87 +146,89 @@ bool sv_plugin_switcher_runtime_create(lv_obj_t *parent)
     return s_ready;
 }
 
-bool sv_plugin_switcher_runtime_available(uint32_t now_ms)
-{
-    if(!s_ready) return false;
-    sync_catalog(now_ms);
-    return sv_dashboard_lvgl_plugin_switcher_flow_available(&s_flow);
-}
-
 static bool switcher_input(slashvibe_action_input_t input, sv_plugin_switcher_input_t *out)
 {
+    uint32_t physical;
     switch(input) {
-    case SLASHVIBE_ACTION_INPUT_NAVIGATE_LEFT: *out = SV_PLUGIN_SWITCHER_INPUT_LEFT; return true;
-    case SLASHVIBE_ACTION_INPUT_NAVIGATE_RIGHT: *out = SV_PLUGIN_SWITCHER_INPUT_RIGHT; return true;
-    case SLASHVIBE_ACTION_INPUT_NAVIGATE_UP: *out = SV_PLUGIN_SWITCHER_INPUT_UP; return true;
-    case SLASHVIBE_ACTION_INPUT_NAVIGATE_DOWN: *out = SV_PLUGIN_SWITCHER_INPUT_DOWN; return true;
+    case SLASHVIBE_ACTION_INPUT_NAVIGATE_LEFT: physical = LV_KEY_LEFT; break;
+    case SLASHVIBE_ACTION_INPUT_NAVIGATE_RIGHT: physical = LV_KEY_RIGHT; break;
+    case SLASHVIBE_ACTION_INPUT_NAVIGATE_UP: physical = LV_KEY_UP; break;
+    case SLASHVIBE_ACTION_INPUT_NAVIGATE_DOWN: physical = LV_KEY_DOWN; break;
     case SLASHVIBE_ACTION_INPUT_KEY2_DOWN: *out = SV_PLUGIN_SWITCHER_INPUT_KEY2; return true;
     case SLASHVIBE_ACTION_INPUT_KEY3_DOWN: *out = SV_PLUGIN_SWITCHER_INPUT_KEY3; return true;
     case SLASHVIBE_ACTION_INPUT_KEY4_DOWN: *out = SV_PLUGIN_SWITCHER_INPUT_KEY4; return true;
     default: return false;
     }
+
+    /* MicControl emits direction edges. A release during sleep or streaming
+     * may never reach this task, so do not latch another held direction. */
+    switch(large_dashboard_map_joystick_key(physical)) {
+    case LV_KEY_LEFT: *out = SV_PLUGIN_SWITCHER_INPUT_LEFT; return true;
+    case LV_KEY_RIGHT: *out = SV_PLUGIN_SWITCHER_INPUT_RIGHT; return true;
+    case LV_KEY_UP: *out = SV_PLUGIN_SWITCHER_INPUT_UP; return true;
+    case LV_KEY_DOWN: *out = SV_PLUGIN_SWITCHER_INPUT_DOWN; return true;
+    default: return false;
+    }
 }
 
-static bool is_direction(slashvibe_action_input_t input)
+static bool route_input(sv_plugin_switcher_input_t input, bool streaming, uint32_t now_ms)
 {
-    return input >= SLASHVIBE_ACTION_INPUT_NAVIGATE_LEFT &&
-           input <= SLASHVIBE_ACTION_INPUT_NAVIGATE_DOWN;
+    const bool was_open = sv_dashboard_lvgl_plugin_switcher_flow_is_open(&s_flow);
+    const bool consumed = sv_dashboard_lvgl_plugin_switcher_flow_route(
+        &s_flow, input, streaming, now_ms);
+    if(!was_open && sv_dashboard_lvgl_plugin_switcher_flow_is_open(&s_flow)) {
+        large_dashboard_cancel_held_inputs();
+        sync_status(now_ms, true);
+        sync_faces(now_ms, true);
+    }
+    return consumed;
 }
 
 bool sv_plugin_switcher_runtime_handle_input(slashvibe_action_input_t input, uint32_t now_ms)
 {
-    if(!s_ready) return false;
-    const bool repeat = is_direction(input) && input == s_held_direction;
-    if(is_direction(input) || input == SLASHVIBE_ACTION_INPUT_NAVIGATE_STOP) {
-        s_held_direction = input;
+    const bool key4 = input == SLASHVIBE_ACTION_INPUT_KEY4_DOWN;
+    const bool covered = s_ready && sv_dashboard_lvgl_plugin_switcher_flow_covers_screen(&s_flow);
+    if(key4 && !covered) {
+        /* RETURN also applies when the host still owns KEY4 source switching. */
+        (void)large_dashboard_handle_source_switch();
     }
-    if(sv_dashboard_lvgl_plugin_switcher_flow_is_open(&s_flow)) {
-        sv_plugin_switcher_input_t mapped;
-        /* The joystick only picks, one card per push: centre, Enter and the
-         * repeats of a held direction are swallowed. */
-        if(repeat || !switcher_input(input, &mapped)) return true;
-        return sv_dashboard_lvgl_plugin_switcher_flow_handle(&s_flow, mapped, now_ms);
+    if(!s_ready || (!covered && !key4)) {
+        return false;
     }
-    if(!sv_dashboard_lvgl_plugin_switcher_flow_covers_screen(&s_flow)) return false;
-    /* Holding for a stream or on a Can't start page: only KEY4 acts. */
-    if(input == SLASHVIBE_ACTION_INPUT_KEY4_DOWN) (void)sv_plugin_switcher_runtime_open(now_ms);
-    return true;
-}
-
-static bool open_on(uint32_t origin_id, uint32_t now_ms)
-{
-    if(!sv_dashboard_lvgl_plugin_switcher_flow_open(&s_flow, origin_id, now_ms)) return false;
-    sync_status(now_ms, true);
-    sync_faces(now_ms, true);
-    return true;
-}
-
-bool sv_plugin_switcher_runtime_open(uint32_t now_ms)
-{
-    if(!sv_plugin_switcher_runtime_available(now_ms)) return false;
-    return open_on(sv_dashboard_lvgl_plugin_switcher_flow_current_page(&s_flow, false), now_ms);
+    sv_plugin_switcher_input_t mapped;
+    if(!switcher_input(input, &mapped)) {
+        return covered;
+    }
+    sync_catalog(now_ms);
+    /* Consume an edge intended for a switcher dismissed by a fresh binding. */
+    return route_input(mapped, false, now_ms) || covered;
 }
 
 bool sv_plugin_switcher_runtime_open_over_stream(uint32_t now_ms,
                                                  esp_err_t (*leave_stream)(void))
 {
-    if(leave_stream == NULL || !sv_plugin_switcher_runtime_available(now_ms)) return false;
+    if(!s_ready || leave_stream == NULL) {
+        return false;
+    }
+    sync_catalog(now_ms);
     /* Draw the row first so leaving the stream presents it, not the list. */
-    if(!open_on(sv_dashboard_lvgl_plugin_switcher_flow_current_page(&s_flow, true), now_ms)) {
+    if(!route_input(SV_PLUGIN_SWITCHER_INPUT_KEY4, true, now_ms)) {
         return false;
     }
     const esp_err_t left = leave_stream();
     if(left != ESP_OK) {
         ESP_LOGW(TAG, "Could not leave the stream: %s", esp_err_to_name(left));
-        (void)sv_dashboard_lvgl_plugin_switcher_flow_handle(&s_flow, SV_PLUGIN_SWITCHER_INPUT_KEY3,
-                                                            now_ms);
+        (void)route_input(SV_PLUGIN_SWITCHER_INPUT_KEY3, false, now_ms);
     }
     return true;
 }
 
 void sv_plugin_switcher_runtime_stream_started(void)
 {
-    if(s_ready) sv_dashboard_lvgl_plugin_switcher_flow_stream_started(&s_flow);
+    if(s_ready) {
+        slashvibe_hostlink_plugin_switcher_dismiss();
+        sv_dashboard_lvgl_plugin_switcher_flow_stream_started(&s_flow);
+    }
 }
 
 void sv_plugin_switcher_runtime_tick(uint32_t now_ms)
@@ -232,10 +239,5 @@ void sv_plugin_switcher_runtime_tick(uint32_t now_ms)
         sync_status(now_ms, false);
         sync_faces(now_ms, false);
     }
-    s_animating = sv_dashboard_lvgl_plugin_switcher_flow_tick(&s_flow, now_ms);
-}
-
-bool sv_plugin_switcher_runtime_is_animating(void)
-{
-    return s_animating;
+    (void)sv_dashboard_lvgl_plugin_switcher_flow_tick(&s_flow, now_ms);
 }

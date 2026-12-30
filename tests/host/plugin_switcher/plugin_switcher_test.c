@@ -60,6 +60,21 @@ static void parses_catalog(void)
     assert(catalog.count == 0U && catalog.clock_minutes == SLASHVIBE_HOSTLINK_PLUGIN_CLOCK_UNKNOWN);
 }
 
+static void checks_utf8_name_limit(void)
+{
+    /* Sixteen three-byte glyphs fit. A truncated final glyph is invalid. */
+    uint8_t frame[20U + 48U] = {0x2C, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 7, 0, 0, 0, 0, 48};
+    for(size_t i = 20U; i < sizeof(frame); i += 3U) {
+        memcpy(frame + i, "\xE4\xBC\x9A", 3U);
+    }
+    slashvibe_hostlink_plugin_catalog_t catalog;
+    assert(slashvibe_plugin_catalog_parse(frame, sizeof(frame), &catalog));
+    assert(strlen(catalog.plugins[0].name) == 48U);
+    assert(memcmp(catalog.plugins[0].name, frame + 20U, 48U) == 0);
+    --frame[19];
+    assert(!slashvibe_plugin_catalog_parse(frame, sizeof(frame) - 1U, &catalog));
+}
+
 static void rejects_bad_catalogs(void)
 {
     uint8_t good[64];
@@ -243,11 +258,15 @@ static void catalog_change_keeps_focus(void)
     items[0].id = 104U;
     assert(sv_plugin_switcher_set_plugins(&switcher, items, 2U));
     assert(switcher.focus == 0U && switcher.origin_id == 0U);
+    assert(sv_plugin_switcher_set_plugins(&switcher, NULL, 0U));
+    assert(!sv_plugin_switcher_set_plugins(&switcher, NULL, 0U));
+    assert(switcher.count == 1U && sv_plugin_switcher_focused(&switcher)->id == 0U);
 }
 
 int main(void)
 {
     parses_catalog();
+    checks_utf8_name_limit();
     rejects_bad_catalogs();
     assembles_thumbnails();
     encodes_events();

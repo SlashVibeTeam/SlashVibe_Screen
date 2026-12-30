@@ -149,6 +149,9 @@ set(_dashboard_domain_sources
 add_executable(slashvibe_screen_simulator
     src/main.c
     src/plugin_switcher_sim.c
+    src/plugin_switcher_runtime_test.c
+    ${SLASHVIBE_SCREEN_SOURCE_ROOT}/components/sv_input/src/buttons/buttons.c
+    ${SLASHVIBE_SCREEN_SOURCE_ROOT}/apps/dashboard/input/slashvibe_dashboard_input.c
     assets/plugin_previews/slashvibe_sim_plugin_previews.c
     assets/slashvibe_sim_agent_logos.c
     scenarios/slashvibe_sim_scenarios.c
@@ -185,6 +188,8 @@ target_include_directories(slashvibe_screen_simulator PRIVATE
     ${_renderer}/motion
     ${_core}/include
     ${SLASHVIBE_SCREEN_SOURCE_ROOT}/components/sv_settings/include
+    ${SLASHVIBE_SCREEN_SOURCE_ROOT}/components/sv_mic/include
+    ${SLASHVIBE_SCREEN_SOURCE_ROOT}/apps/dashboard/pages
 )
 target_compile_options(slashvibe_screen_simulator PRIVATE
     -Wall -Wextra -Werror

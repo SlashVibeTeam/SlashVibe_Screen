@@ -279,6 +279,8 @@ void sv_dashboard_lvgl_detail_page_tick_motion(
     uint8_t animated_budget);
 void sv_dashboard_lvgl_detail_page_reset(
     sv_dashboard_lvgl_detail_page_t *page);
+/* Restore the outgoing Detail styles before changing its Waiting layout. */
+void sv_dashboard_lvgl_detail_page_reset_host_focus(sv_dashboard_lvgl_detail_page_t *page);
 void sv_dashboard_lvgl_detail_page_prepare_enter(
     sv_dashboard_lvgl_detail_page_t *page,
     const sv_dashboard_render_state_t *state);

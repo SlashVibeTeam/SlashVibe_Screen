@@ -884,13 +884,14 @@ void large_dashboard_stop_animations(void)
     sv_dashboard_ui_executor_stop_animations(&s_ui_executor);
 }
 
-bool large_dashboard_get_workspace(const sv_app_workspace_t **out_workspace,
-                                   uint64_t *out_focus_task_id)
+const sv_app_workspace_t *large_dashboard_get_workspace(void)
 {
-    if(!s_core_ready || out_workspace == NULL || out_focus_task_id == NULL) return false;
-    *out_workspace = &s_state->workspace;
-    *out_focus_task_id = s_state->focus_task_id;
-    return true;
+    return s_core_ready ? &s_state->workspace : NULL;
+}
+
+uint32_t large_dashboard_map_joystick_key(uint32_t physical_key)
+{
+    return sv_dashboard_input_map_key(&s_dashboard.joystick_mapping, physical_key);
 }
 
 void large_dashboard_set_page(large_dashboard_page_t page)
@@ -1115,9 +1116,12 @@ static bool end_host_session(void)
 {
     if(!open_detail_requested()) return false;
     sv_dashboard_controller_request_host_session_return(&s_dashboard);
-    sv_detail_interaction_set_host_session(&s_state->detail_interaction, false);
-    if(!++s_state->revision) ++s_state->revision;
-    return present_and_execute();
+    /* Before TAKEN, BACK would leave Detail instead of ending the handoff. */
+    if(!s_state->detail_interaction.host_session_active) {
+        return present_and_execute();
+    }
+    const sv_dashboard_action_t back = sv_dashboard_action_simple(SV_DASHBOARD_ACTION_BACK);
+    return apply_action(&back);
 }
 
 bool large_dashboard_handle_source_switch(void)
@@ -1265,8 +1269,7 @@ bool large_dashboard_handle_skip(void)
 
 bool large_dashboard_handle_key(uint32_t physical_key)
 {
-    uint32_t logical_key = sv_dashboard_input_map_key(
-        &s_dashboard.joystick_mapping, physical_key);
+    const uint32_t logical_key = large_dashboard_map_joystick_key(physical_key);
     return large_dashboard_handle_logical_key(logical_key);
 }
 
@@ -1279,8 +1282,7 @@ static void stop_joystick_motion(void)
 bool large_dashboard_start_joystick_hold_at(uint32_t physical_key, uint32_t sample_ms, bool has_time)
 {
     note_user_activity(lv_tick_get());
-    uint32_t logical_key = sv_dashboard_input_map_key(
-        &s_dashboard.joystick_mapping, physical_key);
+    const uint32_t logical_key = large_dashboard_map_joystick_key(physical_key);
     const bool local_allowed = local_vertical_allowed();
     bool same_direction = s_last_joystick_sample_key == physical_key;
     s_last_joystick_sample_key = physical_key;
