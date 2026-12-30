@@ -1,6 +1,6 @@
 # Screen V6 and V7 cross-device protocol
 
-This reference covers the normal Screen application in firmware `0.3.205` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
+This reference covers the normal Screen application in firmware `0.3.211` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
 
 ## Transport topology
 
