@@ -7,10 +7,13 @@
 #include <stdio.h>
 #include <string.h>
 
+_Static_assert(SV_PLUGIN_SWITCHER_SCREEN_W == SV_DASHBOARD_LVGL_SCREEN_W,
+               "switcher geometry must match the visible screen");
+
 enum {
     Q16_ONE = 65535,
-    SCREEN_W = 800,
-    SCREEN_H = 480,
+    SCREEN_W = SV_DASHBOARD_LVGL_SCREEN_W,
+    SCREEN_H = SV_DASHBOARD_LVGL_SCREEN_H,
     SIDE = SV_DASHBOARD_LVGL_PLUGIN_SWITCHER_FACE_SIDE,
     /* Root children before the first card image: counts and clock. */
     FIRST_IMAGE_INDEX = 2,

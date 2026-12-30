@@ -26,7 +26,7 @@ enum {
     VOICE_LIGHT_HALO_SIZE = 164,
     VOICE_LIGHT_RING_SIZE = 126,
     VOICE_LIGHT_CORE_SIZE = 72,
-    VOICE_LIGHT_CENTER_X = 366,
+    VOICE_LIGHT_CENTER_X = SV_DASHBOARD_LVGL_DETAIL_INNER_W / 2,
 };
 
 static lv_obj_t *plain_object(lv_obj_t *parent)

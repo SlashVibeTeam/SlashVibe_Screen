@@ -14,6 +14,7 @@
 #include "bsp/display.h"
 #include "motion_demo.h"
 #include "slashvibe_ui_fonts.h"
+#include "sv_screen_geometry.h"
 #include "sv_ui_common_fonts.h"
 #if CONFIG_SLASHVIBE_DRAW_PROBE_ENABLE
 #include "slashvibe_parallel_draw.h"
@@ -528,7 +529,8 @@ void sv_perf_overlay_create(lv_obj_t *parent)
     s_perf_overlay.box = lv_obj_create(parent);
     lv_obj_remove_style_all(s_perf_overlay.box);
     lv_obj_set_size(s_perf_overlay.box, 206, 36);
-    lv_obj_align(s_perf_overlay.box, LV_ALIGN_TOP_RIGHT, -12, 12);
+    lv_obj_align(s_perf_overlay.box, LV_ALIGN_TOP_RIGHT,
+                 SV_SCREEN_VISIBLE_W - SV_SCREEN_PANEL_W - 12, 12);
     lv_obj_set_style_bg_color(s_perf_overlay.box, lv_color_hex(0x081220), 0);
     lv_obj_set_style_bg_opa(s_perf_overlay.box, 216, 0);
     lv_obj_set_style_border_color(s_perf_overlay.box, lv_color_hex(0x3DC9FF), 0);

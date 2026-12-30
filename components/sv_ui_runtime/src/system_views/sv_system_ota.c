@@ -4,9 +4,10 @@
 
 #include "sv_system_brand.h"
 #include "sv_lvgl_create.h"
+#include "sv_screen_geometry.h"
 enum {
-    SYSTEM_SCREEN_W = 800,
-    SYSTEM_SCREEN_H = 480,
+    SYSTEM_SCREEN_W = SV_SCREEN_VISIBLE_W,
+    SYSTEM_SCREEN_H = SV_SCREEN_H,
     SYSTEM_OTA_TEXT = 0xFFFFFF,
     SYSTEM_OTA_SECONDARY_TEXT = 0xCCCCCC,
     SYSTEM_OTA_PROGRESS = 0x4EAFFF,

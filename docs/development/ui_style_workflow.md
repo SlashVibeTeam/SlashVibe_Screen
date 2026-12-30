@@ -7,7 +7,7 @@ layouts, and animations.
 
 ## Where to make changes
 
-- `apps/dashboard/components/slashvibe_dashboard_lvgl/internal/slashvibe_dashboard_lvgl_style_catalog.h` defines 800 x 480 geometry, colors, radii, spacing, opacity, and effect parameters.
+- `apps/dashboard/components/slashvibe_dashboard_lvgl/internal/slashvibe_dashboard_lvgl_style_catalog.h` defines geometry for the visible area (`sv_screen_geometry.h`), colors, radii, spacing, opacity, and effect parameters.
 - `apps/dashboard/components/slashvibe_dashboard_lvgl/pages/slashvibe_dashboard_lvgl_renderer.c` owns the retained page tree, presentation of visible state, and page layout.
 - `apps/dashboard/components/slashvibe_dashboard_lvgl/widgets/slashvibe_dashboard_lvgl_effects.c` implements status lights, focus outlines, gradients, and other reusable effects.
 - `apps/dashboard/components/slashvibe_dashboard_lvgl/motion/` contains replayable page, focus, working, and boot animations.

@@ -156,7 +156,9 @@ static void render_waiting_header(sv_dashboard_lvgl_detail_page_t *page,
         lv_obj_set_height(page->viewport, page->viewport_height);
         int32_t scrollbar_height = waiting ? page->viewport_height - 40 :
                                               SV_DASHBOARD_LVGL_DETAIL_SCROLLBAR_H;
-        lv_obj_set_pos(page->scrollbar.root, waiting ? 790 : SV_DASHBOARD_LVGL_DETAIL_SCROLLBAR_X,
+        lv_obj_set_pos(page->scrollbar.root, waiting ?
+                           SV_DASHBOARD_LVGL_DETAIL_WAITING_SCROLLBAR_X :
+                           SV_DASHBOARD_LVGL_DETAIL_SCROLLBAR_X,
                        waiting ? viewport_y + 20 : SV_DASHBOARD_LVGL_DETAIL_SCROLLBAR_Y);
         lv_obj_set_height(page->scrollbar.root, scrollbar_height);
         page->scrollbar.track_height = scrollbar_height;
@@ -565,7 +567,7 @@ void sv_dashboard_lvgl_detail_main_render(sv_dashboard_lvgl_detail_page_t *page,
     sv_detail_surface_set_label_font(page->current_step,
                    page->config.current_step);
     lv_obj_set_pos(page->current_step, 70, 211);
-    lv_obj_set_size(page->current_step, 682, 40);
+    lv_obj_set_size(page->current_step, SV_DASHBOARD_LVGL_DETAIL_INNER_W - 50, 40);
     lv_obj_set_pos(page->body,
                    SV_DASHBOARD_LVGL_DETAIL_INNER_X,
                    264);

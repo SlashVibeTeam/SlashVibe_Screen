@@ -1,6 +1,6 @@
 # Screen V6 and V7 cross-device protocol
 
-This reference covers the normal Screen application in firmware `0.3.204` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
+This reference covers the normal Screen application in firmware `0.3.205` with ESP-IDF `v5.5.4`. Use the capabilities advertised by the current device connection. [Development index](../README.md)
 
 ## Transport topology
 
@@ -484,7 +484,7 @@ Retired IDs retain their historical meanings. Address 1 `34–38` was sound uplo
 
 ## Vendor JPEG
 
-After CTL1 enters `streaming`, send one complete Baseline JPEG at a time through Vendor interface 5 (class `FF`, endpoint `04`). The 800 × 480 logical frame is rotated and encoded as 480 × 800. Each frame starts at a USB packet boundary with a 16-byte header.
+After CTL1 enters `streaming`, send one complete Baseline JPEG at a time through Vendor interface 5 (class `FF`, endpoint `04`). The 800 × 480 logical frame is rotated and encoded as 480 × 800. The cover hides x 755–799 of the logical frame, so keep content in x 0–754. Each frame starts at a USB packet boundary with a 16-byte header.
 
 | Offset | Field |
 | --- | --- |

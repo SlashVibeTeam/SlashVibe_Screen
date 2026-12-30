@@ -3,7 +3,7 @@
 #include "lvgl.h"
 #include "voice_beam_model.h"
 
-/* Opaque 800x70 wave canvas with the shared P4 two-layer orb as a child.
+/* Opaque screen-wide, 70 px high wave canvas with the shared P4 two-layer orb as a child.
  * Owned by its LVGL parent. All calls on LVGL's UI thread.
  * No internal timer: caller decides cadence (recommended 33 ms) and stops
  * calling tick while hidden. No microphone or mock audio inside the widget.
