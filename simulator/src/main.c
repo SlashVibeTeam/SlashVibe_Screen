@@ -891,7 +891,8 @@ static bool capture_frame(simulator_t *simulator,
            sequence,
            time_ms,
            digest);
-    bool captured = sv_sim_capture_bmp(simulator->display, path);
+    bool captured = sv_sim_capture_bmp(simulator->display, path,
+                                       simulator->plugin_switcher.streaming);
     if(!captured) {
         fprintf(stderr, "capture failed for %s: %s\n", path, SDL_GetError());
     }
@@ -2498,7 +2499,8 @@ static bool run_waiting_flow_capture(simulator_t *simulator,
     }
     if(strcmp(detail->waiting_hint, "Press to send") ||
        lv_obj_get_style_shadow_opa(detail->waiting_done, 0) != LV_OPA_COVER ||
-       lv_obj_get_x(detail->waiting_done) + lv_obj_get_width(detail->waiting_done) != 770 ||
+       lv_obj_get_x(detail->waiting_done) + lv_obj_get_width(detail->waiting_done) !=
+           SV_SCREEN_VISIBLE_W - 30 ||
        !capture_frame(simulator, directory, "waiting-ready-done", 0) ||
        !select_waiting_option(simulator, 5U) ||
        strcmp(detail->waiting_hint, "Turn to move · Press to check") ||
@@ -4172,10 +4174,12 @@ int main(int argc, char **argv)
     if(simulator.segment1_enabled) scenario_kind = SV_SIM_SCENARIO_MOTION_REFERENCE;
     s_simulator = &simulator;
     lv_init();
-    simulator.display = lv_sdl_window_create(800, 480);
+    simulator.display = lv_sdl_window_create(SV_SCREEN_PANEL_W, SV_SCREEN_H);
     if(simulator.display == NULL) return 1;
     lv_tick_set_cb(controlled_tick);
     lv_sdl_window_set_title(simulator.display, "SlashVibe Shared Dashboard Renderer");
+    /* As on the device: the columns behind the cover stay black. */
+    lv_obj_set_style_bg_color(lv_screen_active(), lv_color_black(), 0);
     lv_sdl_mouse_create();
     lv_sdl_mousewheel_create();
 
@@ -4251,20 +4255,20 @@ int main(int argc, char **argv)
             if(!sv_sim_capture_prepare_directory(capture_once_directory)) return 1;
             char path[1024];
             snprintf(path, sizeof(path), "%s/markdown-detail-top.bmp", capture_once_directory);
-            if(!sv_sim_capture_bmp(simulator.display, path)) return 1;
+            if(!sv_sim_capture_bmp(simulator.display, path, false)) return 1;
             size_t allocations = sv_md_memory().allocations;
             for(unsigned i=0; i<8; i++) {
                 (void)apply_semantic_input(&simulator, SV_DASHBOARD_LOCAL_INPUT_SCROLL_DOWN);
                 pump_at(&simulator, simulator.now_ms + 250U);
             }
             snprintf(path, sizeof(path), "%s/markdown-detail-scroll.bmp", capture_once_directory);
-            if(!sv_sim_capture_bmp(simulator.display, path)) return 1;
+            if(!sv_sim_capture_bmp(simulator.display, path, false)) return 1;
             if(sv_md_memory().allocations != allocations) return 1;
             if(!apply_semantic_input(&simulator, SV_DASHBOARD_LOCAL_INPUT_BACK)) return 1;
             pump_at(&simulator, simulator.now_ms + 500U);
             pump_at(&simulator, simulator.now_ms + 500U);
             snprintf(path, sizeof(path), "%s/markdown-list-title.bmp", capture_once_directory);
-            if(!sv_sim_capture_bmp(simulator.display, path)) return 1;
+            if(!sv_sim_capture_bmp(simulator.display, path, false)) return 1;
             sv_system_ota_destroy(&simulator.ota);
             sv_system_boot_destroy(&simulator.boot);
             sv_dashboard_lvgl_deinit(&simulator.renderer);

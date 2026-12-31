@@ -10,7 +10,7 @@
 
 Develop and build firmware for SlashVibe Screen. The SDK includes the ESP32-P4 board support package, an LVGL UI runtime, USB host integration, microphone and input services, firmware update support, and a desktop simulator. Applications plug into the shared runtime through a small C interface.
 
-SlashVibe Screen has 16 MiB of flash, PSRAM, and one 3.97-inch BOE display with an 800 x 480 logical canvas. Board configuration and pin assignments are defined in [the BSP settings](components/bsp/Kconfig) and [firmware defaults](sdkconfig.defaults).
+SlashVibe Screen has 16 MiB of flash, PSRAM, and one 3.97-inch BOE display with an 800 x 480 logical canvas, of which the cover leaves the left 755 columns visible. Board configuration and pin assignments are defined in [the BSP settings](components/bsp/Kconfig) and [firmware defaults](sdkconfig.defaults).
 
 Build, extend, and preview the SDK on your development computer. Install a custom image through the ESP-IDF ROM flashing workflow or use a compatible SlashVibe Mac app for local-image OTA on a provisioned device with a matching layout. [Device installation](#install-firmware-on-slashvibe-screen)
 

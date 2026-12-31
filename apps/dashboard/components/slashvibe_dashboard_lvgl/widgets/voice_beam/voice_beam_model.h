@@ -5,7 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define VOICE_BEAM_WIDTH 800
+/* Whole 32-column tiles; the widget crops the last columns to the screen. */
+#define VOICE_BEAM_WIDTH 768
 #define VOICE_BEAM_HEIGHT 70
 #define VOICE_BEAM_PERIOD_MS 6500U
 
@@ -40,7 +41,8 @@ void voice_beam_model_set_colors(voice_beam_model_t *model,
 /* level=0..65535; The original input determines the threshold for speech, and the nonlinear gain only amplifies the display amplitude.
  * The mute still progresses in phase, with dt_ms representing the number of milliseconds that have passed. */
 void voice_beam_model_step(voice_beam_model_t *model, uint16_t level, uint32_t dt_ms);
-/* Writes only the wave/background, native-endian RGB565, exactly 800x70.
+/* Writes only the wave/background: native-endian RGB565,
+ * exactly VOICE_BEAM_WIDTH x VOICE_BEAM_HEIGHT.
  * The orb is the shared P4 LVGL image component, not part of this buffer. */
 void voice_beam_model_render(const voice_beam_model_t *model, uint16_t *pixels);
 void voice_beam_model_render_at_origin(const voice_beam_model_t *model,

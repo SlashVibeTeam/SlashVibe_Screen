@@ -24,15 +24,20 @@ extern "C" {
 #define SV_PLUGIN_SWITCHER_GRID_COLUMNS 5U
 #define SV_PLUGIN_SWITCHER_GRID_ROWS 3U
 
-/* Geometry of the approved 800 x 480 prototype (12/15). */
+/* Geometry of the approved prototype, centered in the visible width. The
+ * renderer checks that this width matches the screen. */
+#define SV_PLUGIN_SWITCHER_SCREEN_W 755
 #define SV_PLUGIN_SWITCHER_ROW_CARD 220
 #define SV_PLUGIN_SWITCHER_ROW_PITCH 236
-#define SV_PLUGIN_SWITCHER_ROW_CENTER_X 290
+#define SV_PLUGIN_SWITCHER_ROW_CENTER_X \
+    ((SV_PLUGIN_SWITCHER_SCREEN_W - SV_PLUGIN_SWITCHER_ROW_CARD) / 2)
 #define SV_PLUGIN_SWITCHER_ROW_Y 110
 #define SV_PLUGIN_SWITCHER_GRID_CARD 108
 #define SV_PLUGIN_SWITCHER_GRID_PITCH_X 132
 #define SV_PLUGIN_SWITCHER_GRID_PITCH_Y 142
-#define SV_PLUGIN_SWITCHER_GRID_X 82
+#define SV_PLUGIN_SWITCHER_GRID_X \
+    ((SV_PLUGIN_SWITCHER_SCREEN_W - SV_PLUGIN_SWITCHER_GRID_CARD - \
+      4 * SV_PLUGIN_SWITCHER_GRID_PITCH_X) / 2)
 #define SV_PLUGIN_SWITCHER_GRID_Y 58
 
 typedef enum {

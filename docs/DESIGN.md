@@ -4,7 +4,7 @@ This document describes Dashboard pages, hardware interaction, and rendering own
 
 ## Pages and implementation entry points
 
-Users browse the Mission Board on a 800 × 480 screen using the joystick. After opening a task, they can read the current details and history on the same page. The top bar fixedly displays the Token metrics. Diagnostics provides device diagnostics, and device settings are edited by the Mac App and synchronized to Screen.
+Users browse the Mission Board on a screen with 755 × 480 visible pixels using the joystick. After opening a task, they can read the current details and history on the same page. The top bar fixedly displays the Token metrics. Diagnostics provides device diagnostics, and device settings are edited by the Mac App and synchronized to Screen.
 
 | The content to be verified | Repository entry |
 | --- | --- |
@@ -60,7 +60,7 @@ Users browse the Mission Board on a 800 × 480 screen using the joystick. After 
 
 - August 28, 2026. Three confirmed screenshots of the Mission Board are used for visual comparison. Local copies are located in Git-ignored areas.
   `design_refs/user_exports_2026-08-28/`.
-- For fixed `800 x 480` screens, use `63 px` dark gray header bars.
+- For the fixed `755 x 480` visible area, use `63 px` dark gray header bars.
   `9 px` is the black gap, the list starts from `y=72`; the bottom `y=459..479` always covers the `21 px` pure black foreground bar.
 - Token metrics are non-focusable and non-expandable top-level information items. They can display a maximum of two providers as allowed by the protocol.
   One metric uses the left-side logo anchor; two metrics use the consistent left-right logo anchors, without moving according to the numerical width.
@@ -105,7 +105,7 @@ Users browse the Mission Board on a 800 × 480 screen using the joystick. After 
   The data plane also does not bypass the existing asynchronous audio queues.
 
 ## Responsive behavior
-- Supported breakpoints/devices: fixed 800 x 480 logical screen; simulator mirrors the same layout.
+- Supported breakpoints/devices: fixed 800 x 480 panel. The cover leaves 755 x 480 visible from the left edge; pages stay inside it and the other 45 columns stay black. `sv_screen_geometry.h` holds the width, an estimate from the cover drawing until a sample is measured. The simulator uses the same layout, and its captures fail if a page draws behind the cover.
 - Layout adaptations: no desktop reflow; content must fit native size and scroll only where the page contract permits.
 - Touch/hover differences: none; focus and activation are hardware-input states.
 

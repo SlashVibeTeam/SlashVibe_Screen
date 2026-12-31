@@ -1,6 +1,9 @@
 #include "voice_beam.h"
 #include "voice_beam_intro.h"
 #include "../slashvibe_dashboard_lvgl_effects.h"
+#include "sv_screen_geometry.h"
+
+_Static_assert(VOICE_BEAM_WIDTH >= SV_SCREEN_VISIBLE_W, "the beam must span the screen");
 
 typedef struct {
     voice_beam_model_t model;
@@ -74,7 +77,7 @@ lv_obj_t *voice_beam_create(lv_obj_t *parent)
     lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     lv_canvas_set_draw_buf(obj, b->buffer);
     /* Image's content sizing would otherwise grow with the falling child. */
-    lv_obj_set_size(obj, VOICE_BEAM_WIDTH, VOICE_BEAM_HEIGHT);
+    lv_obj_set_size(obj, SV_SCREEN_VISIBLE_W, VOICE_BEAM_HEIGHT);
     lv_obj_add_event_cb(obj, on_delete, LV_EVENT_DELETE, b);
     /* Same factory, same A8 assets, same halo/core scale and paint order as P4. */
     if(!sv_dashboard_lvgl_status_glow_create_centered(&b->orb, obj, b->origin_x, 35)) {

@@ -1,6 +1,10 @@
 #include "slashvibe_sim_capture.h"
 
+#include "sv_screen_geometry.h"
+
 #include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <sys/stat.h>
 
 bool sv_sim_capture_prepare_directory(const char *path)
@@ -10,7 +14,23 @@ bool sv_sim_capture_prepare_directory(const char *path)
     return errno == EEXIST;
 }
 
-bool sv_sim_capture_bmp(lv_display_t *display, const char *path)
+/* The cover hides these columns, so no page may draw there. */
+static bool covered_columns_are_black(const lv_draw_buf_t *buffer)
+{
+    for(uint32_t y = 0U; y < buffer->header.h; ++y) {
+        const uint16_t *row =
+            (const uint16_t *)(buffer->data + y * buffer->header.stride);
+        for(uint32_t x = SV_SCREEN_VISIBLE_W; x < buffer->header.w; ++x) {
+            if(row[x] == 0U) continue;
+            fprintf(stderr, "FAIL covered column drawn at x=%u y=%u\n",
+                    (unsigned)x, (unsigned)y);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool sv_sim_capture_bmp(lv_display_t *display, const char *path, bool full_panel)
 {
     if(display == NULL || path == NULL) return false;
     lv_obj_t *screen = lv_display_get_screen_active(display);
@@ -24,7 +44,9 @@ bool sv_sim_capture_bmp(lv_display_t *display, const char *path)
     lv_draw_buf_t *buffer = lv_display_get_buf_active(display);
     if(buffer == NULL || buffer->data == NULL ||
        buffer->header.cf != LV_COLOR_FORMAT_RGB565 ||
-       buffer->header.w != 800U || buffer->header.h != 480U) return false;
+       buffer->header.w != SV_SCREEN_PANEL_W ||
+       buffer->header.h != SV_SCREEN_H) return false;
+    const bool inside = full_panel || covered_columns_are_black(buffer);
 
     SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(
         buffer->data,
@@ -36,5 +58,5 @@ bool sv_sim_capture_bmp(lv_display_t *display, const char *path)
     if(surface == NULL) return false;
     int result = SDL_SaveBMP(surface, path);
     SDL_FreeSurface(surface);
-    return result == 0;
+    return result == 0 && inside;
 }

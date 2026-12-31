@@ -211,7 +211,8 @@ static void row_wraps_from_three_cards(void)
     assert(sv_plugin_switcher_row_slot(&five, 0U, &slot) && slot == -2);
     assert(sv_plugin_switcher_row_slot(&five, 4U, &slot) && slot == 2);
     const sv_plugin_switcher_card_geometry_t center = sv_plugin_switcher_card_geometry(&five, 2U, 0U);
-    assert(center.x == 290 && center.y == 110 && center.size == 220 && center.opa == 255);
+    assert(2 * center.x + center.size == SV_PLUGIN_SWITCHER_SCREEN_W - 1);
+    assert(center.y == 110 && center.size == 220 && center.opa == 255);
 }
 
 static void overview_scrolls_and_stops(void)

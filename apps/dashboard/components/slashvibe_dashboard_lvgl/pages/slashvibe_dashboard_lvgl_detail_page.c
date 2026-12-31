@@ -531,7 +531,7 @@ bool sv_dashboard_lvgl_detail_page_create(
     lv_obj_add_flag(page->current_spinner, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_long_mode(page->current_step, LV_LABEL_LONG_DOT);
     lv_obj_set_pos(page->current_step, 70, 211);
-    lv_obj_set_size(page->current_step, 682, 40);
+    lv_obj_set_size(page->current_step, SV_DASHBOARD_LVGL_DETAIL_INNER_W - 50, 40);
     lv_label_set_long_mode(page->body, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_line_space(page->body, 8, 0);
     lv_obj_set_pos(page->body, SV_DASHBOARD_LVGL_DETAIL_INNER_X, 264);
@@ -590,7 +590,8 @@ bool sv_dashboard_lvgl_detail_page_create(
         if(page->waiting_option_container[index] == NULL ||
            page->waiting_option_key[index] == NULL ||
            page->waiting_option[index] == NULL) return false;
-        lv_obj_set_size(page->waiting_option_container[index], 740, 78);
+        lv_obj_set_size(page->waiting_option_container[index],
+                        SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_W, 78);
         lv_obj_set_style_radius(page->waiting_option_container[index], 12, 0);
         lv_obj_set_style_bg_color(page->waiting_option_container[index],
                                   lv_color_hex(SV_DASHBOARD_LVGL_COLOR_ROW), 0);
@@ -609,10 +610,11 @@ bool sv_dashboard_lvgl_detail_page_create(
         lv_label_set_long_mode(page->waiting_option[index],
             config->staggered_page_motion ? LV_LABEL_LONG_WRAP : LV_LABEL_LONG_DOT);
         lv_obj_set_pos(page->waiting_option[index], 56, 20);
-        lv_obj_set_size(page->waiting_option[index], 654, 42);
+        lv_obj_set_size(page->waiting_option[index],
+                        SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_W - 86, 42);
         if(!sv_dashboard_lvgl_selection_glow_create(
                &page->waiting_option_glow[index], page->waiting_content,
-               30, 0, 740, 78, 12)) return false;
+               30, 0, SV_DASHBOARD_LVGL_DETAIL_SECTION_HEADER_W, 78, 12)) return false;
         sv_dashboard_lvgl_selection_glow_set_color(
             &page->waiting_option_glow[index],
             lv_color_hex(SV_DASHBOARD_LVGL_COLOR_WAITING));

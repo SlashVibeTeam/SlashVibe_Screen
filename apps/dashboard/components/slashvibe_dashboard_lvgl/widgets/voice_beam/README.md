@@ -16,7 +16,7 @@ Configure keys, and use this component internally; the recording service path wi
 - After the collection stops or enters the transcription/submission/error stage, fade out after 180 ms; the main text and task content remain intact.
 - Reduced motion uses a static expanded waveform, skipping the falling and continuous flow phases.
 
-The recording layer is cropped within the 800×63 shared top bar. The underlying 800×70 RGB565 waveform canvas is offset by 7 px upwards, aligning with the bottom of the top bar.
+The recording layer is cropped within the 63 px high shared top bar. The underlying 768×70 RGB565 waveform canvas is offset by 7 px upwards, aligning with the bottom of the top bar.
 It is superimposed with transparent small ball containers, 32x32 A8 halo and 12x12 A8 core.
 Small ball reuse boardend `sv_dashboard_lvgl_status_glow_create_centered()`, material and base scaling; through sharing
 `set_center()` and `set_deformation()` implement fall, stretch, and squash effects. It's not a video or GIF.

@@ -1,6 +1,7 @@
 #include "slashvibe_voice_aurora_runtime.h"
 #include "voice_beam.h"
 #include "slashvibe_dashboard_lvgl_header_geometry.h"
+#include "sv_screen_geometry.h"
 
 /* Keep the existing composition API/config name for deployed profiles. The
  * production recording path now renders the shared beam, never aurora.c. */
@@ -29,7 +30,7 @@ static lv_obj_t *plain(lv_obj_t *parent, int y, int height)
     if(!obj) return NULL;
     lv_obj_remove_style_all(obj);
     lv_obj_set_pos(obj, 0, y);
-    lv_obj_set_size(obj, 800, height);
+    lv_obj_set_size(obj, SV_SCREEN_VISIBLE_W, height);
     lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     return obj;
 }

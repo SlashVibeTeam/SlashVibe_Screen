@@ -4,10 +4,11 @@
 
 #include "sv_system_brand.h"
 #include "sv_lvgl_create.h"
+#include "sv_screen_geometry.h"
 
 enum {
-    SCREEN_W = 800,
-    SCREEN_H = 480,
+    SCREEN_W = SV_SCREEN_VISIBLE_W,
+    SCREEN_H = SV_SCREEN_H,
     RECOVERY_WORDMARK_Y_OFFSET = -62,
 };
 

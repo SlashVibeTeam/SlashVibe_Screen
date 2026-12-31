@@ -9,7 +9,7 @@
 #include "../internal/slashvibe_dashboard_lvgl_style_catalog.h"
 
 enum {
-    MISSION_INTRO_HEADER_FROM_X = -800,
+    MISSION_INTRO_HEADER_FROM_X = -SV_DASHBOARD_LVGL_SCREEN_W,
     MISSION_INTRO_HEADER_MS = 700,
     MISSION_INTRO_ROW_FROM_Y = 36,
     MISSION_INTRO_ROW_FROM_SCALE = 241,
@@ -922,7 +922,7 @@ bool sv_dashboard_lvgl_mission_board_page_create(
     if(page->empty_label == NULL) return false;
     lv_obj_set_style_text_align(page->empty_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(page->empty_label, 48, 220);
-    lv_obj_set_size(page->empty_label, 704, 44);
+    lv_obj_set_size(page->empty_label, SV_DASHBOARD_LVGL_SCREEN_W - 96, 44);
     lv_obj_add_flag(page->empty_label, LV_OBJ_FLAG_HIDDEN);
     page->header_scrim = plain_object(page->root);
     if(page->header_scrim == NULL) return false;

@@ -118,7 +118,7 @@ bool sv_dashboard_lvgl_diagnostics_page_create(
         if(row->label == NULL || row->value_box == NULL) return false;
         lv_label_set_text(row->label, names[index]);
         lv_obj_set_pos(row->label, 18, 10);
-        lv_obj_set_size(row->label, 340, 32);
+        lv_obj_set_size(row->label, SV_DASHBOARD_LVGL_DIAGNOSTICS_VALUE_X - 50, 32);
         lv_obj_set_pos(row->value_box, SV_DASHBOARD_LVGL_DIAGNOSTICS_VALUE_X,
                        SV_DASHBOARD_LVGL_DIAGNOSTICS_VALUE_Y);
         lv_obj_set_size(row->value_box, SV_DASHBOARD_LVGL_DIAGNOSTICS_VALUE_W,
